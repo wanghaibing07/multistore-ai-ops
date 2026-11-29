@@ -403,6 +403,7 @@ class DryRunCanboso:
         self.balance = initial_balance
         self.products = {
             "6ac26aaeec73a42d6430a837": {"productId": "6ac26aaeec73a42d6430a837", "name": "Google AI Ultra shared slot", "productType": "slot", "price": {"amount": 13.47, "currency": "USD"}, "availability": {"available": None}},
+            "6aa13981fcf511ee841365b2": {"productId": "6aa13981fcf511ee841365b2", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
             "6ae03419c0080f9e15f695a8": {"productId": "6ae03419c0080f9e15f695a8", "name": "Google AI Ultra exclusive admin", "productType": "account", "price": {"amount": 67.50, "currency": "USD"}, "availability": {"available": 50}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}

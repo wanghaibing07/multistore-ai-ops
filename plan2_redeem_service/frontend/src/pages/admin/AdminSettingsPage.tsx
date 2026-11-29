@@ -20,6 +20,7 @@ interface SkuDraft {
 function buildDrafts(skus: AdminSkuStatus[]): Record<SkuKey, SkuDraft> {
   const result: Record<SkuKey, SkuDraft> = {
     ultra_shared_slot: { maxCost: "16", goodsNo: "" },
+    ultra_shared_slot_random: { maxCost: "20", goodsNo: "" },
     ultra_exclusive_admin: { maxCost: "72", goodsNo: "" },
   };
   for (const sku of skus) {

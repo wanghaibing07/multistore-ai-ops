@@ -284,6 +284,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   };
 
   const isExclusive = record?.product_type === "account";
+  const isRandomCreditSlot = record?.sku_key === "ultra_shared_slot_random";
   const exclusiveAwaitingRaw = Boolean(record && isExclusiveAwaitingActivation(record, false));
   const exclusiveAwaiting = Boolean(
     record && isExclusiveAwaitingActivation(record, exclusiveWaitDismissed)
@@ -890,8 +891,21 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckSlotRule(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已知晓 0 积分规则、排队时间与退换说明</strong>：<strong>0 积分车位禁点 Veo / Flow 等耗积分功能</strong>；提交就占名额（3-7 小时发邀请，最晚 24 小时，履约时间内不退），非商品问题换邮箱需补{" "}
-                      <strong>49.9 元</strong>，或扣 <strong>49.9 元</strong>退余款。
+                      {isRandomCreditSlot ? (
+                        <>
+                          <strong>已知晓随机积分规则、排队时间与退换说明</strong>：
+                          <strong>积分整组共用、随机 0–25,000，仅保 30 天 Ultra 会员，不保修积分</strong>
+                          （积分耗尽或 Google 停止 Veo 3 低优先模式不退款）；提交就占名额（3-7 小时发邀请，最晚 24 小时，履约时间内不退），非商品问题换邮箱需补{" "}
+                          <strong>49.9 元</strong>，或扣 <strong>49.9 元</strong>退余款。
+                        </>
+                      ) : (
+                        <>
+                          <strong>已知晓 0 积分规则、排队时间与退换说明</strong>：
+                          <strong>0 积分车位禁点 Veo / Flow 等耗积分功能</strong>
+                          ；提交就占名额（3-7 小时发邀请，最晚 24 小时，履约时间内不退），非商品问题换邮箱需补{" "}
+                          <strong>49.9 元</strong>，或扣 <strong>49.9 元</strong>退余款。
+                        </>
+                      )}
                     </div>
                   </label>
                 </div>
@@ -903,7 +917,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       <strong>质保 30 天会员</strong>，不保个人账号；违规或反代封号不保。
                     </li>
                     <li>
-                      <strong>0 积分车位禁点 Veo / Flow 等耗积分功能</strong>，误耗积分或点数会被踢且不退款。
+                      {isRandomCreditSlot ? (
+                        <>
+                          <strong>积分整组共用，随机 0–25,000</strong>
+                          ，仅质保 30 天 Ultra 会员，积分不保修；积分被用完、加入延迟或 Google 已停止部署 Veo 3 低优先模式均不保修不退款。
+                        </>
+                      ) : (
+                        <>
+                          <strong>0 积分车位禁点 Veo / Flow 等耗积分功能</strong>，误耗积分或点数会被踢且不退款。
+                        </>
+                      )}
                     </li>
                     <li>
                       账号受 12 个月限制、没退旧组、没关付款资料或填错邮箱等个人原因，按{" "}

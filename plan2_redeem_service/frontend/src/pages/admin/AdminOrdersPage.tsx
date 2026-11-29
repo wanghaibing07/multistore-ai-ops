@@ -510,6 +510,7 @@ export function AdminOrdersPage({
             >
               <option value="">全部规格</option>
               <option value="ultra_shared_slot">共享车位</option>
+              <option value="ultra_shared_slot_random">共享车位（随机积分）</option>
               <option value="ultra_exclusive_admin">独享整组</option>
             </select>
 

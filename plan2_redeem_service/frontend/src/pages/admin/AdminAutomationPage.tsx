@@ -1128,6 +1128,7 @@ export function AdminAutomationPage({
                     onChange={(event) => setMapSkuKey(event.target.value as SkuKey)}
                   >
                     <option value="ultra_shared_slot">共享车位（ultra_shared_slot）</option>
+                    <option value="ultra_shared_slot_random">共享车位随机积分（ultra_shared_slot_random）</option>
                     <option value="ultra_exclusive_admin">独享整组（ultra_exclusive_admin）</option>
                   </select>
                 </label>
@@ -1320,6 +1321,7 @@ export function AdminAutomationPage({
                     onChange={(event) => setPushSkuKey(event.target.value as SkuKey)}
                   >
                     <option value="ultra_shared_slot">共享车位</option>
+                    <option value="ultra_shared_slot_random">共享车位（随机积分）</option>
                     <option value="ultra_exclusive_admin">独享整组</option>
                   </select>
                 </label>

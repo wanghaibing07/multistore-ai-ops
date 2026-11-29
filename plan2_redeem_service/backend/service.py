@@ -86,6 +86,7 @@ MANUAL_ATTENTION_SQL = (
 COMPLETED_ADMIN_SQL = f"(status='completed' AND NOT ({PENDING_WARRANTY_ACK_SQL}))"
 SKUS = {
     "ultra_shared_slot": {"title": "Google Ultra x20 共享车位", "product_type": "slot", "product_id": "6ac26aaeec73a42d6430a837", "reference_price_usd": 13.47, "max_cost_usd": 16.0},
+    "ultra_shared_slot_random": {"title": "Google Ultra x20 共享车位（随机积分）", "product_type": "slot", "product_id": "6aa13981fcf511ee841365b2", "reference_price_usd": 17.02, "max_cost_usd": 20.0},
     "ultra_exclusive_admin": {"title": "Google Ultra x20 独享整组（管理员版）", "product_type": "account", "product_id": "6ae03419c0080f9e15f695a8", "reference_price_usd": 67.50, "max_cost_usd": 72.0},
 }
 
@@ -1244,7 +1245,12 @@ class Service:
             return False
 
     def _new_code(self, sku_key: str) -> str:
-        prefix = "U20S" if sku_key == "ultra_shared_slot" else "U20E"
+        prefixes = {
+            "ultra_shared_slot": "U20S",
+            "ultra_shared_slot_random": "U20R",
+            "ultra_exclusive_admin": "U20E",
+        }
+        prefix = prefixes.get(sku_key, "U20E")
         return f"{prefix}-" + "-".join("".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)) for _ in range(2))
 
     def _safe_delivery(self, raw: dict[str, Any]) -> dict[str, Any]:

@@ -13,7 +13,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])U20[SE]-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
+PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])U20[SER]-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
 
 AOPIC_BUYER_CREATE = 1
 AOPIC_BUYER_PAY = 2
@@ -50,6 +50,24 @@ SLOT_DELIVERY_GUIDE = (
     "3. 提交邮箱后就占用了名额，如果不是商品本身问题（比如 12 个月内换过组加不进、没退旧家庭组、没关付款资料、填错邮箱等），不支持全额退款；可以补 49.9 元手续费换新 Gmail 重新拉人，或扣除 49.9 元名额成本后退还余款。"
 )
 
+SLOT_RANDOM_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "淘宝显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接去填 Gmail 就行。\n"
+    "\n"
+    "【填邮箱前先查这 3 件事（都要满足）】\n"
+    "1. 先关掉 Google 付款资料：https://payments.google.com/gp/w/home/settings\n"
+    "2. 先退出原来的 Google 家庭组：https://g.co/yourfamily\n"
+    "3. 这个 Gmail 最近 12 个月里没加过、没退过、也没被重拉过任何 Google 家庭组（Google 规定每 12 个月只能换 1 次家庭组，哪怕只进出过 1 次也会被限制加不进新组）。\n"
+    "\n"
+    "【提交后等多久】\n"
+    "提交 Gmail 后就会马上给你占好名额并开始排队，一般 3-7 小时内发家庭组邀请，最晚 24 小时，没超过 24 小时不用催；随时点提货链接都能看进度，收到 Google 邮件点“接受邀请”就开通了。\n"
+    "\n"
+    "【质保和退换说明】\n"
+    "1. 质保 30 天会员，不保你的 Google 账号本身；自己违规使用或反代导致封号没法保修。\n"
+    "2. 本款为随机积分车位（整组共用，随机 0-25,000 积分）；仅质保 30 天 Ultra 会员，积分不保修（积分耗尽、加入延迟或 Google 停止 Veo 3 低优先模式均不保修不退款）。\n"
+    "3. 提交邮箱后就占用了名额，如果不是商品本身问题（比如 12 个月内换过组加不进、没退旧家庭组、没关付款资料、填错邮箱等），不支持全额退款；可以补 49.9 元手续费换新 Gmail 重新拉人，或扣除 49.9 元名额成本后退还余款。"
+)
+
 EXCLUSIVE_DELIVERY_GUIDE = (
     "【先看这里】\n"
     "淘宝显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领会员邮箱。\n"
@@ -72,14 +90,21 @@ EXCLUSIVE_DELIVERY_GUIDE = (
 )
 
 
-def format_delivery_message(sku_title: str, product_type: str, code: str, redeem_url: str) -> str:
+def format_delivery_message(
+    sku_title: str,
+    product_type: str,
+    code: str,
+    redeem_url: str,
+    sku_key: Optional[str] = None,
+) -> str:
     if product_type == "slot":
+        guide = SLOT_RANDOM_DELIVERY_GUIDE if sku_key == "ultra_shared_slot_random" else SLOT_DELIVERY_GUIDE
         return (
             f"感谢下单 {sku_title}！\n"
             f"点链接自助填 Gmail 提货（不用在旺旺发邮箱）：{redeem_url}\n"
             f"兑换码：{code}\n"
             "\n"
-            f"{SLOT_DELIVERY_GUIDE}"
+            f"{guide}"
         )
     return (
         f"感谢下单 {sku_title}！\n"
@@ -101,7 +126,13 @@ def format_trade_delivery_message(
         item = deliveries[0]
         sku = skus[item["sku_key"]]
         url = build_redeem_url(public_base_url, item["code"])
-        return format_delivery_message(sku["title"], sku["product_type"], item["code"], url)
+        return format_delivery_message(
+            sku["title"],
+            sku["product_type"],
+            item["code"],
+            url,
+            sku_key=item["sku_key"],
+        )
     blocks: list[str] = []
     for index, item in enumerate(deliveries, start=1):
         sku = skus[item["sku_key"]]
@@ -116,14 +147,25 @@ def format_trade_delivery_message(
             f"{link_label}{url}\n"
             f"兑换码：{item['code']}"
         )
-    has_slot = any(skus[item["sku_key"]]["product_type"] == "slot" for item in deliveries)
+    has_slot_zero = any(
+        item["sku_key"] != "ultra_shared_slot_random" and skus[item["sku_key"]]["product_type"] == "slot"
+        for item in deliveries
+    )
+    has_slot_random = any(item["sku_key"] == "ultra_shared_slot_random" for item in deliveries)
     has_account = any(skus[item["sku_key"]]["product_type"] != "slot" for item in deliveries)
     guides: list[str] = []
-    if has_slot and has_account:
-        guides.append(f"【共享车位·提货与使用须知】\n{SLOT_DELIVERY_GUIDE}")
-        guides.append(f"【独享整组·开通与质保须知】\n{EXCLUSIVE_DELIVERY_GUIDE}")
-    elif has_slot:
+    guide_kinds = int(has_slot_zero) + int(has_slot_random) + int(has_account)
+    if guide_kinds > 1:
+        if has_slot_zero:
+            guides.append(f"【共享车位·提货与使用须知】\n{SLOT_DELIVERY_GUIDE}")
+        if has_slot_random:
+            guides.append(f"【共享车位（随机积分）·提货与使用须知】\n{SLOT_RANDOM_DELIVERY_GUIDE}")
+        if has_account:
+            guides.append(f"【独享整组·开通与质保须知】\n{EXCLUSIVE_DELIVERY_GUIDE}")
+    elif has_slot_zero:
         guides.append(SLOT_DELIVERY_GUIDE)
+    elif has_slot_random:
+        guides.append(SLOT_RANDOM_DELIVERY_GUIDE)
     elif has_account:
         guides.append(EXCLUSIVE_DELIVERY_GUIDE)
     header = f"感谢下单！本次共为您发出 {len(deliveries)} 份提货码："

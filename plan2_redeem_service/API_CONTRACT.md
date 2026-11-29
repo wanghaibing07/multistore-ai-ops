@@ -19,6 +19,7 @@
 | `sku_key` | 展示名称 (`sku_title`) | `product_type` | Canboso `productId` | 参考进价 | 默认熔断上限 `max_cost_usd` |
 |---|---|---|---|---:|---:|
 | `ultra_shared_slot` | Google Ultra x20 共享车位 | `slot` | `6ac26aaeec73a42d6430a837` | `$13.47` | `$16.00` |
+| `ultra_shared_slot_random` | Google Ultra x20 共享车位（随机积分） | `slot` | `6aa13981fcf511ee841365b2` | `$17.02` | `$20.00` |
 | `ultra_exclusive_admin` | Google Ultra x20 独享整组（管理员版） | `account` | `6ae03419c0080f9e15f695a8` | `$67.50` | `$72.00` |
 
 ### 2.2 渠道 (`channel`)
@@ -374,7 +375,7 @@
   - `aopic=2`（付款推送含明细）/ `aopic=2097152`（简化付款推送，自动调用 `TradeInfo` 反查）：仅处理 `Status=WAIT_SELLER_SEND_GOODS`；严格按已启用 SKU 映射匹配（优先级 `outer_sku_id > sku_id > num_iid+sku_props_contains > outer_iid > sku_props_contains > num_iid`，未命中商品安全忽略，单子单数量超过 50 暂停并告警）。按 `delivery_key = "{tid}:{oid}:{seq}"` 原子幂等签发兑换码，合并同单所有命中子单执行 `CreateOrderResult` -> `LogisticsDummySend` -> 可选 `SendTbAppCard` / `WwMsg/Send`。若订单已存在原生卡密库绑定记录或外部绑定码，自动跳过重复发码（`already_bound_external`）。自动发货成功**不发邮件**，失败或部分失败才告警。
   - `aopic=256`（申请退款）/ `aopic=65536`（退款成功）：按 `Oid` 精确匹配（避免多子单混合订单跨子单误伤）；`unused` 码自动作废且不发邮件，已使用/履约中/已完成码（或未开启自动作废时）不作废并发送人工核对告警邮件。
   - `aopic=32768`（撤销退款/退款关闭）：仅当开启 `PLAN2_AGISO_AUTO_RESTORE_ON_REFUND_CLOSE`、该子单未发生 `aopic=65536` 退款成功、兑换码从未提交提货/无上游单号、且最近一次作废确由同订单/同退款单 `aopic=256` 自动触发（`last_error_code=REFUNDED`）时，安全恢复为 `unused` 并恢复 `agiso_deliveries` 状态；其余人工作废或异常情况不自动恢复并发送人工核对告警邮件。
-  - `aopic=2048`（阿奇索卡密池自动发货成功）：从已发卡密中提取 `U20S-...` / `U20E-...` 并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
+  - `aopic=2048`（阿奇索卡密池自动发货成功）：从已发卡密中提取 `U20S-...` / `U20R-...` / `U20E-...` 并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
 
 ### 6.2 阿奇索集成状态（管理员鉴权）
 `GET /api/v1/admin/agiso/status`

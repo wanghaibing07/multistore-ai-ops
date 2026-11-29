@@ -2763,3 +2763,76 @@ def test_exclusive_pending_upstream_enters_waiting_fulfillment_and_polls_to_deli
         assert polled_body["status"] == "delivered_pending_warranty"
         assert polled_body["delivery"]["account_text"] == "store-ultra@gmail.com"
 
+
+def test_random_credit_shared_slot_issue_redeem_and_delivery_message(components):
+    app, _, canboso, _, _ = components
+    from backend.agiso import PLAN2_CODE_RE, format_trade_delivery_message
+    from backend.service import SKUS
+
+    with client(app) as http_client:
+        issued_resp = http_client.post(
+            "/api/v1/admin/codes/issue",
+            headers=ADMIN,
+            json={"sku_key": "ultra_shared_slot_random", "channel": "taobao", "remark": "random-credit"},
+        )
+        assert issued_resp.status_code == 201
+        issued = issued_resp.json()
+        code = issued["code"]
+        assert code.startswith("U20R-")
+        assert PLAN2_CODE_RE.findall(f"提货码：{code}") == [code]
+        assert "随机积分" in issued["wangwang_message"]
+        assert "0-25,000" in issued["wangwang_message"]
+        assert "0 积分/点数" not in issued["wangwang_message"]
+
+        batch_resp = http_client.post(
+            "/api/v1/admin/codes/batch",
+            headers=ADMIN,
+            json={
+                "sku_key": "ultra_shared_slot_random",
+                "channel": "16688",
+                "goods_no": "G999",
+                "count": 2,
+                "batch_label": "random-init",
+            },
+        )
+        assert batch_resp.status_code == 201
+        batch_codes = batch_resp.json()["codes"]
+        assert len(batch_codes) == 2
+        assert all(item.startswith("U20R-") for item in batch_codes)
+
+        pub = http_client.get(f"/api/v1/public/codes/{code}")
+        assert pub.status_code == 200
+        pub_body = pub.json()
+        assert pub_body["sku_key"] == "ultra_shared_slot_random"
+        assert pub_body["product_type"] == "slot"
+
+        redeemed = http_client.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "buyer.random@gmail.com", "preflight_confirmed": True},
+        )
+        assert redeemed.status_code == 200
+        redeemed_body = redeemed.json()
+        assert redeemed_body["status"] == "waiting_fulfillment"
+        assert redeemed_body["sku_key"] == "ultra_shared_slot_random"
+
+        detail = http_client.get(f"/api/v1/admin/codes/{code}", headers=ADMIN).json()
+        order_code = detail["upstream_order_code"]
+        assert order_code in canboso.orders
+        assert detail["cost_usd"] == 17.02
+
+        canboso.orders[order_code]["status"] = "completed"
+        polled = http_client.post(f"/api/v1/admin/codes/{code}/poll", headers=ADMIN)
+        assert polled.status_code == 200
+        assert polled.json()["status"] == "completed"
+
+        mixed = format_trade_delivery_message(
+            [
+                {"sku_key": "ultra_shared_slot", "code": "U20S-AAAA-BBBB"},
+                {"sku_key": "ultra_shared_slot_random", "code": code},
+            ],
+            SKUS,
+            "https://xiaomaoai.me",
+        )
+        assert "【共享车位·提货与使用须知】" in mixed
+        assert "【共享车位（随机积分）·提货与使用须知】" in mixed
+

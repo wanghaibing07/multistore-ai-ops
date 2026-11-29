@@ -332,7 +332,13 @@ export function getChannelLabel(channel: Channel): string {
 }
 
 export function getSkuShortLabel(skuKey: SkuKey): string {
-  return skuKey === "ultra_exclusive_admin" ? "独享整组" : "共享车位";
+  if (skuKey === "ultra_exclusive_admin") {
+    return "独享整组";
+  }
+  if (skuKey === "ultra_shared_slot_random") {
+    return "共享车位（随机积分）";
+  }
+  return "共享车位";
 }
 
 export function formatDateTime(iso: string | null | undefined): string {

@@ -1,4 +1,7 @@
-export type SkuKey = "ultra_shared_slot" | "ultra_exclusive_admin";
+export type SkuKey =
+  | "ultra_shared_slot"
+  | "ultra_shared_slot_random"
+  | "ultra_exclusive_admin";
 export type ProductType = "slot" | "account";
 export type Channel = "taobao" | "16688";
 

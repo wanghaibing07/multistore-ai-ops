@@ -24,6 +24,9 @@ function getSkuIssueHint(skuKey: SkuKey): string {
   if (skuKey === "ultra_exclusive_admin") {
     return "独享整组：买家提货立刻拿到商店套餐邮箱，拉进自己的家庭组后再填主邮箱登记保修（支持 TG 自动报备与后台查看越南语话术）。";
   }
+  if (skuKey === "ultra_shared_slot_random") {
+    return "共享车位（随机积分）：买家提货时填自己的邮箱，系统自动向上游随机积分车位下单排队拉人，每 20 分钟自动查一次进度。";
+  }
   return "共享车位：买家提货时填自己的邮箱，系统自动向上游下单排队拉人，每 20 分钟自动查一次进度。";
 }
 
@@ -192,6 +195,7 @@ export function AdminIssuePage({
                 onChange={(event) => setSingleSku(event.target.value as SkuKey)}
               >
                 <option value="ultra_shared_slot">Google Ultra x20 共享车位</option>
+                <option value="ultra_shared_slot_random">Google Ultra x20 共享车位（随机积分）</option>
                 <option value="ultra_exclusive_admin">Google Ultra x20 独享整组（管理员版）</option>
               </select>
               <span className="field-hint">{getSkuIssueHint(singleSku)}</span>
@@ -342,6 +346,7 @@ export function AdminIssuePage({
                 onChange={(event) => handleBatchSkuChange(event.target.value as SkuKey)}
               >
                 <option value="ultra_shared_slot">Google Ultra x20 共享车位</option>
+                <option value="ultra_shared_slot_random">Google Ultra x20 共享车位（随机积分）</option>
                 <option value="ultra_exclusive_admin">Google Ultra x20 独享整组（管理员版）</option>
               </select>
               <span className="field-hint">{getSkuIssueHint(batchSku)}</span>

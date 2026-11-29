@@ -569,7 +569,13 @@ def create_app(
             return error(str(e), "找不到这个商品 SKU", 422)
         sku = SKUS[body.sku_key]
         url = build_redeem_url(settings.public_base_url, row["code"])
-        wangwang_message = format_delivery_message(sku["title"], sku["product_type"], row["code"], url)
+        wangwang_message = format_delivery_message(
+            sku["title"],
+            sku["product_type"],
+            row["code"],
+            url,
+            sku_key=body.sku_key,
+        )
         return {"code": row["code"], "redeem_url": url, "wangwang_message": wangwang_message, "item": svc.admin_summary(row)}
 
     @app.post("/api/v1/admin/codes/batch", status_code=201, dependencies=[Depends(require_admin)])
