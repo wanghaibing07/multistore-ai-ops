@@ -58,7 +58,7 @@ const EXCLUSIVE_POKE_LINES = [
   "一般 3-7 小时就会同意进组，去忙别的不用一直盯屏",
   "对方一点同意，你就能立马再拉 4 位家人一起用",
   "关掉本页也不会丢进度，随时回来点去家庭组看一眼就行",
-  "收到戳戳，紫蝶正在替你守着 6 席家庭组星环",
+  "收到戳戳，紫蝶正在替你守着进组进度",
 ] as const;
 
 const BLOOM_VECTORS = [
@@ -68,15 +68,6 @@ const BLOOM_VECTORS = [
   { dx: 52, dy: -74, rot: 16 },
   { dx: 96, dy: -52, rot: 28 },
   { dx: -72, dy: -22, rot: -18 },
-] as const;
-
-const CONSTELLATION_SEATS = [
-  { id: "leader", role: "leader" as const, cx: 110, cy: 20 },
-  { id: "member", role: "member" as const, cx: 187.9, cy: 65 },
-  { id: "family-1", role: "reserved" as const, cx: 187.9, cy: 155 },
-  { id: "family-2", role: "reserved" as const, cx: 110, cy: 200 },
-  { id: "family-3", role: "reserved" as const, cx: 32.1, cy: 155 },
-  { id: "family-4", role: "reserved" as const, cx: 32.1, cy: 65 },
 ] as const;
 
 function parseFallbackElapsedMinutes(isoText: string | null | undefined): number | null {
@@ -352,7 +343,7 @@ function MilestoneCheckSvg() {
   );
 }
 
-function FamilySeatConstellation() {
+function ExclusiveHaloRing() {
   return (
     <svg
       viewBox="0 0 220 220"
@@ -371,39 +362,6 @@ function FamilySeatConstellation() {
         r="69"
         className="cws-constellation-inner"
       />
-      <path
-        d="M 110 20 A 90 90 0 0 1 187.9 65"
-        className="cws-constellation-active-arc"
-      />
-      {CONSTELLATION_SEATS.map((seat) => {
-        if (seat.role === "leader") {
-          return (
-            <g key={seat.id} className="cws-seat cws-seat--leader">
-              <circle cx={seat.cx} cy={seat.cy} r="13" className="cws-seat-halo" />
-              <circle cx={seat.cx} cy={seat.cy} r="8.5" className="cws-seat-core" />
-              <path
-                d={`M ${seat.cx - 3.2} ${seat.cy + 0.2} L ${seat.cx - 0.8} ${seat.cy + 2.7} L ${seat.cx + 3.5} ${seat.cy - 2.3}`}
-                className="cws-seat-check"
-              />
-            </g>
-          );
-        }
-        if (seat.role === "member") {
-          return (
-            <g key={seat.id} className="cws-seat cws-seat--member">
-              <circle cx={seat.cx} cy={seat.cy} r="14" className="cws-seat-sonar" />
-              <circle cx={seat.cx} cy={seat.cy} r="9" className="cws-seat-core" />
-              <circle cx={seat.cx} cy={seat.cy} r="3" className="cws-seat-dot" />
-            </g>
-          );
-        }
-        return (
-          <g key={seat.id} className="cws-seat cws-seat--reserved">
-            <circle cx={seat.cx} cy={seat.cy} r="7.5" className="cws-seat-core" />
-            <circle cx={seat.cx} cy={seat.cy} r="2" className="cws-seat-dot" />
-          </g>
-        );
-      })}
     </svg>
   );
 }
@@ -708,7 +666,7 @@ export function CastoriceWaitingStage({
       meta: exclusiveMeta.slaTag,
     },
     {
-      title: "全员 6 席会员生效",
+      title: "家庭组会员生效",
       detail: "对方同意后立即开启会员，作为组长还能再邀请 4 位家人共享",
       state: "pending",
       meta: "待生效",
@@ -830,7 +788,7 @@ export function CastoriceWaitingStage({
           <div className="cws-ex-hero">
             <div className="cws-constellation-stage">
               <div className="cws-ex-spotlight" aria-hidden="true" />
-              <FamilySeatConstellation />
+              <ExclusiveHaloRing />
               <button
                 type="button"
                 className="cws-chibi-btn cws-chibi-btn--exclusive"
@@ -861,25 +819,10 @@ export function CastoriceWaitingStage({
             ) : (
               <span className="cws-ex-poke-caption">
                 {companionCount === 0
-                  ? "轻触小蝶互动 · 6 席家庭组等待中"
+                  ? "轻触小蝶互动 · 正在等待进组"
                   : exclusiveMeta.captionDone}
               </span>
             )}
-
-            <div className="cws-seat-legend" aria-label="6 席家庭组席位状态">
-              <span className="cws-seat-legend-item">
-                <span className="cws-legend-dot is-leader" aria-hidden="true" />
-                <span>组长 1 席</span>
-              </span>
-              <span className="cws-seat-legend-item">
-                <span className="cws-legend-dot is-member" aria-hidden="true" />
-                <span>会员 1 席待入组</span>
-              </span>
-              <span className="cws-seat-legend-item">
-                <span className="cws-legend-dot is-reserved" aria-hidden="true" />
-                <span>家人预留 4 席</span>
-              </span>
-            </div>
           </div>
 
           <div className="cws-ex-right">
