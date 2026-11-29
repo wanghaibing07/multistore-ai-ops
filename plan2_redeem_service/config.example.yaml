@@ -2,6 +2,11 @@ execution_mode: dry_run
 db_path: ./data/redeem.sqlite3
 storage_dir: ./data/private
 public_base_url: https://redeem.example.com
+public_shop_url: ""
+public_support_wechat: ""
+exclusive_promo_price_cny: 639
+referral_reward_cny: 40
+renewal_discount_cny: 50
 admin_token: replace-with-a-long-random-token
 canboso_base_url: https://canboso.com
 canboso_api_secret: replace-me

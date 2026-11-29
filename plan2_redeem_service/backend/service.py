@@ -100,6 +100,21 @@ def mask_email(value: Optional[str]) -> Optional[str]:
     return normalize_display_email(value)
 
 
+def _mask_email_address(value: Optional[str]) -> str:
+    cleaned = normalize_display_email(value)
+    if not cleaned:
+        return ""
+    local, domain = cleaned.rsplit("@", 1)
+    return f"{local[:1]}***@{domain}"
+
+
+def _sanitize_public_url(value: Optional[str]) -> str:
+    cleaned = (value or "").strip()
+    if cleaned.lower().startswith(("http://", "https://")):
+        return cleaned
+    return ""
+
+
 def format_warranty_forward_template(order_code: str, admin_email: str) -> str:
     clean_order = (order_code or "").strip()
     clean_email = (admin_email or "").strip()
@@ -123,20 +138,34 @@ class Mailer:
         self.settings = settings
         self.sent: list[dict[str, Any]] = []
 
-    def send(self, subject: str, body: str, attachment: Optional[tuple[str, bytes, str]] = None) -> None:
-        if not self.settings.merchant_email:
+    def is_configured(self) -> bool:
+        return bool(
+            (self.settings.smtp_host or "").strip()
+            and (self.settings.smtp_from or self.settings.smtp_username or "").strip()
+        )
+
+    def send(
+        self,
+        subject: str,
+        body: str,
+        attachment: Optional[tuple[str, bytes, str]] = None,
+        *,
+        to_email: Optional[str] = None,
+    ) -> None:
+        recipient = (to_email if to_email is not None else self.settings.merchant_email or "").strip()
+        if not recipient:
             return
         if self.settings.execution_mode == "dry_run":
-            self.sent.append({"subject": subject, "body": body, "attachment": bool(attachment)})
+            self.sent.append({"to": recipient, "subject": subject, "body": body, "attachment": bool(attachment)})
             return
-        if not self.settings.smtp_host:
+        if not self.is_configured():
             raise RuntimeError("SMTP is not configured")
         import smtplib
         import ssl
-        from_addr = self.settings.smtp_from or self.settings.smtp_username
+        from_addr = (self.settings.smtp_from or self.settings.smtp_username or "").strip()
         msg = EmailMessage()
         msg["From"] = from_addr
-        msg["To"] = self.settings.merchant_email
+        msg["To"] = recipient
         msg["Subject"] = subject
         msg.set_content(body, subtype="plain", charset="utf-8")
         if attachment:
@@ -148,7 +177,7 @@ class Mailer:
             with smtplib.SMTP_SSL(self.settings.smtp_host, self.settings.smtp_port, timeout=20, context=context) as smtp:
                 if self.settings.smtp_username:
                     smtp.login(self.settings.smtp_username, self.settings.smtp_password)
-                smtp.send_message(msg, from_addr=from_addr, to_addrs=[self.settings.merchant_email])
+                smtp.send_message(msg, from_addr=from_addr, to_addrs=[recipient])
             return
         with smtplib.SMTP(self.settings.smtp_host, self.settings.smtp_port, timeout=20) as smtp:
             smtp.ehlo()
@@ -156,7 +185,7 @@ class Mailer:
             smtp.ehlo()
             if self.settings.smtp_username:
                 smtp.login(self.settings.smtp_username, self.settings.smtp_password)
-            smtp.send_message(msg, from_addr=from_addr, to_addrs=[self.settings.merchant_email])
+            smtp.send_message(msg, from_addr=from_addr, to_addrs=[recipient])
 
 
 class Service:
@@ -1326,6 +1355,15 @@ class Service:
             parsed = parsed.replace(tzinfo=now_dt.tzinfo)
         return max(0, int((now_dt - parsed).total_seconds() // 60))
 
+    def public_promo_config(self) -> dict[str, Any]:
+        return {
+            "public_shop_url": _sanitize_public_url(self.settings.public_shop_url),
+            "public_support_wechat": (self.settings.public_support_wechat or "").strip(),
+            "exclusive_promo_price_cny": max(0, int(self.settings.exclusive_promo_price_cny)),
+            "referral_reward_cny": max(0, int(self.settings.referral_reward_cny)),
+            "renewal_discount_cny": max(0, int(self.settings.renewal_discount_cny)),
+        }
+
     def public_row(self, row: Optional[dict[str, Any]]) -> dict[str, Any]:
         if not row:
             return {}
@@ -1417,6 +1455,7 @@ class Service:
             },
             "buyer_notice": notice,
             "support_hint": self.settings.support_contact_hint,
+            "promo": self.public_promo_config(),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -3638,4 +3677,294 @@ class Service:
                 "errors": errors,
                 "items": items,
             }
+
+    @staticmethod
+    def _resolve_retention_email(row: dict[str, Any]) -> str:
+        direct = (row.get("buyer_email") or "").strip().lower()
+        if is_valid_email(direct):
+            return direct
+        raw_warranty = row.get("warranty_json")
+        if raw_warranty:
+            try:
+                warranty = json.loads(raw_warranty)
+                if isinstance(warranty, dict):
+                    fallback = (warranty.get("admin_email") or "").strip().lower()
+                    if is_valid_email(fallback):
+                        return fallback
+            except Exception:
+                pass
+        return ""
+
+    @staticmethod
+    def _parse_iso_datetime(value: Optional[str], fallback_tz: Any) -> Optional[datetime]:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=fallback_tz)
+        return parsed
+
+    def _compute_exclusive_expiry(self, row: dict[str, Any], now_dt: datetime) -> tuple[str, str, int, datetime]:
+        completed_raw = str(row.get("completed_at") or row.get("updated_at") or row.get("created_at") or "")
+        completed_dt = self._parse_iso_datetime(completed_raw, now_dt.tzinfo) or now_dt
+        expires_dt = completed_dt + timedelta(days=30)
+        days_remaining = int(math.ceil((expires_dt - now_dt).total_seconds() / 86400.0))
+        completed_iso = completed_raw or completed_dt.isoformat(timespec="seconds")
+        expires_iso = expires_dt.isoformat(timespec="seconds")
+        return completed_iso, expires_iso, days_remaining, expires_dt
+
+    def _build_renewal_copy(self, code: str, days_remaining: int, expires_at: str) -> str:
+        promo = self.public_promo_config()
+        expires_date = expires_at[:10] if len(expires_at) >= 10 else expires_at
+        if days_remaining > 0:
+            lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）预计还有 {days_remaining} 天到期（到期日约 {expires_date}）。"
+        else:
+            lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）的 30 天使用周期已到期（约 {expires_date}）。"
+        lines = [
+            lead,
+            (
+                f"老客次月续费享直减 ¥{promo['renewal_discount_cny']}；"
+                f"推荐朋友/开发小队/工作室下单独享整组，成交即返 ¥{promo['referral_reward_cny']}（或直接抵扣次月续费）。"
+            ),
+        ]
+        if promo["public_shop_url"]:
+            lines.append(f"续费/下单链接：{promo['public_shop_url']}")
+        if promo["public_support_wechat"]:
+            lines.append(f"客服微信：{promo['public_support_wechat']}（备注老客续费或推荐返现）")
+        return "\n".join(lines)
+
+    def _build_upgrade_copy(self) -> str:
+        promo = self.public_promo_config()
+        per_seat = round(promo["exclusive_promo_price_cny"] / 5) if promo["exclusive_promo_price_cny"] else 0
+        lines = [
+            "您好，感谢您使用 Google AI Ultra 20x 共享车位！",
+            (
+                "如需独占 25,000 Flow 积分与 30TB 空间，或想和 2–5 人合用，推荐升级「独享整组（管理员版）」："
+                f"自有 Gmail 当管理员 + 可拉 4 个成员（共 5 席位，整组 ¥{promo['exclusive_promo_price_cny']}，人均约 ¥{per_seat}），"
+                "零陌生人抢 Antigravity 额度。"
+            ),
+        ]
+        if promo["public_shop_url"]:
+            lines.append(f"查看独享整组：{promo['public_shop_url']}")
+        if promo["public_support_wechat"]:
+            lines.append(f"老客升级咨询客服微信：{promo['public_support_wechat']}")
+        return "\n".join(lines)
+
+    def retention_candidates(self) -> dict[str, Any]:
+        now_dt = datetime.now(timezone.utc).astimezone()
+        rows = self.ledger.list_completed_codes_with_email()
+        sku_map = self.ledger.get_all_skus()
+        sent_keys = self.ledger.list_notification_keys_by_prefix("retention:")
+        promo = self.public_promo_config()
+
+        exclusive_emails: set[str] = set()
+        exclusive_entries: list[tuple[datetime, str, dict[str, Any]]] = []
+        shared_groups: dict[str, dict[str, Any]] = {}
+
+        for row in rows:
+            if self._channel16688_delivery_on_hold(row):
+                continue
+            email = self._resolve_retention_email(row)
+            if not email:
+                continue
+            sku_key = row["sku_key"]
+            sku = sku_map.get(sku_key) or SKUS.get(sku_key) or {}
+            product_type = sku.get("product_type")
+
+            if sku_key == "ultra_exclusive_admin":
+                exclusive_emails.add(email)
+                completed_at, expires_at, days_remaining, expires_dt = self._compute_exclusive_expiry(row, now_dt)
+                code = row["code"]
+                reminder_sent = f"retention:renewal:{code}" in sent_keys
+                item = {
+                    "code": code,
+                    "buyer_email": email,
+                    "buyer_email_masked": _mask_email_address(email),
+                    "channel": row["channel"],
+                    "goods_no": row.get("goods_no"),
+                    "completed_at": completed_at,
+                    "expires_at": expires_at,
+                    "days_remaining": days_remaining,
+                    "due_soon": days_remaining <= 5,
+                    "reminder_sent": reminder_sent,
+                    "copy_text": self._build_renewal_copy(code, days_remaining, expires_at),
+                }
+                exclusive_entries.append((expires_dt, code, item))
+            elif product_type == "slot" or sku_key in {"ultra_shared_slot", "ultra_shared_slot_random"}:
+                completed_raw = str(row.get("completed_at") or row.get("updated_at") or row.get("created_at") or "")
+                completed_dt = self._parse_iso_datetime(completed_raw, now_dt.tzinfo) or datetime.min.replace(tzinfo=timezone.utc)
+                existing = shared_groups.get(email)
+                if existing is None:
+                    shared_groups[email] = {
+                        "latest_code": row["code"],
+                        "buyer_email": email,
+                        "buyer_email_masked": _mask_email_address(email),
+                        "order_count": 1,
+                        "channel": row["channel"],
+                        "last_completed_at": completed_raw,
+                        "_latest_dt": completed_dt,
+                    }
+                else:
+                    existing["order_count"] += 1
+                    if completed_dt > existing["_latest_dt"] or (
+                        completed_dt == existing["_latest_dt"] and row["code"] > existing["latest_code"]
+                    ):
+                        existing["latest_code"] = row["code"]
+                        existing["channel"] = row["channel"]
+                        existing["last_completed_at"] = completed_raw
+                        existing["_latest_dt"] = completed_dt
+
+        exclusive_entries.sort(key=lambda entry: (entry[0], entry[1]))
+        exclusive_renewals = [entry[2] for entry in exclusive_entries]
+
+        upgrade_copy = self._build_upgrade_copy()
+        shared_entries: list[tuple[datetime, str, dict[str, Any]]] = []
+        for email, group in shared_groups.items():
+            if email in exclusive_emails:
+                continue
+            latest_code = group["latest_code"]
+            reminder_sent = f"retention:upgrade:{latest_code}" in sent_keys
+            shared_entries.append(
+                (
+                    group["_latest_dt"],
+                    latest_code,
+                    {
+                        "latest_code": latest_code,
+                        "buyer_email": email,
+                        "buyer_email_masked": group["buyer_email_masked"],
+                        "order_count": group["order_count"],
+                        "channel": group["channel"],
+                        "last_completed_at": group["last_completed_at"],
+                        "reminder_sent": reminder_sent,
+                        "copy_text": upgrade_copy,
+                    },
+                )
+            )
+
+        shared_entries.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+        shared_upgrade_targets = [entry[2] for entry in shared_entries]
+
+        reminders_sent_count = sum(1 for item in exclusive_renewals if item["reminder_sent"]) + sum(
+            1 for item in shared_upgrade_targets if item["reminder_sent"]
+        )
+
+        return {
+            "execution_mode": self.settings.execution_mode,
+            "smtp_configured": self.mailer.is_configured(),
+            "promo": promo,
+            "summary": {
+                "exclusive_completed_count": len(exclusive_renewals),
+                "exclusive_due_soon_count": sum(1 for item in exclusive_renewals if item["due_soon"]),
+                "shared_upgrade_count": len(shared_upgrade_targets),
+                "reminders_sent_count": reminders_sent_count,
+            },
+            "exclusive_renewals": exclusive_renewals,
+            "shared_upgrade_targets": shared_upgrade_targets,
+        }
+
+    def send_retention_reminder(self, code: str, kind: str, force: bool = False) -> tuple[dict[str, Any], Optional[str]]:
+        normalized_code = (code or "").strip()
+        row = self.ledger.get_code(normalized_code)
+        if not row:
+            return {}, "CODE_NOT_FOUND"
+        if row["status"] != "completed" or self._channel16688_delivery_on_hold(row):
+            return {}, "RETENTION_NOT_ELIGIBLE"
+
+        sku = self.ledger.get_sku(row["sku_key"]) or SKUS.get(row["sku_key"]) or {}
+        product_type = sku.get("product_type")
+        if kind == "renewal":
+            if row["sku_key"] != "ultra_exclusive_admin":
+                return {}, "RETENTION_KIND_MISMATCH"
+        elif kind == "upgrade":
+            if product_type != "slot" and row["sku_key"] not in {"ultra_shared_slot", "ultra_shared_slot_random"}:
+                return {}, "RETENTION_KIND_MISMATCH"
+        else:
+            return {}, "RETENTION_KIND_MISMATCH"
+
+        buyer_email = self._resolve_retention_email(row)
+        if not buyer_email:
+            return {}, "INVALID_EMAIL"
+
+        now_dt = datetime.now(timezone.utc).astimezone()
+        if kind == "renewal":
+            _, expires_at, days_remaining, _ = self._compute_exclusive_expiry(row, now_dt)
+            subject = "Google AI Ultra 20x 独享整组到期续费提醒与老客礼遇"
+            copy_text = self._build_renewal_copy(normalized_code, days_remaining, expires_at)
+            body = f"{copy_text}\n\n如暂不需要续费，直接忽略本邮件即可。祝您使用顺心！"
+        else:
+            subject = "Google AI Ultra 20x 老客升级独享整组说明"
+            copy_text = self._build_upgrade_copy()
+            body = f"{copy_text}\n\n如暂不需要升级，直接忽略本邮件即可。祝您使用顺心！"
+
+        dedupe_key = f"retention:{kind}:{normalized_code}"
+        already_existed = self.ledger.has_notification(dedupe_key)
+        claimed_now = False
+        if not force:
+            if not self.ledger.claim_notification(dedupe_key):
+                return (
+                    {
+                        "ok": True,
+                        "status": "already_sent",
+                        "already_sent": True,
+                        "simulated": False,
+                        "code": normalized_code,
+                        "kind": kind,
+                        "recipient": buyer_email,
+                        "subject": subject,
+                        "message": "该订单已发过此类型提醒邮件，如需重发请勾选强制重发",
+                    },
+                    None,
+                )
+            claimed_now = True
+        elif not already_existed:
+            claimed_now = self.ledger.claim_notification(dedupe_key)
+
+        is_dry_run = self.settings.execution_mode == "dry_run"
+        if not is_dry_run and not self.mailer.is_configured():
+            if claimed_now:
+                self.ledger.clear_notification(dedupe_key)
+            return {}, "SMTP_NOT_CONFIGURED"
+
+        try:
+            self.mailer.send(subject, body, to_email=buyer_email)
+        except Exception as exc:
+            if claimed_now:
+                self.ledger.clear_notification(dedupe_key)
+            logger.warning(
+                "retention reminder email failed code=%s kind=%s error_type=%s",
+                normalized_code,
+                kind,
+                type(exc).__name__,
+            )
+            return {}, "SMTP_ERROR"
+
+        if not already_existed and not claimed_now:
+            self.ledger.claim_notification(dedupe_key)
+
+        if is_dry_run:
+            audit_reason = f"retention_reminder_{kind}_forced:dry_run" if force else f"retention_reminder_{kind}:dry_run"
+        else:
+            audit_reason = f"retention_reminder_{kind}:forced" if force else f"retention_reminder_{kind}"
+        self.ledger.record_audit_event(normalized_code, row["status"], audit_reason)
+
+        return (
+            {
+                "ok": True,
+                "status": "simulated" if is_dry_run else "sent",
+                "already_sent": False,
+                "simulated": is_dry_run,
+                "code": normalized_code,
+                "kind": kind,
+                "recipient": buyer_email,
+                "subject": subject,
+                "message": "当前为 dry_run 模式，已模拟记录提醒邮件（未连接真实 SMTP）"
+                if is_dry_run
+                else "提醒邮件已发出",
+            },
+            None,
+        )
 

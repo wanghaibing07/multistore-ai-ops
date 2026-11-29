@@ -284,6 +284,46 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
       return { title: "超 24 小时未完成", detail: "排队超 24 小时还没拉人，已转人工跟进" };
     case "admin_retry":
       return { title: "商家手动重试", detail: "重新向上游发起下单" };
+    case "retention_reminder_renewal":
+      return {
+        title: "已发续费提醒邮件",
+        detail: "商家已向该独享老客发送到期续费与推荐返现提醒邮件",
+      };
+    case "retention_reminder_renewal:forced":
+      return {
+        title: "已重发续费提醒邮件",
+        detail: "商家强制重发了独享到期续费与推荐返现提醒邮件",
+      };
+    case "retention_reminder_renewal:dry_run":
+      return {
+        title: "已模拟续费提醒（dry_run）",
+        detail: "演练模式记录了独享续费提醒邮件，未连接真实 SMTP",
+      };
+    case "retention_reminder_renewal_forced:dry_run":
+      return {
+        title: "已模拟重发续费提醒（dry_run）",
+        detail: "演练模式记录了强制重发续费提醒邮件，未连接真实 SMTP",
+      };
+    case "retention_reminder_upgrade":
+      return {
+        title: "已发升独享提醒邮件",
+        detail: "商家已向该拼车老客发送升级独享整组说明邮件",
+      };
+    case "retention_reminder_upgrade:forced":
+      return {
+        title: "已重发升独享提醒邮件",
+        detail: "商家强制重发了升级独享整组提醒邮件",
+      };
+    case "retention_reminder_upgrade:dry_run":
+      return {
+        title: "已模拟升独享提醒（dry_run）",
+        detail: "演练模式记录了拼车升独享提醒邮件，未连接真实 SMTP",
+      };
+    case "retention_reminder_upgrade_forced:dry_run":
+      return {
+        title: "已模拟重发升独享提醒（dry_run）",
+        detail: "演练模式记录了强制重发升独享提醒邮件，未连接真实 SMTP",
+      };
     default:
       return { detail: reason };
   }

@@ -599,6 +599,34 @@ class Ledger:
         with self.transaction(immediate=True) as c:
             c.execute("DELETE FROM notification_keys WHERE dedupe_key=?", (dedupe_key,))
 
+    def list_notification_keys_by_prefix(self, prefix: str) -> set[str]:
+        with closing(self.connect()) as c:
+            rows = c.execute(
+                "SELECT dedupe_key FROM notification_keys WHERE dedupe_key LIKE ?",
+                (f"{prefix}%",),
+            ).fetchall()
+            return {str(row["dedupe_key"]) for row in rows}
+
+    def record_audit_event(self, code: str, status: str, reason: str) -> None:
+        with self.transaction(immediate=True) as c:
+            c.execute(
+                "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
+                (code, status, status, reason, now_iso()),
+            )
+
+    def list_completed_codes_with_email(self) -> list[dict[str, Any]]:
+        with closing(self.connect()) as c:
+            rows = c.execute(
+                """SELECT * FROM codes
+                   WHERE status='completed'
+                     AND (
+                       (buyer_email IS NOT NULL AND TRIM(buyer_email) <> '')
+                       OR (warranty_json IS NOT NULL AND TRIM(warranty_json) <> '')
+                     )
+                   ORDER BY completed_at DESC, updated_at DESC"""
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def list_codes(
         self,
         where: str = "",

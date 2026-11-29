@@ -45,6 +45,7 @@ from .models import (
     IssueRequest,
     RedeemRequest,
     ResetUnusedRequest,
+    RetentionSendReminderRequest,
     RetryRequest,
     RevokeRequest,
     SkuPatchRequest,
@@ -122,6 +123,8 @@ def status_for(code: str) -> int:
         "WARRANTY_LOCKED": 409,
         "WARRANTY_NOT_APPLICABLE": 409,
         "WARRANTY_NOT_ALLOWED": 409,
+        "RETENTION_NOT_ELIGIBLE": 409,
+        "RETENTION_KIND_MISMATCH": 409,
         "INVALID_EMAIL": 422,
         "EMAIL_MISMATCH": 422,
         "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED": 422,
@@ -134,6 +137,8 @@ def status_for(code: str) -> int:
         "GOODS_NO_REQUIRED": 422,
         "TG_NOT_CONFIGURED": 503,
         "TG_FORWARD_FAILED": 503,
+        "SMTP_NOT_CONFIGURED": 503,
+        "SMTP_ERROR": 503,
     }.get(code, 503)
 
 
@@ -430,6 +435,10 @@ def create_app(
     def public_code(code: str, svc: Service = Depends(get_service)) -> Any:
         row = ledger.get_code(code)
         return svc.public_row(row) if row else error("CODE_NOT_FOUND", "没找到这个兑换码，请核对后重试", 404)
+
+    @app.get("/api/v1/public/promo-config")
+    def public_promo_config(svc: Service = Depends(get_service)) -> Any:
+        return svc.public_promo_config()
 
     @app.post("/api/v1/public/codes/{code}/redeem")
     def public_redeem(code: str, body: RedeemRequest, svc: Service = Depends(get_service)) -> Any:
@@ -871,6 +880,28 @@ def create_app(
             return {"ok": True, "message": "测试邮件已发出，请去收件箱看看"}
         except Exception:
             return error("SMTP_ERROR", "测试邮件没发出去，请检查邮箱配置", 503)
+
+    @app.get("/api/v1/admin/retention/candidates", dependencies=[Depends(require_admin)])
+    def admin_retention_candidates(svc: Service = Depends(get_service)) -> Any:
+        return svc.retention_candidates()
+
+    @app.post("/api/v1/admin/retention/send-reminder", dependencies=[Depends(require_admin)])
+    def admin_retention_send_reminder(
+        body: RetentionSendReminderRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        result, err_code = svc.send_retention_reminder(body.code, body.kind, body.force)
+        if err_code:
+            messages = {
+                "CODE_NOT_FOUND": "没找到这个兑换码",
+                "RETENTION_NOT_ELIGIBLE": "只有已完成且无异常挂起的订单才能发送老客提醒",
+                "RETENTION_KIND_MISMATCH": "提醒类型与该订单规格不匹配",
+                "INVALID_EMAIL": "该订单没有可用的买家邮箱，无法发送邮件",
+                "SMTP_NOT_CONFIGURED": "未配置 SMTP 发信参数，请先配置 PLAN2_SMTP_HOST 和发件箱",
+                "SMTP_ERROR": "提醒邮件发送失败，请检查 SMTP 配置后重试",
+            }
+            return error(err_code, messages.get(err_code, "暂时无法发送提醒邮件"), status_for(err_code))
+        return result
 
     @app.get("/api/v1/admin/agiso/status", dependencies=[Depends(require_admin)])
     def admin_agiso_status(svc: Service = Depends(get_service)) -> Any:

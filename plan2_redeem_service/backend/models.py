@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -110,6 +110,12 @@ class Channel16688RestockRequest(BaseModel):
     sync_sold: bool = True
 
 
+class RetentionSendReminderRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    kind: Literal["renewal", "upgrade"]
+    force: bool = False
+
+
 class PublicCodeResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
     code: str
@@ -124,6 +130,7 @@ class PublicCodeResponse(BaseModel):
     fulfillment: dict[str, Any]
     buyer_notice: Optional[str]
     support_hint: str
+    promo: Optional[dict[str, Any]] = None
     created_at: str
     updated_at: str
 

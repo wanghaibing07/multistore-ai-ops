@@ -15,18 +15,20 @@ import { AdminLoginPage } from "./AdminLoginPage";
 import { AdminOrderDrawer } from "./AdminOrderDrawer";
 import { AdminOrdersPage } from "./AdminOrdersPage";
 import { AdminOverviewPage } from "./AdminOverviewPage";
+import { AdminRetentionPage } from "./AdminRetentionPage";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { AdminWallpaperBackdrop } from "./AdminWallpaperBackdrop";
 
 const ADMIN_TOKEN_STORAGE_KEY = "plan2_admin_token";
 
-type AdminTab = "overview" | "issue" | "orders" | "automation" | "settings";
+type AdminTab = "overview" | "issue" | "orders" | "automation" | "retention" | "settings";
 
 const TAB_PATHS: Record<AdminTab, string> = {
   overview: "/admin",
   issue: "/admin/issue",
   orders: "/admin/orders",
   automation: "/admin/automation",
+  retention: "/admin/retention",
   settings: "/admin/settings",
 };
 
@@ -45,6 +47,9 @@ function resolveTabFromPath(pathname: string): AdminTab {
   }
   if (normalized === "/admin/automation" || normalized.startsWith("/admin/automation/")) {
     return "automation";
+  }
+  if (normalized === "/admin/retention" || normalized.startsWith("/admin/retention/")) {
+    return "retention";
   }
   if (normalized === "/admin/settings" || normalized.startsWith("/admin/settings/")) {
     return "settings";
@@ -236,6 +241,7 @@ export function AdminPage() {
       count: manualAttentionCount,
     },
     { id: "automation", label: "渠道自动化", icon: "admin-wallet" },
+    { id: "retention", label: "老客续费", icon: "admin-happy" },
     { id: "settings", label: "价格与设置", icon: "admin-settings" },
   ];
 
@@ -354,6 +360,15 @@ export function AdminPage() {
 
         {activeTab === "automation" && (
           <AdminAutomationPage
+            token={token}
+            onUnauthorized={handleUnauthorized}
+            onMutated={handleDataMutated}
+            onSelectCode={(targetCode) => setSelectedCode(targetCode)}
+          />
+        )}
+
+        {activeTab === "retention" && (
+          <AdminRetentionPage
             token={token}
             onUnauthorized={handleUnauthorized}
             onMutated={handleDataMutated}

@@ -87,10 +87,22 @@
   },
   "buyer_notice": null,
   "support_hint": "如有疑问，请携带订单号与兑换码联系店铺客服处理。",
+  "promo": {
+    "public_shop_url": "",
+    "public_support_wechat": "",
+    "exclusive_promo_price_cny": 639,
+    "referral_reward_cny": 40,
+    "renewal_discount_cny": 50
+  },
   "created_at": "2026-11-23T06:00:00+08:00",
   "updated_at": "2026-11-23T06:00:00+08:00"
 }
 ```
+- `promo` 字段由环境变量（`PLAN2_PUBLIC_SHOP_URL`、`PLAN2_PUBLIC_SUPPORT_WECHAT`、`PLAN2_EXCLUSIVE_PROMO_PRICE_CNY`、`PLAN2_REFERRAL_REWARD_CNY`、`PLAN2_RENEWAL_DISCOUNT_CNY`）驱动，均为非敏感公开推广配置（仅允许 `http://`/`https://` 链接，其余置空）。
+
+### 4.1.1 查询公开推广与客服配置
+`GET /api/v1/public/promo-config`
+- `200 OK`：返回与 `PublicCodeResponse.promo` 相同结构的非敏感推广配置对象。
 - 独享整组已出货时，`delivery` 与 `warranty` 结构：
 ```json
 {
@@ -548,3 +560,21 @@
 
 ## 7. 健康检查
 `GET /api/v1/health` -> `{ "status": "ok", "execution_mode": "dry_run" }`
+
+## 8. 老客续费与升级运营接口 (`/api/v1/admin/retention/*`，需管理员鉴权)
+
+### 8.1 获取老客续费与拼车升级候选名单
+`GET /api/v1/admin/retention/candidates`
+- 仅筛选 `status="completed"` 且买家邮箱（`buyer_email` 或独享单 `warranty.admin_email`）非空合法的订单（排除 16688 异常挂起码）。
+- `200 OK`：
+  - `execution_mode` / `smtp_configured` / `promo`
+  - `summary`: `{ "exclusive_completed_count", "exclusive_due_soon_count", "shared_upgrade_count", "reminders_sent_count" }`
+  - `exclusive_renewals`: 已完成的 `ultra_exclusive_admin` 列表，按 `completed_at + 30 天` 最早到期升序排列，含 `code`、`buyer_email`、`buyer_email_masked`、`channel`、`goods_no`、`completed_at`、`expires_at`、`days_remaining`、`due_soon`（`<= 5` 天）、`reminder_sent`（`notification_keys` 键 `retention:renewal:{code}`）与可直接复制的 `copy_text`。
+  - `shared_upgrade_targets`: 已完成的共享车位（`ultra_shared_slot` / `ultra_shared_slot_random`）按小写 `buyer_email` 去重，自动排除已有已完成 `ultra_exclusive_admin` 订单的邮箱，按最近 `completed_at` 降序排列，含 `latest_code`、`buyer_email`、`buyer_email_masked`、`order_count`、`channel`、`last_completed_at`、`reminder_sent`（键 `retention:upgrade:{latest_code}`）与 `copy_text`。
+
+### 8.2 手动确认发送单条老客提醒邮件
+`POST /api/v1/admin/retention/send-reminder`
+- 请求体：`{ "code": "U20E-XXXX-YYYY", "kind": "renewal" | "upgrade", "force": false }`
+- 仅人工显式触发，绝不自动群发；通过 `notification_keys`（`retention:{kind}:{code}`）幂等去重（`force=true` 可强制重发）。
+- `dry_run` 模式下模拟记录到 `Mailer.sent` 而不连接真实 SMTP（返回 `status="simulated"`, `simulated=true`）；`live` 模式下未配置 SMTP 返回 `503 SMTP_NOT_CONFIGURED`，发信异常返回 `503 SMTP_ERROR`（不抛 500）。
+- 已发送且未传 `force=true` 返回 `200 OK`（`status="already_sent"`, `already_sent=true`）；成功发送后记录 `audit_events`。

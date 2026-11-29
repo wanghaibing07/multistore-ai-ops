@@ -21,12 +21,16 @@ import type {
   AdminIssueCodeRequest,
   AdminIssueCodeResponse,
   AdminOverviewResponse,
+  AdminRetentionCandidatesResponse,
+  AdminSendRetentionReminderRequest,
+  AdminSendRetentionReminderResponse,
   AdminSkuStatus,
   AdminTestEmailResponse,
   AdminUpdateSkuRequest,
   AdminUpstreamRefundRequest,
   ApiErrorEnvelope,
   PublicCodeResponse,
+  PublicPromoConfig,
   RedeemExclusiveRequest,
   RedeemSlotRequest,
   SkuKey,
@@ -159,6 +163,32 @@ export async function issueAdminCode(
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
   });
+}
+
+export async function getPublicPromoConfig(): Promise<PublicPromoConfig> {
+  return requestJson<PublicPromoConfig>("/api/v1/public/promo-config");
+}
+
+export async function getAdminRetentionCandidates(
+  token: string
+): Promise<AdminRetentionCandidatesResponse> {
+  return requestJson<AdminRetentionCandidatesResponse>("/api/v1/admin/retention/candidates", {
+    headers: authHeaders(token),
+  });
+}
+
+export async function sendAdminRetentionReminder(
+  token: string,
+  payload: AdminSendRetentionReminderRequest
+): Promise<AdminSendRetentionReminderResponse> {
+  return requestJson<AdminSendRetentionReminderResponse>(
+    "/api/v1/admin/retention/send-reminder",
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
 }
 
 export async function batchAdminCodes(
