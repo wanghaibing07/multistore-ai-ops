@@ -4,7 +4,7 @@ storage_dir: ./data/private
 public_base_url: https://redeem.example.com
 public_shop_url: ""
 public_support_wechat: ""
-exclusive_promo_price_cny: 639
+exclusive_promo_price_cny: 699
 referral_reward_cny: 40
 renewal_discount_cny: 50
 admin_token: replace-with-a-long-random-token

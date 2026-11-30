@@ -90,7 +90,7 @@
   "promo": {
     "public_shop_url": "",
     "public_support_wechat": "",
-    "exclusive_promo_price_cny": 639,
+    "exclusive_promo_price_cny": 699,
     "referral_reward_cny": 40,
     "renewal_discount_cny": 50
   },

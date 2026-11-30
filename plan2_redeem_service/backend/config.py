@@ -74,7 +74,7 @@ class Settings:
     support_contact_hint: str = "有问题请把订单号和兑换码发给客服。"
     public_shop_url: str = ""
     public_support_wechat: str = ""
-    exclusive_promo_price_cny: int = 639
+    exclusive_promo_price_cny: int = 699
     referral_reward_cny: int = 40
     renewal_discount_cny: int = 50
     agiso_app_id: str = ""
@@ -137,7 +137,7 @@ class Settings:
             "tg_transport": lambda value: (str(value).strip().lower() if value is not None else "") or "auto",
             "tg_api_id": _parse_int_or_default(0),
             "tg_timeout_seconds": _parse_float_or_default(20.0),
-            "exclusive_promo_price_cny": _parse_int_or_default(639),
+            "exclusive_promo_price_cny": _parse_int_or_default(699),
             "referral_reward_cny": _parse_int_or_default(40),
             "renewal_discount_cny": _parse_int_or_default(50),
         }

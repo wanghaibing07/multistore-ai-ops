@@ -26,7 +26,7 @@ def _make_app(tmp_path: Path, **setting_overrides):
         merchant_email="merchant@example.com",
         public_shop_url="https://shop.example.com/demo",
         public_support_wechat="demo_wechat_id",
-        exclusive_promo_price_cny=639,
+        exclusive_promo_price_cny=699,
         referral_reward_cny=40,
         renewal_discount_cny=50,
     )
@@ -154,7 +154,7 @@ def test_retention_candidates_sorting_dedup_exclusions_and_warranty_fallback(tmp
         assert upgrades[0]["latest_code"] == slot_new
         assert upgrades[0]["buyer_email"] == "repeat.slot@gmail.com"
         assert upgrades[0]["order_count"] == 2
-        assert "¥639" in upgrades[0]["copy_text"]
+        assert "¥699" in upgrades[0]["copy_text"]
 
 
 def test_send_retention_reminder_dry_run_dedup_force_and_validation(tmp_path: Path):
