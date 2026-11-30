@@ -75,8 +75,8 @@ class Settings:
     public_shop_url: str = ""
     public_support_wechat: str = ""
     exclusive_promo_price_cny: int = 699
-    referral_reward_cny: int = 40
-    renewal_discount_cny: int = 50
+    referral_reward_cny: int = 30
+    renewal_discount_cny: int = 30
     agiso_app_id: str = ""
     agiso_app_secret: str = ""
     agiso_access_token: str = ""
@@ -138,8 +138,8 @@ class Settings:
             "tg_api_id": _parse_int_or_default(0),
             "tg_timeout_seconds": _parse_float_or_default(20.0),
             "exclusive_promo_price_cny": _parse_int_or_default(699),
-            "referral_reward_cny": _parse_int_or_default(40),
-            "renewal_discount_cny": _parse_int_or_default(50),
+            "referral_reward_cny": _parse_int_or_default(30),
+            "renewal_discount_cny": _parse_int_or_default(30),
         }
         config_path = os.environ.get("PLAN2_CONFIG_FILE")
         if config_path:

@@ -27,8 +27,8 @@ def _make_app(tmp_path: Path, **setting_overrides):
         public_shop_url="https://shop.example.com/demo",
         public_support_wechat="demo_wechat_id",
         exclusive_promo_price_cny=699,
-        referral_reward_cny=40,
-        renewal_discount_cny=50,
+        referral_reward_cny=30,
+        renewal_discount_cny=30,
     )
     defaults.update(setting_overrides)
     settings = Settings(**defaults)
@@ -61,8 +61,8 @@ def test_public_promo_config_and_url_sanitization(tmp_path: Path):
         public_shop_url="javascript:alert(1)",
         public_support_wechat="  support_demo  ",
         exclusive_promo_price_cny=-10,
-        referral_reward_cny=40,
-        renewal_discount_cny=50,
+        referral_reward_cny=30,
+        renewal_discount_cny=30,
     )
     with TestClient(app) as c:
         promo_resp = c.get("/api/v1/public/promo-config")
@@ -71,8 +71,8 @@ def test_public_promo_config_and_url_sanitization(tmp_path: Path):
             "public_shop_url": "",
             "public_support_wechat": "support_demo",
             "exclusive_promo_price_cny": 0,
-            "referral_reward_cny": 40,
-            "renewal_discount_cny": 50,
+            "referral_reward_cny": 30,
+            "renewal_discount_cny": 30,
         }
 
         code = _issue_code(c, "ultra_exclusive_admin")
@@ -148,6 +148,8 @@ def test_retention_candidates_sorting_dedup_exclusions_and_warranty_fallback(tmp
         assert renewals[1]["buyer_email"] == "warrantyonly@gmail.com"
         assert "https://shop.example.com/demo" in renewals[0]["copy_text"]
         assert "demo_wechat_id" in renewals[0]["copy_text"]
+        assert "直减 ¥30" in renewals[0]["copy_text"]
+        assert "即返 ¥30" in renewals[0]["copy_text"]
 
         upgrades = data["shared_upgrade_targets"]
         assert len(upgrades) == 1

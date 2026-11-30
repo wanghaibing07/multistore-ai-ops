@@ -91,8 +91,8 @@
     "public_shop_url": "",
     "public_support_wechat": "",
     "exclusive_promo_price_cny": 699,
-    "referral_reward_cny": 40,
-    "renewal_discount_cny": 50
+    "referral_reward_cny": 30,
+    "renewal_discount_cny": 30
   },
   "created_at": "2026-11-23T06:00:00+08:00",
   "updated_at": "2026-11-23T06:00:00+08:00"
