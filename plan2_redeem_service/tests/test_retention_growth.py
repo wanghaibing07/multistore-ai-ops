@@ -55,7 +55,7 @@ def _mark_code(app, code: str, **fields) -> None:
         conn.execute(f"UPDATE codes SET {cols} WHERE code=?", params)
 
 
-def test_public_promo_config_and_url_sanitization(tmp_path: Path):
+def test_buyer_public_api_hides_promo_and_admin_sanitizes_config(tmp_path: Path):
     app, _, _ = _make_app(
         tmp_path,
         public_shop_url="javascript:alert(1)",
@@ -65,20 +65,24 @@ def test_public_promo_config_and_url_sanitization(tmp_path: Path):
         renewal_discount_cny=30,
     )
     with TestClient(app) as c:
-        promo_resp = c.get("/api/v1/public/promo-config")
-        assert promo_resp.status_code == 200
-        assert promo_resp.json() == {
+        assert c.get("/api/v1/public/promo-config").status_code == 404
+
+        code = _issue_code(c, "ultra_exclusive_admin")
+        public_resp = c.get(f"/api/v1/public/codes/{code}")
+        assert public_resp.status_code == 200
+        public_body = public_resp.json()
+        assert "promo" not in public_body
+        assert "support_demo" not in json.dumps(public_body, ensure_ascii=False)
+
+        admin_resp = c.get("/api/v1/admin/retention/candidates", headers=ADMIN)
+        assert admin_resp.status_code == 200
+        assert admin_resp.json()["promo"] == {
             "public_shop_url": "",
             "public_support_wechat": "support_demo",
             "exclusive_promo_price_cny": 0,
             "referral_reward_cny": 30,
             "renewal_discount_cny": 30,
         }
-
-        code = _issue_code(c, "ultra_exclusive_admin")
-        public_resp = c.get(f"/api/v1/public/codes/{code}")
-        assert public_resp.status_code == 200
-        assert public_resp.json()["promo"] == promo_resp.json()
 
 
 def test_retention_candidates_sorting_dedup_exclusions_and_warranty_fallback(tmp_path: Path):
@@ -294,3 +298,88 @@ def test_send_retention_reminder_live_smtp_errors_release_dedupe_key(tmp_path: P
         assert resp2.status_code == 503
         assert resp2.json()["error_code"] == "SMTP_ERROR"
         assert not app2.state.ledger.has_notification(f"retention:renewal:{exc_code2}")
+
+
+def test_public_endpoints_never_leak_valid_promo_and_empty_config_degrades_cleanly(tmp_path: Path):
+    app, _, _ = _make_app(
+        tmp_path / "with_valid_promo",
+        public_shop_url="https://shop.example.com/demo",
+        public_support_wechat="wechat_secret_demo",
+    )
+    with TestClient(app) as client:
+        code = _issue_code(client, "ultra_shared_slot", channel="taobao", goods_no=None)
+        redeem_resp = client.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={
+                "buyer_email": "clean.buyer@gmail.com",
+                "buyer_email_confirm": "clean.buyer@gmail.com",
+                "preflight_confirmed": True,
+            },
+        )
+        assert redeem_resp.status_code == 200
+        refresh_resp = client.post(f"/api/v1/public/codes/{code}/refresh")
+        assert refresh_resp.status_code == 200
+        for resp in (client.get(f"/api/v1/public/codes/{code}"), redeem_resp, refresh_resp):
+            assert resp.status_code == 200
+            body = resp.json()
+            assert "promo" not in body
+            dumped = json.dumps(body, ensure_ascii=False)
+            assert "wechat_secret_demo" not in dumped
+            assert "https://shop.example.com/demo" not in dumped
+
+        exc_public = _issue_code(client, "ultra_exclusive_admin", channel="taobao", goods_no=None)
+        exc_redeem = client.post(
+            f"/api/v1/public/codes/{exc_public}/redeem",
+            json={"preflight_confirmed": True},
+        )
+        assert exc_redeem.status_code == 200
+        exc_warranty = client.post(
+            f"/api/v1/public/codes/{exc_public}/warranty",
+            data={
+                "admin_email": "clean.admin@gmail.com",
+                "admin_email_confirm": "clean.admin@gmail.com",
+            },
+            files={"screenshot": ("proof.png", b"png-bytes", "image/png")},
+        )
+        assert exc_warranty.status_code == 200
+        for resp in (exc_redeem, exc_warranty):
+            body = resp.json()
+            assert "promo" not in body
+            dumped = json.dumps(body, ensure_ascii=False)
+            assert "wechat_secret_demo" not in dumped
+            assert "https://shop.example.com/demo" not in dumped
+
+    app_empty, _, mailer_empty = _make_app(
+        tmp_path / "empty_promo",
+        public_shop_url="",
+        public_support_wechat="",
+    )
+    now_str = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    with TestClient(app_empty) as client_empty:
+        exc_code = _issue_code(client_empty, "ultra_exclusive_admin")
+        _mark_code(app_empty, exc_code, status="completed", buyer_email="empty.exc@gmail.com", completed_at=now_str)
+        shared_code = _issue_code(client_empty, "ultra_shared_slot")
+        _mark_code(app_empty, shared_code, status="completed", buyer_email="empty.shared@gmail.com", completed_at=now_str)
+
+        cand = client_empty.get("/api/v1/admin/retention/candidates", headers=ADMIN)
+        assert cand.status_code == 200
+        payload = cand.json()
+        assert payload["promo"]["public_shop_url"] == ""
+        assert payload["promo"]["public_support_wechat"] == ""
+        for text in (
+            payload["exclusive_renewals"][0]["copy_text"],
+            payload["shared_upgrade_targets"][0]["copy_text"],
+        ):
+            assert "微信" not in text
+            assert "链接" not in text
+            assert "http" not in text
+
+        for code_val, kind in ((exc_code, "renewal"), (shared_code, "upgrade")):
+            send_resp = client_empty.post(
+                "/api/v1/admin/retention/send-reminder",
+                headers=ADMIN,
+                json={"code": code_val, "kind": kind},
+            )
+            assert send_resp.status_code == 200
+            assert "微信" not in mailer_empty.sent[-1]["body"]
+            assert "http" not in mailer_empty.sent[-1]["body"]

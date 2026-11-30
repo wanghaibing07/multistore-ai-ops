@@ -14,7 +14,6 @@ import {
   refreshPublicCode,
   submitPublicWarranty,
 } from "../api/client";
-import { BuyerGrowthPromoCard } from "../components/BuyerGrowthPromoCard";
 import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
 import { CastoriceIcon } from "../components/CastoriceIcon";
 import {
@@ -1123,19 +1122,6 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               </section>
             ) : null}
 
-            {!isExclusive &&
-            (record.status === "waiting_fulfillment" ||
-              record.status === "validating" ||
-              record.status === "purchasing" ||
-              record.status === "completed") ? (
-              <BuyerGrowthPromoCard
-                variant="shared-upgrade"
-                code={record.code}
-                promo={record.promo}
-                style={staggerStyle(4)}
-              />
-            ) : null}
-
             {/* ===============================================================
                 FLOW B: EXCLUSIVE ADMIN (ultra_exclusive_admin)
                =============================================================== */}
@@ -1829,15 +1815,6 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   </div>
                 </details>
               </section>
-            ) : null}
-
-            {isExclusive && record.status === "completed" ? (
-              <BuyerGrowthPromoCard
-                variant="exclusive-renewal"
-                code={record.code}
-                promo={record.promo}
-                style={staggerStyle(5)}
-              />
             ) : null}
           </>
         ) : null}

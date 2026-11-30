@@ -30,7 +30,6 @@ import type {
   AdminUpstreamRefundRequest,
   ApiErrorEnvelope,
   PublicCodeResponse,
-  PublicPromoConfig,
   RedeemExclusiveRequest,
   RedeemSlotRequest,
   SkuKey,
@@ -163,10 +162,6 @@ export async function issueAdminCode(
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
   });
-}
-
-export async function getPublicPromoConfig(): Promise<PublicPromoConfig> {
-  return requestJson<PublicPromoConfig>("/api/v1/public/promo-config");
 }
 
 export async function getAdminRetentionCandidates(

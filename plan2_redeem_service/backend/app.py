@@ -436,10 +436,6 @@ def create_app(
         row = ledger.get_code(code)
         return svc.public_row(row) if row else error("CODE_NOT_FOUND", "没找到这个兑换码，请核对后重试", 404)
 
-    @app.get("/api/v1/public/promo-config")
-    def public_promo_config(svc: Service = Depends(get_service)) -> Any:
-        return svc.public_promo_config()
-
     @app.post("/api/v1/public/codes/{code}/redeem")
     def public_redeem(code: str, body: RedeemRequest, svc: Service = Depends(get_service)) -> Any:
         result, err_code = svc.redeem(

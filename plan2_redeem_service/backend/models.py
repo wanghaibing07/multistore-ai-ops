@@ -130,7 +130,6 @@ class PublicCodeResponse(BaseModel):
     fulfillment: dict[str, Any]
     buyer_notice: Optional[str]
     support_hint: str
-    promo: Optional[dict[str, Any]] = None
     created_at: str
     updated_at: str
 

@@ -1455,7 +1455,6 @@ class Service:
             },
             "buyer_notice": notice,
             "support_hint": self.settings.support_contact_hint,
-            "promo": self.public_promo_config(),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

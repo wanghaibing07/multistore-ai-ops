@@ -83,7 +83,6 @@ export interface PublicCodeResponse {
   fulfillment: PublicFulfillmentInfo;
   buyer_notice: string | null;
   support_hint: string;
-  promo?: PublicPromoConfig;
   created_at: string;
   updated_at: string;
   cooldown_seconds?: number;
