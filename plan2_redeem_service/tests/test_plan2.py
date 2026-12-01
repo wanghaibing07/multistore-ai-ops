@@ -2836,3 +2836,486 @@ def test_random_credit_shared_slot_issue_redeem_and_delivery_message(components)
         assert "【共享车位·提货与使用须知】" in mixed
         assert "【共享车位（随机积分）·提货与使用须知】" in mixed
 
+
+def test_low_balance_auto_recovery_settings_defaults_and_env_override(monkeypatch):
+    monkeypatch.delenv("PLAN2_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED", raising=False)
+    monkeypatch.delenv("PLAN2_LOW_BALANCE_RECOVERY_INTERVAL_SECONDS", raising=False)
+    defaults = Settings.from_env()
+    assert defaults.low_balance_auto_recovery_enabled is True
+    assert defaults.low_balance_recovery_interval_seconds == 60
+
+    monkeypatch.setenv("PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED", "false")
+    monkeypatch.setenv("PLAN2_LOW_BALANCE_RECOVERY_INTERVAL_SECONDS", "120")
+    overridden = Settings.from_env()
+    assert overridden.low_balance_auto_recovery_enabled is False
+    assert overridden.low_balance_recovery_interval_seconds == 120
+
+
+def test_low_balance_auto_recovery_fifo_budget_zero_calls_and_repeat_cycle(components, monkeypatch):
+    app, _, canboso, channel, mailer = components
+    service = app.state.service
+    ledger = app.state.ledger
+
+    upstream_calls = {"balance": 0, "products": 0}
+    orig_get_balance = canboso.get_balance
+    orig_list_products = canboso.list_products
+
+    def tracked_get_balance():
+        upstream_calls["balance"] += 1
+        return orig_get_balance()
+
+    def tracked_list_products(force_refresh: bool = False):
+        upstream_calls["products"] += 1
+        return orig_list_products(force_refresh=force_refresh)
+
+    monkeypatch.setattr(canboso, "get_balance", tracked_get_balance)
+    monkeypatch.setattr(canboso, "list_products", tracked_list_products)
+
+    # 无候选码时不应发任何 Canboso 请求
+    idle_result = service.recover_low_balance_codes()
+    assert idle_result["checked"] is False
+    assert idle_result["recovered_codes"] == []
+    assert upstream_calls == {"balance": 0, "products": 0}
+
+    with client(app) as http_client:
+        batch_excl = http_client.post(
+            "/api/v1/admin/codes/batch",
+            headers=ADMIN,
+            json={"sku_key": "ultra_exclusive_admin", "channel": "16688", "goods_no": "G-EXCL-1", "count": 1},
+        )
+        assert batch_excl.status_code == 201, batch_excl.text
+        exclusive_code = batch_excl.json()["codes"][0]
+        shared_first = issue(
+            http_client,
+            sku="ultra_shared_slot",
+            channel="taobao",
+            external_order_id="TB-AUTO-1",
+            remark="先提交拼车",
+        )
+        shared_second = issue(
+            http_client,
+            sku="ultra_shared_slot",
+            channel="taobao",
+            external_order_id="TB-AUTO-2",
+            remark="后提交拼车",
+        )
+
+        # 模拟 16688 OpenAPI 暂停且钱包余额仅 $5
+        def paused_verify(code: str, goods_no: str):
+            raise UpstreamError(502, "平台临时暂停 OpenAPI 服务", rejected=True)
+
+        monkeypatch.setattr(channel, "verify_order", paused_verify)
+        canboso.balance = 5.0
+
+        # 触发一次低余额告警，验证低于阈值时不会提前清除 low-balance 键
+        low_overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert low_overview.status_code == 200
+        assert any("低余额报警" in mail["subject"] for mail in mailer.sent)
+        mailer.sent.clear()
+
+        # 三个码按先后顺序提交并全部因 LOW_BALANCE 进人工处理
+        assert http_client.post(
+            f"/api/v1/public/codes/{exclusive_code}/redeem",
+            json={"preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        assert http_client.post(
+            f"/api/v1/public/codes/{shared_first}/redeem",
+            json={"buyer_email": "first@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        assert http_client.post(
+            f"/api/v1/public/codes/{shared_second}/redeem",
+            json={"buyer_email": "second@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+
+        # 明确拉开 submitted_at 保证 FIFO 顺序可确定验证
+        with ledger.transaction(immediate=True) as conn:
+            conn.execute("UPDATE codes SET submitted_at=? WHERE code=?", ("2026-12-01T10:00:00+08:00", exclusive_code))
+            conn.execute("UPDATE codes SET submitted_at=? WHERE code=?", ("2026-12-01T10:01:00+08:00", shared_first))
+            conn.execute("UPDATE codes SET submitted_at=? WHERE code=?", ("2026-12-01T10:02:00+08:00", shared_second))
+
+        mailer.sent.clear()
+
+        # 充值到 $20（不够独享 $67.50，够 1 个拼车 $13.47 不够 2 个，且仍低于 $80 低余额阈值）
+        canboso.balance = 20.0
+        partial = service.recover_low_balance_codes()
+        assert partial["checked"] is True
+        assert partial["recovered_codes"] == [shared_first]
+        assert partial["skipped_count"] == 2
+
+        # 核对 shared_first 已退回 unused 且保留外部单号和备注、写清审计
+        first_detail = http_client.get(f"/api/v1/admin/codes/{shared_first}", headers=ADMIN).json()
+        assert first_detail["status"] == "unused"
+        assert first_detail["external_order_id"] == "TB-AUTO-1"
+        assert first_detail["remark"] == "先提交拼车"
+        assert first_detail["buyer_email"] is None
+        assert first_detail["last_error_code"] is None
+        assert any(ev["reason"].startswith("auto_reset_low_balance:") for ev in first_detail["audit_events"])
+        assert any(
+            "已自动恢复 1 个兑换码为待提货" in mail["subject"] and shared_first in mail["body"]
+            for mail in mailer.sent
+        )
+
+        # 低于阈值时 low-balance 通知键未清除，claim 返回 False
+        assert ledger.claim_notification("low-balance") is False
+
+        # 二次余额不足循环：钱包再次变低，买家重交 shared_first 再次进人工且能重新报警
+        mailer.sent.clear()
+        canboso.balance = 1.0
+        second_fail = http_client.post(
+            f"/api/v1/public/codes/{shared_first}/redeem",
+            json={"buyer_email": "first-retry@gmail.com", "preflight_confirmed": True},
+        )
+        assert second_fail.status_code == 200
+        assert second_fail.json()["status"] == "needs_manual_review"
+        assert any(shared_first in mail["subject"] or shared_first in mail["body"] for mail in mailer.sent)
+
+        with ledger.transaction(immediate=True) as conn:
+            conn.execute("UPDATE codes SET submitted_at=? WHERE code=?", ("2026-12-01T10:03:00+08:00", shared_first))
+
+        # 充值到 $100（高于 $80 阈值且覆盖全部 3 单 $94.44），通过 overview 触发恢复
+        mailer.sent.clear()
+        canboso.balance = 100.0
+        refreshed_overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert refreshed_overview.status_code == 200
+        overview_body = refreshed_overview.json()
+        assert overview_body["low_balance_recovery"]["enabled"] is True
+        assert overview_body["low_balance_recovery"]["recovered_codes"] == [exclusive_code, shared_second, shared_first]
+        assert overview_body["counts"]["needs_manual_review"] == 0
+        assert overview_body["counts"]["unused"] == 3
+
+        # 余额回到阈值以上后 low-balance 键被清除，若以后再次跌破可重新触发告警
+        canboso.balance = 10.0
+        mailer.sent.clear()
+        assert http_client.get("/api/v1/admin/overview", headers=ADMIN).status_code == 200
+        assert any("低余额报警" in mail["subject"] for mail in mailer.sent)
+
+        # 恢复后买家凭原码重交全部正常成交（16688 暂停降级和淘宝单均可直接下单）
+        canboso.balance = 200.0
+        resub_shared = http_client.post(
+            f"/api/v1/public/codes/{shared_first}/redeem",
+            json={"buyer_email": "first-final@gmail.com", "preflight_confirmed": True},
+        )
+        assert resub_shared.status_code == 200
+        assert resub_shared.json()["status"] == "waiting_fulfillment"
+
+        resub_excl = http_client.post(
+            f"/api/v1/public/codes/{exclusive_code}/redeem",
+            json={"preflight_confirmed": True},
+        )
+        assert resub_excl.status_code == 200
+        assert resub_excl.json()["status"] == "delivered_pending_warranty"
+
+
+def test_low_balance_auto_recovery_blocks_non_low_balance_and_unsafe_codes(components, monkeypatch):
+    app, _, canboso, channel, _ = components
+    service = app.state.service
+    ledger = app.state.ledger
+    shared_pid = SKUS["ultra_shared_slot"]["product_id"]
+    excl_pid = SKUS["ultra_exclusive_admin"]["product_id"]
+
+    with client(app) as http_client:
+        # 1) 缺货单（随后后台重试遇 LOW_BALANCE 覆写 last_error_code）→ 严禁自动恢复
+        oos_code = issue(http_client)
+        canboso.products[shared_pid]["availability"]["available"] = 0
+        assert http_client.post(
+            f"/api/v1/public/codes/{oos_code}/redeem",
+            json={"buyer_email": "oos@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        canboso.products[shared_pid]["availability"]["available"] = 5
+        canboso.balance = 1.0
+        retry_oos = http_client.post(f"/api/v1/admin/codes/{oos_code}/retry", headers=ADMIN, json={"note": "重试"})
+        assert retry_oos.status_code == 503 and retry_oos.json()["error_code"] == "LOW_BALANCE"
+
+        # 2) 超限价单 → 严禁自动恢复
+        price_code = issue(http_client)
+        canboso.balance = 200.0
+        orig_price = canboso.products[shared_pid]["price"]["amount"]
+        canboso.products[shared_pid]["price"]["amount"] = 99.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{price_code}/redeem",
+            json={"buyer_email": "price@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        canboso.products[shared_pid]["price"]["amount"] = orig_price
+
+        # 3) 曾真实进入下单超时后，又被后台重试 LOW_BALANCE 覆写 → 严禁自动恢复
+        timeout_code = issue(http_client)
+        orig_purchase = canboso.purchase
+
+        def fail_timeout(key, payload):
+            raise UpstreamTimeout("canboso timeout")
+
+        monkeypatch.setattr(canboso, "purchase", fail_timeout)
+        assert http_client.post(
+            f"/api/v1/public/codes/{timeout_code}/redeem",
+            json={"buyer_email": "timeout@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        monkeypatch.setattr(canboso, "purchase", orig_purchase)
+        canboso.balance = 1.0
+        retry_timeout = http_client.post(f"/api/v1/admin/codes/{timeout_code}/retry", headers=ADMIN, json={})
+        assert retry_timeout.status_code == 503 and retry_timeout.json()["error_code"] == "LOW_BALANCE"
+
+        # 4) 先 LOW_BALANCE，后 admin_retry 进入 purchasing 再超时，最后又 LOW_BALANCE → 严禁自动恢复
+        retry_purchasing_code = issue(http_client)
+        canboso.balance = 1.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{retry_purchasing_code}/redeem",
+            json={"buyer_email": "rp@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        canboso.balance = 200.0
+        monkeypatch.setattr(canboso, "purchase", fail_timeout)
+        retry_enter_purchasing = http_client.post(
+            f"/api/v1/admin/codes/{retry_purchasing_code}/retry",
+            headers=ADMIN,
+            json={},
+        )
+        assert retry_enter_purchasing.status_code in {200, 503}
+        monkeypatch.setattr(canboso, "purchase", orig_purchase)
+        canboso.balance = 1.0
+        retry_rp = http_client.post(f"/api/v1/admin/codes/{retry_purchasing_code}/retry", headers=ADMIN, json={})
+        assert retry_rp.status_code == 503 and retry_rp.json()["error_code"] == "LOW_BALANCE"
+
+        # 5) 16688 拒单后的 LOW_BALANCE → 严禁自动恢复
+        batch_rej = http_client.post(
+            "/api/v1/admin/codes/batch",
+            headers=ADMIN,
+            json={"sku_key": "ultra_exclusive_admin", "channel": "16688", "goods_no": "G-REJ", "count": 1},
+        )
+        assert batch_rej.status_code == 201, batch_rej.text
+        rejected_16688_code = batch_rej.json()["codes"][0]
+        canboso.balance = 1.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{rejected_16688_code}/redeem",
+            json={"preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        ledger.transition(
+            rejected_16688_code,
+            "needs_manual_review",
+            "16688_platform_sale_rejected",
+            allowed=("needs_manual_review",),
+        )
+
+        # 6) 已作废的码 → 严禁自动恢复
+        revoked_code = issue(http_client)
+        canboso.balance = 1.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{revoked_code}/redeem",
+            json={"buyer_email": "rev@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        assert http_client.post(f"/api/v1/admin/codes/{revoked_code}/revoke", headers=ADMIN, json={"reason": "refund"}).status_code == 200
+
+        # 7) 合法 LOW_BALANCE 且后台预检重试再次 LOW_BALANCE（未进入 purchasing）→ 允许自动恢复
+        valid_code = issue(http_client)
+        canboso.balance = 1.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{valid_code}/redeem",
+            json={"buyer_email": "valid@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+        retry_valid = http_client.post(f"/api/v1/admin/codes/{valid_code}/retry", headers=ADMIN, json={})
+        assert retry_valid.status_code == 503 and retry_valid.json()["error_code"] == "LOW_BALANCE"
+
+        # 8) 合法 LOW_BALANCE 但对应 SKU 此时缺货或超限价 → 暂不恢复，恢复上架/正常价后才恢复
+        blocked_by_sku_code = issue(http_client, sku="ultra_exclusive_admin")
+        assert http_client.post(
+            f"/api/v1/public/codes/{blocked_by_sku_code}/redeem",
+            json={"preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+
+        canboso.balance = 500.0
+        canboso.products[excl_pid]["availability"]["available"] = 0
+        first_pass = service.recover_low_balance_codes()
+        assert first_pass["recovered_codes"] == [valid_code]
+
+        # 独享改为有货但超限价，仍不恢复
+        canboso.products[excl_pid]["availability"]["available"] = 3
+        orig_excl_price = canboso.products[excl_pid]["price"]["amount"]
+        canboso.products[excl_pid]["price"]["amount"] = 999.0
+        second_pass = service.recover_low_balance_codes()
+        assert second_pass["recovered_codes"] == []
+
+        # 独享价格恢复正常后，仅 blocked_by_sku_code 被自动恢复，其余 6 个高危/非低余额码保持原状
+        canboso.products[excl_pid]["price"]["amount"] = orig_excl_price
+        third_pass = service.recover_low_balance_codes()
+        assert third_pass["recovered_codes"] == [blocked_by_sku_code]
+
+        for blocked in (oos_code, price_code, timeout_code, retry_purchasing_code, rejected_16688_code):
+            assert ledger.get_code(blocked)["status"] == "needs_manual_review"
+        assert ledger.get_code(revoked_code)["status"] == "revoked"
+
+
+def test_low_balance_auto_recovery_via_admin_refresh_and_public_refresh_with_cooldown(components, monkeypatch):
+    app, _, canboso, _, _ = components
+    service = app.state.service
+
+    balance_calls = {"count": 0}
+    orig_get_balance = canboso.get_balance
+
+    def counted_get_balance():
+        balance_calls["count"] += 1
+        return orig_get_balance()
+
+    monkeypatch.setattr(canboso, "get_balance", counted_get_balance)
+
+    with client(app) as http_client:
+        # 1) 测试 POST /api/v1/admin/upstream/refresh 触发自动恢复
+        admin_code = issue(http_client)
+        canboso.balance = 1.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{admin_code}/redeem",
+            json={"buyer_email": "adm@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+
+        canboso.balance = 50.0
+        refreshed = http_client.post("/api/v1/admin/upstream/refresh", headers=ADMIN)
+        assert refreshed.status_code == 200
+        assert refreshed.json()["low_balance_recovery"]["recovered_codes"] == [admin_code]
+        assert http_client.get(f"/api/v1/admin/codes/{admin_code}", headers=ADMIN).json()["status"] == "unused"
+
+        # 2) 测试 POST /api/v1/public/codes/{code}/refresh 触发自动恢复与 15s 冷却
+        public_code = issue(http_client)
+        canboso.balance = 1.0
+        assert http_client.post(
+            f"/api/v1/public/codes/{public_code}/redeem",
+            json={"buyer_email": "pub@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
+
+        balance_calls["count"] = 0
+        first_refresh = http_client.post(f"/api/v1/public/codes/{public_code}/refresh")
+        assert first_refresh.status_code == 200
+        assert first_refresh.json()["status"] == "needs_manual_review"
+        assert first_refresh.json()["cooldown_seconds"] == 0
+        assert balance_calls["count"] == 1
+
+        # 冷却期内再次刷新不调用 Canboso，直接返回剩余冷却秒数
+        second_refresh = http_client.post(f"/api/v1/public/codes/{public_code}/refresh")
+        assert second_refresh.status_code == 200
+        assert second_refresh.json()["status"] == "needs_manual_review"
+        assert second_refresh.json()["cooldown_seconds"] > 0
+        assert balance_calls["count"] == 1
+
+        # 开关关闭时不触发自动恢复
+        service.settings.low_balance_auto_recovery_enabled = False
+        service._public_low_balance_check_at = None
+        canboso.balance = 50.0
+        disabled_overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert disabled_overview.status_code == 200
+        assert disabled_overview.json()["low_balance_recovery"]["enabled"] is False
+        assert disabled_overview.json()["low_balance_recovery"]["recovered_codes"] == []
+        disabled_refresh = http_client.post(f"/api/v1/public/codes/{public_code}/refresh")
+        assert disabled_refresh.status_code == 200
+        assert disabled_refresh.json()["status"] == "needs_manual_review"
+
+        # 重新打开开关并跳过冷却后，买家刷新立即可恢复为 unused 并直接重交
+        service.settings.low_balance_auto_recovery_enabled = True
+        service._public_low_balance_check_at = None
+        recovered_refresh = http_client.post(f"/api/v1/public/codes/{public_code}/refresh")
+        assert recovered_refresh.status_code == 200
+        assert recovered_refresh.json()["status"] == "unused"
+        assert recovered_refresh.json()["cooldown_seconds"] == 0
+
+        resubmitted = http_client.post(
+            f"/api/v1/public/codes/{public_code}/redeem",
+            json={"buyer_email": "pub-ok@gmail.com", "preflight_confirmed": True},
+        )
+        assert resubmitted.status_code == 200
+        assert resubmitted.json()["status"] == "waiting_fulfillment"
+
+
+def test_low_balance_auto_recovery_blocks_agiso_refund_and_preserves_cooldown(components, monkeypatch):
+    app, _, canboso, _, _ = components
+    service = app.state.service
+    ledger = app.state.ledger
+
+    assert service._extract_canboso_balance_usd({"balanceUsd": True}) is None
+    assert service._extract_canboso_balance_usd({"balance": False}) is None
+
+    balance_calls = {"count": 0}
+    orig_get_balance = canboso.get_balance
+
+    def counted_get_balance():
+        balance_calls["count"] += 1
+        return orig_get_balance()
+
+    monkeypatch.setattr(canboso, "get_balance", counted_get_balance)
+
+    with client(app) as http_client:
+        # 1) 同父单下两个子单：OID-1A 退款成功(65536) 必须拦截自动和手动重置，OID-1B 正常子单不受影响
+        refunded_sub = issue(http_client, channel="taobao", external_order_id="TB-RF-1")
+        normal_sub = issue(http_client, channel="taobao", external_order_id="TB-RF-1")
+        ledger.record_agiso_native_delivery(
+            tid="TB-RF-1", oid="OID-1A", code=refunded_sub, sku_key="ultra_shared_slot",
+        )
+        ledger.record_agiso_native_delivery(
+            tid="TB-RF-1", oid="OID-1B", code=normal_sub, sku_key="ultra_shared_slot",
+        )
+
+        # 2) 无 agiso_deliveries 记录、仅靠 external_order_id 匹配的淘宝码：申请退款(256)拦截，撤销退款(32768)后放行
+        pending_refund_code = issue(http_client, channel="taobao", external_order_id="TB-RF-2")
+
+        canboso.balance = 1.0
+        for code, email in (
+            (refunded_sub, "rf1a@gmail.com"),
+            (normal_sub, "rf1b@gmail.com"),
+            (pending_refund_code, "rf2@gmail.com"),
+        ):
+            resp = http_client.post(
+                f"/api/v1/public/codes/{code}/redeem",
+                json={"buyer_email": email, "preflight_confirmed": True},
+            )
+            assert resp.status_code == 200
+            assert resp.json()["status"] == "needs_manual_review"
+
+        res_65536 = service.handle_agiso_refund(
+            {"Tid": "TB-RF-1", "Oid": "OID-1A", "RefundId": "RF-1A", "RefundFee": "99.00"},
+            aopic=65536,
+        )
+        assert res_65536["status"] == "refund_alert_sent"
+
+        res_256 = service.handle_agiso_refund(
+            {"Tid": "TB-RF-2", "Oid": "TB-RF-2", "RefundId": "RF-2", "RefundFee": "99.00"},
+            aopic=256,
+        )
+        assert res_256["status"] == "refund_alert_sent"
+
+        # 不可恢复的已退款码刷新状态时，不应打上游也不应消耗全局 15s 冷却
+        balance_calls["count"] = 0
+        service._public_low_balance_check_at = None
+        blocked_refresh = http_client.post(f"/api/v1/public/codes/{refunded_sub}/refresh")
+        assert blocked_refresh.status_code == 200
+        assert blocked_refresh.json()["status"] == "needs_manual_review"
+        assert blocked_refresh.json()["cooldown_seconds"] == 0
+        assert balance_calls["count"] == 0
+        assert service._public_low_balance_check_at is None
+
+        # 钱包充钱后，打开总览和买家刷新都只恢复未退款的 normal_sub，两个退款码均保持 needs_manual_review
+        canboso.balance = 200.0
+        overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert overview.status_code == 200
+        assert overview.json()["low_balance_recovery"]["recovered_codes"] == [normal_sub]
+        assert ledger.get_code(normal_sub)["status"] == "unused"
+        assert ledger.get_code(refunded_sub)["status"] == "needs_manual_review"
+        assert ledger.get_code(pending_refund_code)["status"] == "needs_manual_review"
+
+        # 管理台手动退回待提货也同样拦截已退款和退款中兑换码
+        for blocked in (refunded_sub, pending_refund_code):
+            detail = http_client.get(f"/api/v1/admin/codes/{blocked}", headers=ADMIN)
+            assert detail.status_code == 200
+            assert detail.json()["can_reset_unused"] is False
+            manual_reset = http_client.post(
+                f"/api/v1/admin/codes/{blocked}/reset-unused",
+                headers=ADMIN,
+                json={"note": "尝试强行重置退款码"},
+            )
+            assert manual_reset.status_code == 409
+            assert manual_reset.json()["error_code"] == "RESET_NOT_AVAILABLE"
+
+        # 买家撤销退款(32768)且无退款成功(65536)时，pending_refund_code 可重新恢复；refunded_sub 永久拦截
+        service.handle_agiso_refund_closed(
+            {"Tid": "TB-RF-2", "Oid": "TB-RF-2", "RefundId": "RF-2", "RefundFee": "99.00"},
+        )
+        service._public_low_balance_check_at = None
+        recovered = http_client.post(f"/api/v1/public/codes/{pending_refund_code}/refresh")
+        assert recovered.status_code == 200
+        assert recovered.json()["status"] == "unused"
+        assert ledger.get_code(refunded_sub)["status"] == "needs_manual_review"
+

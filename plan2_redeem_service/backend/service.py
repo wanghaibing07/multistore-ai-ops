@@ -6,9 +6,11 @@ import math
 import re
 import secrets
 import threading
+import time
 import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -210,6 +212,9 @@ class Service:
         self._channel16688_restock_lock = threading.Lock()
         self._warranty_locks_guard = threading.Lock()
         self._warranty_locks: dict[str, threading.Lock] = {}
+        self._low_balance_recovery_lock = threading.Lock()
+        self._public_low_balance_guard = threading.Lock()
+        self._public_low_balance_check_at: Optional[float] = None
         ledger.seed_skus(SKUS)
 
     def issue(self, sku_key: str, channel: str, external_order_id: str = "", remark: str = "", batch_id: Optional[str] = None, goods_no: Optional[str] = None) -> dict[str, Any]:
@@ -1226,6 +1231,166 @@ class Service:
             return (self.admin_detail(row) if row else {}), outcome
         return self.admin_detail(self.ledger.get_code(code)), None
 
+    @staticmethod
+    def _extract_canboso_balance_usd(balance_payload: Any) -> Optional[float]:
+        if not isinstance(balance_payload, dict):
+            return None
+        raw_value = balance_payload.get("balanceUsd")
+        if raw_value is None:
+            raw_value = balance_payload.get("balance")
+        if raw_value is None or isinstance(raw_value, bool):
+            return None
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    def recover_low_balance_codes(
+        self,
+        *,
+        balance_usd: Optional[float] = None,
+        catalog: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        recovered_codes: list[str] = []
+        recovered_details: list[str] = []
+        skipped_count = 0
+        checked = False
+        resolved_balance: Optional[float] = (
+            balance_usd if (balance_usd is not None and not isinstance(balance_usd, bool)) else None
+        )
+        initial_candidates = self.ledger.list_auto_recoverable_low_balance_codes()
+        if not initial_candidates:
+            if (
+                resolved_balance is not None
+                and math.isfinite(resolved_balance)
+                and resolved_balance >= self.settings.canboso_low_balance_threshold_usd
+            ):
+                self.ledger.clear_notification("low-balance")
+            return {
+                "checked": False,
+                "balance_usd": resolved_balance,
+                "recovered_codes": [],
+                "skipped_count": 0,
+            }
+
+        checked = True
+        if resolved_balance is None:
+            resolved_balance = self._extract_canboso_balance_usd(self.canboso.get_balance())
+        elif not math.isfinite(resolved_balance):
+            resolved_balance = None
+        if resolved_balance is None:
+            return {
+                "checked": True,
+                "balance_usd": None,
+                "recovered_codes": [],
+                "skipped_count": len(initial_candidates),
+            }
+        if resolved_balance >= self.settings.canboso_low_balance_threshold_usd:
+            self.ledger.clear_notification("low-balance")
+        if resolved_balance <= 0:
+            return {
+                "checked": True,
+                "balance_usd": resolved_balance,
+                "recovered_codes": [],
+                "skipped_count": len(initial_candidates),
+            }
+
+        resolved_catalog = catalog if catalog is not None else self.canboso.list_products()
+        products = resolved_catalog.get("products", []) if isinstance(resolved_catalog, dict) else []
+        products_by_id = {
+            item.get("productId"): item
+            for item in products
+            if isinstance(item, dict) and item.get("productId")
+        }
+        with self._low_balance_recovery_lock:
+            candidates = self.ledger.list_auto_recoverable_low_balance_codes()
+            remaining_balance = Decimal(str(resolved_balance))
+            for row in candidates:
+                sku = self.ledger.get_sku(row["sku_key"])
+                if not sku:
+                    skipped_count += 1
+                    continue
+                item = products_by_id.get(sku["product_id"])
+                if not item:
+                    skipped_count += 1
+                    continue
+                available = (item.get("availability") or {}).get("available")
+                if available == 0:
+                    skipped_count += 1
+                    continue
+                try:
+                    price = float((item.get("price") or {}).get("amount", 0))
+                except (TypeError, ValueError):
+                    skipped_count += 1
+                    continue
+                if not math.isfinite(price) or price <= 0 or price > float(sku["max_cost_usd"]):
+                    skipped_count += 1
+                    continue
+                price_decimal = Decimal(str(price))
+                if remaining_balance < price_decimal:
+                    skipped_count += 1
+                    continue
+                outcome = self.ledger.auto_reset_low_balance_code(
+                    row["code"],
+                    f"当前余额 ${resolved_balance:.2f}，满足采购价 ${price:.2f}",
+                )
+                if outcome == "OK":
+                    remaining_balance -= price_decimal
+                    recovered_codes.append(row["code"])
+                    recovered_details.append(
+                        f"- {row['code']}（{sku['title']}，现价 ${price:.2f}，渠道 {row['channel']}，外部单号 {row.get('external_order_id') or '无'}）"
+                    )
+                else:
+                    skipped_count += 1
+
+        if recovered_codes:
+            logger.info(
+                "auto-recovered low-balance codes count=%s balance_usd=%.2f codes=%s",
+                len(recovered_codes),
+                resolved_balance,
+                ",".join(recovered_codes),
+            )
+            self._safe_send(
+                f"Canboso 余额已充足，已自动恢复 {len(recovered_codes)} 个兑换码为待提货",
+                "\n".join([
+                    f"检测到 Canboso 当前余额为 ${resolved_balance:.2f}，以下因余额不足进入人工处理的兑换码已自动退回「待提货」，买家可直接凭原兑换码重新提交：",
+                    "",
+                    *recovered_details,
+                ]),
+            )
+        return {
+            "checked": checked,
+            "balance_usd": resolved_balance,
+            "recovered_codes": recovered_codes,
+            "skipped_count": skipped_count,
+        }
+
+    def try_recover_low_balance_on_public_refresh(
+        self,
+        cooldown_seconds: int = 15,
+        code: Optional[str] = None,
+    ) -> int:
+        if not self.settings.low_balance_auto_recovery_enabled:
+            return 0
+        if code is not None:
+            if not self.ledger.can_auto_recover_low_balance_code(code):
+                return 0
+        elif not self.ledger.list_auto_recoverable_low_balance_codes(limit=1):
+            return 0
+        now_mono = time.monotonic()
+        with self._public_low_balance_guard:
+            if self._public_low_balance_check_at is not None:
+                elapsed = now_mono - self._public_low_balance_check_at
+                if elapsed < cooldown_seconds:
+                    return max(1, int(cooldown_seconds - elapsed))
+            self._public_low_balance_check_at = now_mono
+        try:
+            self.recover_low_balance_codes()
+        except Exception as exc:
+            logger.warning("public refresh low-balance recovery failed error=%s", type(exc).__name__)
+        return 0
+
     def alert(self, code: str, reason: str) -> None:
         if self.ledger.claim_notification(f"alert:{code}:{reason}"):
             self._safe_send("Plan 2 异常报警", f"兑换码 {code} 需要人工处理。事件：{reason}。")
@@ -1574,6 +1739,15 @@ class Service:
         catalog = self.canboso.list_products()
         balance = self.canboso.get_balance()
         balance_usd = float(balance.get("balanceUsd", balance.get("balance", 0)))
+        if math.isfinite(balance_usd) and balance_usd >= self.settings.canboso_low_balance_threshold_usd:
+            self.ledger.clear_notification("low-balance")
+        recovered_codes: list[str] = []
+        if self.settings.low_balance_auto_recovery_enabled:
+            try:
+                recovery = self.recover_low_balance_codes(balance_usd=balance_usd, catalog=catalog)
+                recovered_codes = list(recovery.get("recovered_codes") or [])
+            except Exception as exc:
+                logger.warning("overview low-balance recovery failed error=%s", type(exc).__name__)
         skus = []
         for key in SKUS:
             skus.append(self.sku_status(key, catalog))
@@ -1607,6 +1781,11 @@ class Service:
                 "enabled": bool(self.settings.tg_warranty_enabled),
                 "ready": bool(self.tg_forwarder and getattr(self.tg_forwarder, "is_ready", False)),
                 "target_configured": bool((self.settings.tg_admin_target or "").strip()),
+            },
+            "low_balance_recovery": {
+                "enabled": bool(self.settings.low_balance_auto_recovery_enabled),
+                "interval_seconds": int(self.settings.low_balance_recovery_interval_seconds),
+                "recovered_codes": recovered_codes,
             },
             "skus": skus,
             "counts": counts,

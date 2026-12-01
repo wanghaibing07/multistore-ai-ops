@@ -327,7 +327,60 @@ class Ledger:
             return "OK"
 
     @staticmethod
-    def _is_reset_candidate_row(row: dict[str, Any]) -> bool:
+    def _extract_agiso_refund_id(payload_summary: Optional[str]) -> str:
+        try:
+            return str((json.loads(payload_summary or "{}")).get("RefundId") or "").strip()
+        except (TypeError, ValueError):
+            return ""
+
+    def _has_active_agiso_refund(self, conn: sqlite3.Connection, row: dict[str, Any]) -> bool:
+        code = row["code"]
+        delivery = conn.execute(
+            "SELECT tid, oid, delivery_status FROM agiso_deliveries WHERE code=? LIMIT 1",
+            (code,),
+        ).fetchone()
+        if delivery is not None:
+            if delivery["delivery_status"] == "revoked":
+                return True
+            tid = (delivery["tid"] or "").strip()
+            oid = (delivery["oid"] or "").strip()
+        else:
+            tid = (row.get("external_order_id") or "").strip()
+            oid = ""
+        if not tid:
+            return False
+        events = conn.execute(
+            "SELECT aopic, oid, payload_summary FROM agiso_events WHERE tid=? AND aopic IN (256, 65536, 32768) ORDER BY event_id ASC",
+            (tid,),
+        ).fetchall()
+        open_refunds: list[tuple[str, str]] = []
+        for event in events:
+            event_oid = (event["oid"] or "").strip()
+            if oid and event_oid and event_oid not in {oid, tid}:
+                continue
+            aopic = int(event["aopic"]) if event["aopic"] is not None else 0
+            if aopic == 65536:
+                return True
+            if aopic == 256:
+                open_refunds.append((event_oid, self._extract_agiso_refund_id(event["payload_summary"])))
+            elif aopic == 32768:
+                closed_rid = self._extract_agiso_refund_id(event["payload_summary"])
+                remaining: list[tuple[str, str]] = []
+                for item_oid, item_rid in open_refunds:
+                    if closed_rid and item_rid == closed_rid:
+                        continue
+                    if not closed_rid and not item_rid and item_oid == event_oid:
+                        continue
+                    remaining.append((item_oid, item_rid))
+                open_refunds = remaining
+        return bool(open_refunds)
+
+    @staticmethod
+    def _is_reset_candidate_row(
+        row: dict[str, Any],
+        *,
+        allowed_error_codes: tuple[str, ...] = RESETTABLE_ERROR_CODES,
+    ) -> bool:
         return (
             row.get("status") == "needs_manual_review"
             and not row.get("upstream_order_code")
@@ -336,20 +389,29 @@ class Ledger:
             and not row.get("delivery_json")
             and not row.get("warranty_json")
             and not row.get("completed_at")
-            and (row.get("last_error_code") or "") in RESETTABLE_ERROR_CODES
+            and (row.get("last_error_code") or "") in allowed_error_codes
         )
 
-    def _reset_unused_block_reason(self, conn: sqlite3.Connection, row: dict[str, Any]) -> str:
+    def _reset_unused_block_reason(
+        self,
+        conn: sqlite3.Connection,
+        row: dict[str, Any],
+        *,
+        allowed_error_codes: tuple[str, ...] = RESETTABLE_ERROR_CODES,
+        allowed_preflight_reasons: tuple[str, ...] = RESETTABLE_PREFLIGHT_REASONS,
+    ) -> str:
         code = row["code"]
         if row.get("status") == "purchasing":
             return "CONCURRENT_IN_PROGRESS"
         if row.get("upstream_order_code"):
             return "UPSTREAM_ORDER_EXISTS"
-        if not self._is_reset_candidate_row(row):
+        if not self._is_reset_candidate_row(row, allowed_error_codes=allowed_error_codes):
             return "RESET_NOT_AVAILABLE"
         if self._was_consumed(conn, code, row.get("last_error_code")):
             return "RESET_NOT_AVAILABLE"
         if row.get("channel") == "16688" and self._16688_sale_rejected(conn, code, 0):
+            return "RESET_NOT_AVAILABLE"
+        if self._has_active_agiso_refund(conn, row):
             return "RESET_NOT_AVAILABLE"
         blocked_marks = ",".join("?" for _ in PURCHASE_ATTEMPT_AUDIT_REASONS)
         has_purchase_attempt = conn.execute(
@@ -368,7 +430,7 @@ class Ledger:
                ORDER BY event_id DESC LIMIT 1""",
             (code,),
         ).fetchone()
-        if not latest_review or latest_review["reason"] not in RESETTABLE_PREFLIGHT_REASONS:
+        if not latest_review or latest_review["reason"] not in allowed_preflight_reasons:
             return "RESET_NOT_AVAILABLE"
         return ""
 
@@ -377,6 +439,21 @@ class Ledger:
             return False
         with closing(self.connect()) as conn:
             return self._reset_unused_block_reason(conn, row) == ""
+
+    def can_auto_recover_low_balance_code(self, code: str) -> bool:
+        with closing(self.connect()) as conn:
+            row_obj = conn.execute("SELECT * FROM codes WHERE code=?", (code,)).fetchone()
+            if not row_obj:
+                return False
+            return (
+                self._reset_unused_block_reason(
+                    conn,
+                    dict(row_obj),
+                    allowed_error_codes=("LOW_BALANCE",),
+                    allowed_preflight_reasons=("LOW_BALANCE",),
+                )
+                == ""
+            )
 
     def list_resettable_codes(self, rows: list[dict[str, Any]]) -> set[str]:
         candidates = [row for row in rows if self._is_reset_candidate_row(row)]
@@ -389,18 +466,63 @@ class Ledger:
                 if self._reset_unused_block_reason(conn, row) == ""
             }
 
-    def reset_code_to_unused(self, code: str, note: str = "") -> str:
+    def list_auto_recoverable_low_balance_codes(self, limit: int = 200) -> list[dict[str, Any]]:
+        with closing(self.connect()) as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT * FROM codes
+                       WHERE status='needs_manual_review'
+                         AND last_error_code='LOW_BALANCE'
+                         AND upstream_order_code IS NULL
+                         AND upstream_status IS NULL
+                         AND cost_usd IS NULL
+                         AND delivery_json IS NULL
+                         AND warranty_json IS NULL
+                         AND completed_at IS NULL
+                       ORDER BY
+                         CASE WHEN submitted_at IS NOT NULL AND TRIM(submitted_at) <> '' THEN 0 ELSE 1 END ASC,
+                         submitted_at ASC, created_at ASC, code ASC""",
+                ).fetchall()
+            ]
+            eligible: list[dict[str, Any]] = []
+            for row in rows:
+                if self._reset_unused_block_reason(
+                    conn,
+                    row,
+                    allowed_error_codes=("LOW_BALANCE",),
+                    allowed_preflight_reasons=("LOW_BALANCE",),
+                ) == "":
+                    eligible.append(row)
+                    if len(eligible) >= limit:
+                        break
+            return eligible
+
+    def _perform_reset_to_unused(
+        self,
+        code: str,
+        note: str = "",
+        *,
+        audit_prefix: str = "admin_reset_unused",
+        allowed_error_codes: tuple[str, ...] = RESETTABLE_ERROR_CODES,
+        allowed_preflight_reasons: tuple[str, ...] = RESETTABLE_PREFLIGHT_REASONS,
+    ) -> str:
         with self.transaction(immediate=True) as conn:
             row_obj = conn.execute("SELECT * FROM codes WHERE code=?", (code,)).fetchone()
             if not row_obj:
                 return "CODE_NOT_FOUND"
             row = dict(row_obj)
-            block_reason = self._reset_unused_block_reason(conn, row)
+            block_reason = self._reset_unused_block_reason(
+                conn,
+                row,
+                allowed_error_codes=allowed_error_codes,
+                allowed_preflight_reasons=allowed_preflight_reasons,
+            )
             if block_reason:
                 return block_reason
             timestamp = now_iso()
             clean_note = note.strip()[:200]
-            audit_reason = f"admin_reset_unused:{clean_note}" if clean_note else "admin_reset_unused"
+            audit_reason = f"{audit_prefix}:{clean_note}" if clean_note else audit_prefix
             conn.execute(
                 """UPDATE codes SET status='unused', buyer_email=NULL, buyer_email_masked=NULL,
                    idempotency_key=NULL, request_payload_json=NULL,
@@ -418,6 +540,24 @@ class Ledger:
                 (len(alert_prefix), alert_prefix),
             )
             return "OK"
+
+    def reset_code_to_unused(self, code: str, note: str = "") -> str:
+        return self._perform_reset_to_unused(
+            code,
+            note,
+            audit_prefix="admin_reset_unused",
+            allowed_error_codes=RESETTABLE_ERROR_CODES,
+            allowed_preflight_reasons=RESETTABLE_PREFLIGHT_REASONS,
+        )
+
+    def auto_reset_low_balance_code(self, code: str, note: str = "") -> str:
+        return self._perform_reset_to_unused(
+            code,
+            note,
+            audit_prefix="auto_reset_low_balance",
+            allowed_error_codes=("LOW_BALANCE",),
+            allowed_preflight_reasons=("LOW_BALANCE",),
+        )
 
     def transition(self, code: str, to_status: str, reason: str, updates: Optional[dict[str, Any]] = None, allowed: Optional[tuple[str, ...]] = None) -> bool:
         updates = updates or {}

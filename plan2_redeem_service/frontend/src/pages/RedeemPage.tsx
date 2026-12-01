@@ -248,6 +248,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       try {
         const data = await getPublicCode(code);
         const prevStatus = previousStatusRef.current;
+        previousStatusRef.current = data.status;
         setRecord(data);
         setLoadError(null);
         setNotFoundMessage(null);
@@ -470,6 +471,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     setRefreshing(true);
     try {
       const updated = await refreshPublicCode(code);
+      previousStatusRef.current = updated.status;
       setRecord(updated);
       if (updated.status === "unused") {
         setCooldownLeft(0);

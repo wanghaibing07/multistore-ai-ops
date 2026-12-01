@@ -158,12 +158,19 @@ export interface AdminTelegramWarrantyStatus {
   target_configured: boolean;
 }
 
+export interface AdminLowBalanceRecoveryStatus {
+  enabled: boolean;
+  interval_seconds: number;
+  recovered_codes: string[];
+}
+
 export interface AdminOverviewResponse {
   public_base_url: string;
   canboso: AdminCanbosoStatus;
   skus: AdminSkuStatus[];
   counts: AdminOverviewCounts;
   telegram_warranty?: AdminTelegramWarrantyStatus;
+  low_balance_recovery?: AdminLowBalanceRecoveryStatus;
 }
 
 export interface AdminCodeSummary {

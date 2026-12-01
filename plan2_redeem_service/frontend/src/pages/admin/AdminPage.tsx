@@ -179,7 +179,16 @@ export function AdminPage() {
     try {
       const refreshed = await refreshAdminUpstream(token);
       setOverview(refreshed);
-      pushToast("已刷新上游余额和实时进价", "success");
+      const recoveredCount = refreshed.low_balance_recovery?.recovered_codes?.length ?? 0;
+      if (recoveredCount > 0) {
+        setOrdersRefreshKey((prev) => prev + 1);
+        pushToast(
+          `已刷新上游余额，并自动恢复 ${recoveredCount} 个余额不足兑换码为待提货`,
+          "success"
+        );
+      } else {
+        pushToast("已刷新上游余额和实时进价", "success");
+      }
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         handleUnauthorized();

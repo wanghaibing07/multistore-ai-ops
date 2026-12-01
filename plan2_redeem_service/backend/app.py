@@ -249,9 +249,20 @@ def create_app(
             except Exception as exc:
                 logger.warning("background channel16688 restock failed error=%s", type(exc).__name__)
 
+    async def low_balance_recovery_poller() -> None:
+        await asyncio.sleep(15)
+        while True:
+            try:
+                await asyncio.to_thread(service.recover_low_balance_codes)
+            except Exception as exc:
+                logger.warning("background low-balance recovery failed error=%s", type(exc).__name__)
+            await asyncio.sleep(max(15, settings.low_balance_recovery_interval_seconds))
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         tasks = [asyncio.create_task(poller())]
+        if settings.low_balance_auto_recovery_enabled:
+            tasks.append(asyncio.create_task(low_balance_recovery_poller()))
         if settings.agiso_poll_enabled:
             tasks.append(asyncio.create_task(agiso_poller()))
         if settings.agiso_restock_enabled:
@@ -461,6 +472,16 @@ def create_app(
         row = ledger.get_code(code)
         if not row:
             return error("CODE_NOT_FOUND", "没找到这个兑换码，请核对后重试", 404)
+        if (
+            row["status"] == "needs_manual_review"
+            and row.get("last_error_code") == "LOW_BALANCE"
+            and svc.settings.low_balance_auto_recovery_enabled
+        ):
+            cooldown = svc.try_recover_low_balance_on_public_refresh(code=code)
+            refreshed = ledger.get_code(code)
+            result = svc.public_row(refreshed or row)
+            result["cooldown_seconds"] = cooldown
+            return result
         if row["status"] != "waiting_fulfillment":
             return svc.public_row(row)
         if row.get("last_polled_at"):

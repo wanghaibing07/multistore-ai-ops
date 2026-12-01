@@ -149,6 +149,17 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
         : "已重置为未使用，买家可用原兑换码重新提交",
     };
   }
+  if (reason === "auto_reset_low_balance" || reason.startsWith("auto_reset_low_balance:")) {
+    const note = reason.startsWith("auto_reset_low_balance:")
+      ? reason.slice("auto_reset_low_balance:".length).trim()
+      : "";
+    return {
+      title: "余额恢复自动退回待提货",
+      detail: note
+        ? `检测到钱包余额充足，已自动重置为未使用让买家原码重交（${note}）`
+        : "检测到钱包余额充足，已自动重置为未使用，买家可用原兑换码重新提交",
+    };
+  }
   if (reason === "exclusive_activated" || reason.startsWith("exclusive_activated:")) {
     const note = reason.startsWith("exclusive_activated:")
       ? reason.slice("exclusive_activated:".length).trim()

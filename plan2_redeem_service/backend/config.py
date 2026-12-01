@@ -69,6 +69,8 @@ class Settings:
     merchant_email: str = ""
     poll_interval_seconds: int = 1200
     purchasing_stuck_timeout_seconds: int = 300
+    low_balance_auto_recovery_enabled: bool = True
+    low_balance_recovery_interval_seconds: int = 60
     shared_sla_eta_text: str = "一般 3-7 小时内发家庭组邀请，最晚 24 小时"
     exclusive_sla_eta_text: str = "一般 3-7 小时内完成交付，最晚 24 小时"
     support_contact_hint: str = "有问题请把订单号和兑换码发给客服。"
@@ -115,6 +117,8 @@ class Settings:
             "smtp_port": int,
             "poll_interval_seconds": int,
             "purchasing_stuck_timeout_seconds": int,
+            "low_balance_auto_recovery_enabled": _parse_bool,
+            "low_balance_recovery_interval_seconds": _parse_int_or_default(60),
             "canboso_timeout_seconds": float,
             "canboso_products_cache_ttl_seconds": float,
             "canboso_get_retries": int,
