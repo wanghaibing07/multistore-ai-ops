@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
@@ -230,6 +231,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [exclusiveWaitDismissed, setExclusiveWaitDismissed] = useState<boolean>(() =>
     readExclusiveDismissedFlag(code)
   );
+  const previousStatusRef = useRef<CodeStatus | null>(prefetchedForCode?.status ?? null);
 
   const fetchRecord = useCallback(
     async (silent = false) => {
@@ -245,9 +247,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       }
       try {
         const data = await getPublicCode(code);
+        const prevStatus = previousStatusRef.current;
         setRecord(data);
         setLoadError(null);
         setNotFoundMessage(null);
+        if (silent && prevStatus === "needs_manual_review" && data.status === "unused") {
+          setCooldownLeft(0);
+          pushToast("兑换码已恢复可用，直接重新提交提货即可", "success");
+        }
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
           setNotFoundMessage(err.message || "没找到这个兑换码，请核对一下拼写。");
@@ -259,8 +266,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         if (!silent) setLoading(false);
       }
     },
-    [code]
+    [code, pushToast]
   );
+
+  useEffect(() => {
+    previousStatusRef.current = record?.status ?? null;
+  }, [record?.status]);
 
   useEffect(() => {
     if (!prefetchedForCode) {
@@ -460,21 +471,30 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     try {
       const updated = await refreshPublicCode(code);
       setRecord(updated);
-      setCooldownLeft(updated.cooldown_seconds ?? 15);
-      if (updated.product_type === "account") {
-        if (updated.fulfillment.exclusive_activated_at) {
-          pushToast("独享家庭组已确认生效，现在可以拉家人一起用", "success");
-        } else if (updated.status === "delivered_pending_warranty") {
-          pushToast("会员邮箱已分配好，按下方步骤建组即可", "success");
-        } else if (isExclusiveAwaitingActivation(updated, false)) {
-          pushToast("进度已同步，当前仍在 3-7 小时进组等待中", "info");
+      if (updated.status === "unused") {
+        setCooldownLeft(0);
+        pushToast("兑换码已恢复可用，直接重新提交提货即可", "success");
+      } else {
+        setCooldownLeft(
+          updated.cooldown_seconds && updated.cooldown_seconds > 0
+            ? updated.cooldown_seconds
+            : 15
+        );
+        if (updated.product_type === "account") {
+          if (updated.fulfillment.exclusive_activated_at) {
+            pushToast("独享家庭组已确认生效，现在可以拉家人一起用", "success");
+          } else if (updated.status === "delivered_pending_warranty") {
+            pushToast("会员邮箱已分配好，按下方步骤建组即可", "success");
+          } else if (isExclusiveAwaitingActivation(updated, false)) {
+            pushToast("进度已同步，当前仍在 3-7 小时进组等待中", "info");
+          } else {
+            pushToast("进度已刷新", "info");
+          }
+        } else if (updated.status === "completed") {
+          pushToast("家庭组邀请发出来了，快去邮箱查收", "success");
         } else {
           pushToast("进度已刷新", "info");
         }
-      } else if (updated.status === "completed") {
-        pushToast("家庭组邀请发出来了，快去邮箱查收", "success");
-      } else {
-        pushToast("进度已刷新", "info");
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "刷新没成功，稍后再试", "error");
@@ -822,11 +842,19 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     />
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => void fetchRecord(false)}
+                      className={`btn btn-secondary btn-sm ${refreshing ? "is-loading" : ""}`}
+                      disabled={refreshing || cooldownLeft > 0}
+                      aria-busy={refreshing}
+                      onClick={() => void handleManualRefresh()}
                     >
-                      <CastoriceIcon name="refresh" size={15} />
-                      <span>刷一下状态</span>
+                      <CastoriceIcon name="refresh" size={15} spin={refreshing} />
+                      <span>
+                        {refreshing
+                          ? "正在查..."
+                          : cooldownLeft > 0
+                          ? `稍后再查 (${cooldownLeft}s)`
+                          : "刷一下状态"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1194,7 +1222,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckExclusiveRule(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已知晓 0 积分与售后规则</strong>：别把会员邮箱踢出家庭组，0 积分功能慎点 Veo / Flow 等耗积分入口，发完邀请回来登记交付排队；领号后非商品问题不支持全额退款，个人原因换号或补救收{" "}
+                      <strong>已知晓使用与售后规则</strong>：独享整组含 25,000 Flow 积分（全组共享），别把会员邮箱踢出家庭组，发完邀请回来登记交付排队；领号后非商品问题不支持全额退款，个人原因换号或补救收{" "}
                       <strong>79.9 元</strong>（不保证一定恢复）。
                     </div>
                   </label>
