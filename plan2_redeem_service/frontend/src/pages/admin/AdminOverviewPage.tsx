@@ -1,7 +1,12 @@
 import { useState } from "react";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import type { AdminOrderStatusFilter, AdminOverviewResponse } from "../../types/api";
-import { formatDateTime, formatUsd, getSkuShortLabel } from "../../utils/format";
+import {
+  formatDateTime,
+  formatUsd,
+  getSkuShortLabel,
+  isDirectAccountSku,
+} from "../../utils/format";
 
 interface AdminOverviewPageProps {
   overview: AdminOverviewResponse;
@@ -254,10 +259,18 @@ export function AdminOverviewPage({
 
         {skus.map((sku) => {
           const isExclusive = sku.sku_key === "ultra_exclusive_admin";
+          const isDirectAccount = isDirectAccountSku(sku.sku_key, sku.product_type);
           const ratio =
             sku.current_price_usd !== null && sku.max_cost_usd > 0
               ? Math.min(100, Math.round((sku.current_price_usd / sku.max_cost_usd) * 100))
               : 0;
+          const deliveryModeTitle = isExclusive
+            ? "秒发商店邮箱"
+            : sku.sku_key === "gpt_pro_100"
+            ? "24h 人工现配成品号"
+            : isDirectAccount
+            ? "现货秒发成品号"
+            : "排队拉进家庭组";
           return (
             <article key={sku.sku_key} className="sku-monitor-card">
               <div className="row-between">
@@ -270,7 +283,7 @@ export function AdminOverviewPage({
                     {getSkuShortLabel(sku.sku_key)}
                   </span>
                   <h2 className="card-title" style={{ fontSize: 14.5 }}>
-                    {isExclusive ? "秒发商店邮箱" : "排队拉进家庭组"}
+                    {deliveryModeTitle}
                   </h2>
                 </div>
                 <span

@@ -153,7 +153,7 @@ export function HomePage() {
               className="zzz-brand-emblem"
             />
             <span className="zzz-brand-copy">
-              <span className="zzz-brand-title">Google AI Ultra 20x</span>
+              <span className="zzz-brand-title">小猫 AI</span>
               <span className="zzz-brand-sub">自助提货</span>
             </span>
           </Link>
@@ -174,11 +174,11 @@ export function HomePage() {
 
               <div className="zzz-heading-block">
                 <h1 id="home-hero-heading" className="zzz-hero-title">
-                  Google AI Ultra 20x
+                  小猫 AI 自助提货
                 </h1>
                 <p className="zzz-hero-subhead">输入兑换码，提货或查进度</p>
                 <p className="zzz-hero-lead">
-                  粘贴兑换码或提货链接，自动识别。
+                  支持 Google AI Ultra、ChatGPT 与 Gmail 兑换码，粘贴即自动识别。
                 </p>
               </div>
 

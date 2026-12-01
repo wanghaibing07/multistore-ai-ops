@@ -820,6 +820,7 @@ def create_app(
                 "UPSTREAM_TIMEOUT": "Canboso 下单超时，请在订单详情核对状态。重试会沿用原请求。",
                 "CANBOSO_PURCHASE_UNCONFIRMED": "Canboso 未确认下单，请查看订单详情。重试会沿用原请求。",
                 "CANBOSO_ORDER_CANCELLED": "Canboso 返回的订单已终止，请核对钱包退款和买家交付。",
+                "UPSTREAM_EMPTY_DELIVERY": "上游已生成订单但未返回账号凭据，请核对 Canboso 订单后再处理。",
             }
             return error(err_code, messages.get(err_code, "重试没成功，点开详情看看原因"), status_for(err_code))
         return detail

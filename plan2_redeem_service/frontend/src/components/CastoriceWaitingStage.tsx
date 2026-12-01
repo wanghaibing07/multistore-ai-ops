@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { PublicCodeResponse } from "../types/api";
-import { formatDateTime, formatElapsedMinutes } from "../utils/format";
+import { formatDateTime, formatElapsedMinutes, isDirectAccountSku } from "../utils/format";
 import "../styles/waiting-stage.css";
 
 export const EXCLUSIVE_WAIT_MAX_MINUTES = 36 * 60;
@@ -96,7 +96,7 @@ export function isExclusiveAwaitingActivation(
   dismissed = false
 ): boolean {
   if (dismissed) return false;
-  if (record.product_type !== "account") return false;
+  if (record.sku_key !== "ultra_exclusive_admin") return false;
   if (record.status !== "completed") return false;
   const warrantyStatus = record.warranty?.status;
   if (warrantyStatus !== "submitted" && warrantyStatus !== "registered_upstream") {
@@ -111,12 +111,24 @@ function resolveWaitingStageMode(
   record: PublicCodeResponse,
   exclusiveDismissed: boolean
 ): WaitingStageMode {
-  const isExclusive = record.product_type === "account";
+  const isExclusive = record.sku_key === "ultra_exclusive_admin";
+  const isDirectAccount = isDirectAccountSku(record.sku_key, record.product_type);
   if (
     record.status === "unused" ||
     record.status === "revoked" ||
     record.status === "needs_manual_review"
   ) {
+    return "none";
+  }
+
+  if (isDirectAccount) {
+    if (
+      record.status === "validating" ||
+      record.status === "purchasing" ||
+      record.status === "waiting_fulfillment"
+    ) {
+      return "courier";
+    }
     return "none";
   }
 
@@ -150,7 +162,7 @@ function isTerminalCompletedRecord(record: PublicCodeResponse): boolean {
   if (record.status !== "completed") {
     return false;
   }
-  if (record.product_type === "account") {
+  if (record.sku_key === "ultra_exclusive_admin") {
     return Boolean(record.fulfillment.exclusive_activated_at);
   }
   return true;
@@ -193,7 +205,50 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
   spriteAlt: string;
   isExclusiveCheckSprite: boolean;
 } {
-  const isExclusive = record.product_type === "account";
+  const isExclusive = record.sku_key === "ultra_exclusive_admin";
+  const isDirectAccount = isDirectAccountSku(record.sku_key, record.product_type);
+  if (isDirectAccount) {
+    const isPro100 = record.sku_key === "gpt_pro_100";
+    const middleNode = isPro100 ? "24h人工配号" : "自动出号";
+    if (record.status === "validating") {
+      return {
+        nodes: ["核对兑换码", middleNode, "提取账密"],
+        activeNode: 0,
+        progressPct: 20,
+        caption: "正在核对兑换码，马上安排出号…",
+        statusPill: null,
+        spriteSrc: COURIER_RUN_ASSET,
+        spriteAlt: "Q 版瑕蝶捧信火速派送",
+        isExclusiveCheckSprite: false,
+      };
+    }
+    if (record.status === "waiting_fulfillment") {
+      return {
+        nodes: ["核对兑换码", middleNode, "提取账密"],
+        activeNode: 1,
+        progressPct: 58,
+        caption: isPro100
+          ? "已进入 24 小时人工配号队列，配好后本页自动显示完整账密，关掉页面也不掉队"
+          : "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+        statusPill: isPro100 ? "24h 配号中" : "等待出号中",
+        spriteSrc: EXCLUSIVE_CHECK_ASSET,
+        spriteAlt: "Q 版瑕蝶核对出号进度",
+        isExclusiveCheckSprite: true,
+      };
+    }
+    return {
+      nodes: ["核对兑换码", middleNode, "提取账密"],
+      activeNode: 1,
+      progressPct: 54,
+      caption: isPro100
+        ? "正在提交配号订单，请稍候片刻…"
+        : "正在自动提取成品账号信息，一般数秒内完成…",
+      statusPill: null,
+      spriteSrc: COURIER_RUN_ASSET,
+      spriteAlt: "Q 版瑕蝶捧信火速派送",
+      isExclusiveCheckSprite: false,
+    };
+  }
   if (!isExclusive) {
     const activeNode: 0 | 1 = record.status === "validating" ? 0 : 1;
     return {
@@ -589,7 +644,8 @@ export function CastoriceWaitingStage({
   };
 
   if (isBlooming) {
-    const isExclusiveDone = record.product_type === "account";
+    const isExclusiveDone = record.sku_key === "ultra_exclusive_admin";
+    const isDirectAccountDone = isDirectAccountSku(record.sku_key, record.product_type);
     return (
       <section
         className="cws-stage is-blooming"
@@ -619,10 +675,16 @@ export function CastoriceWaitingStage({
             <MilestoneCheckSvg />
           </div>
           <div className="cws-bloom-title">
-            {isExclusiveDone ? "独享家庭组已生效！" : "家庭组邀请已发出！"}
+            {isDirectAccountDone
+              ? "账号已就绪！"
+              : isExclusiveDone
+              ? "独享家庭组已生效！"
+              : "家庭组邀请已发出！"}
           </div>
           <div className="cws-bloom-sub">
-            {isExclusiveDone
+            {isDirectAccountDone
+              ? "已出号，正在为你展开完整登录信息…"
+              : isExclusiveDone
               ? "会员邮箱已成功入组，现在可以正常使用会员了"
               : "已送到，马上为你打开查收操作说明…"}
           </div>

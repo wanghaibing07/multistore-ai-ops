@@ -47,7 +47,7 @@ function NotFoundPage() {
             <span className="brand-mark" aria-hidden="true">
               <CastoriceIcon name="emblem" size={30} />
             </span>
-            <span>Google AI Ultra 20x 自助提货</span>
+            <span>小猫 AI 自助提货</span>
           </Link>
         </header>
 

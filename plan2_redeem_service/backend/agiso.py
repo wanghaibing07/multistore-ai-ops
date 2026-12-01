@@ -13,7 +13,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])U20[SER]-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
+PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])(?:U20[SER]|GPT[AGP]|GML[YRM])-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
 
 AOPIC_BUYER_CREATE = 1
 AOPIC_BUYER_PAY = 2
@@ -89,6 +89,16 @@ EXCLUSIVE_DELIVERY_GUIDE = (
     "4. 如果因为自己的号被封、登不上、12 个月换组限制，或不小心踢掉了我们给的会员邮箱导致用不了/掉会员，补救或换号要收 79.9 元手续费，而且不保证一定能恢复。"
 )
 
+DIRECT_ACCOUNT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取账号信息。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”。现货款数秒内显示完整账号密码，24 小时人工配号款请收藏本页随时回看进度。\n"
+    "2. ChatGPT 成品号请按页面提示使用「账号邮箱 + 密码 + 2FA 验证码」登录（选 Continue with password，勿点 Continue with Google），切勿取消订阅或违规反代。\n"
+    "3. Gmail 成品号支持 24 小时首登质保，请使用干净环境首登并及时修改密码与辅助邮箱。"
+)
+
 
 def format_delivery_message(
     sku_title: str,
@@ -105,6 +115,14 @@ def format_delivery_message(
             f"兑换码：{code}\n"
             "\n"
             f"{guide}"
+        )
+    if sku_key and sku_key != "ultra_exclusive_admin":
+        return (
+            f"感谢下单 {sku_title}！\n"
+            f"点链接自助提取账号信息：{redeem_url}\n"
+            f"兑换码：{code}\n"
+            "\n"
+            f"{DIRECT_ACCOUNT_DELIVERY_GUIDE}"
         )
     return (
         f"感谢下单 {sku_title}！\n"
@@ -137,11 +155,12 @@ def format_trade_delivery_message(
     for index, item in enumerate(deliveries, start=1):
         sku = skus[item["sku_key"]]
         url = build_redeem_url(public_base_url, item["code"])
-        link_label = (
-            "点链接自助填 Gmail 提货（不用在旺旺发邮箱）："
-            if sku["product_type"] == "slot"
-            else "点链接自助秒领会员邮箱："
-        )
+        if sku["product_type"] == "slot":
+            link_label = "点链接自助填 Gmail 提货（不用在旺旺发邮箱）："
+        elif item["sku_key"] == "ultra_exclusive_admin":
+            link_label = "点链接自助秒领会员邮箱："
+        else:
+            link_label = "点链接自助提取账号信息："
         blocks.append(
             f"【第 {index} 份】{sku['title']}\n"
             f"{link_label}{url}\n"
@@ -152,22 +171,30 @@ def format_trade_delivery_message(
         for item in deliveries
     )
     has_slot_random = any(item["sku_key"] == "ultra_shared_slot_random" for item in deliveries)
-    has_account = any(skus[item["sku_key"]]["product_type"] != "slot" for item in deliveries)
+    has_exclusive = any(item["sku_key"] == "ultra_exclusive_admin" for item in deliveries)
+    has_direct_account = any(
+        skus[item["sku_key"]]["product_type"] != "slot" and item["sku_key"] != "ultra_exclusive_admin"
+        for item in deliveries
+    )
     guides: list[str] = []
-    guide_kinds = int(has_slot_zero) + int(has_slot_random) + int(has_account)
+    guide_kinds = int(has_slot_zero) + int(has_slot_random) + int(has_exclusive) + int(has_direct_account)
     if guide_kinds > 1:
         if has_slot_zero:
             guides.append(f"【共享车位·提货与使用须知】\n{SLOT_DELIVERY_GUIDE}")
         if has_slot_random:
             guides.append(f"【共享车位（随机积分）·提货与使用须知】\n{SLOT_RANDOM_DELIVERY_GUIDE}")
-        if has_account:
+        if has_exclusive:
             guides.append(f"【独享整组·开通与质保须知】\n{EXCLUSIVE_DELIVERY_GUIDE}")
+        if has_direct_account:
+            guides.append(f"【成品号·自助提货与使用须知】\n{DIRECT_ACCOUNT_DELIVERY_GUIDE}")
     elif has_slot_zero:
         guides.append(SLOT_DELIVERY_GUIDE)
     elif has_slot_random:
         guides.append(SLOT_RANDOM_DELIVERY_GUIDE)
-    elif has_account:
+    elif has_exclusive:
         guides.append(EXCLUSIVE_DELIVERY_GUIDE)
+    elif has_direct_account:
+        guides.append(DIRECT_ACCOUNT_DELIVERY_GUIDE)
     header = f"感谢下单！本次共为您发出 {len(deliveries)} 份提货码："
     text = "\n\n".join([header, *blocks, *guides])
     return text[:4950]

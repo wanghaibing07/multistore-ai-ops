@@ -405,6 +405,12 @@ class DryRunCanboso:
             "6ac26aaeec73a42d6430a837": {"productId": "6ac26aaeec73a42d6430a837", "name": "Google AI Ultra shared slot", "productType": "slot", "price": {"amount": 13.47, "currency": "USD"}, "availability": {"available": None}},
             "6aa13981fcf511ee841365b2": {"productId": "6aa13981fcf511ee841365b2", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
             "6ae03419c0080f9e15f695a8": {"productId": "6ae03419c0080f9e15f695a8", "name": "Google AI Ultra exclusive admin", "productType": "account", "price": {"amount": 67.50, "currency": "USD"}, "availability": {"available": 50}},
+            "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus Apple 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},
+            "6ae0c5f5c0080f9e151d5c21": {"productId": "6ae0c5f5c0080f9e151d5c21", "name": "ChatGPT Plus GGPay 30d", "productType": "account", "price": {"amount": 4.94, "currency": "USD"}, "availability": {"available": 10}},
+            "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
+            "6b0de81b09135bc1b6210395": {"productId": "6b0de81b09135bc1b6210395", "name": "Gmail Stable YTB Trial", "productType": "account", "price": {"amount": 0.88, "currency": "USD"}, "availability": {"available": 50}},
+            "6b0de82509135bc1b6210452": {"productId": "6b0de82509135bc1b6210452", "name": "Gmail New With Recovery", "productType": "account", "price": {"amount": 0.84, "currency": "USD"}, "availability": {"available": 50}},
+            "6b05b9119363e03673ecb940": {"productId": "6b05b9119363e03673ecb940", "name": "Gmail Multi Trial", "productType": "account", "price": {"amount": 1.22, "currency": "USD"}, "availability": {"available": 50}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -427,11 +433,25 @@ class DryRunCanboso:
         self.balance -= amount
         self.charge_count += 1
         order_code = "DRY-" + secrets.token_hex(6).upper()
+        product_id = payload["product_id"]
         if product["productType"] == "account":
-            delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
-            response = {"order": {"orderCode": order_code, "status": "completed", "productId": payload["product_id"]}, "payment": {"amount": amount}, "delivery": delivery}
+            if product_id == "6ae9c726ed6738dee170886e":
+                response = {"order": {"orderCode": order_code, "status": "paid", "fulfillmentStatus": "waiting_seller", "productId": product_id}, "payment": {"amount": amount, "currency": "USD"}}
+                self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
+                self.idempotent[key] = response
+                return response
+            if product_id == "6ae03419c0080f9e15f695a8":
+                delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
+            elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21"}:
+                delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
+            elif product_id == "6b0de82509135bc1b6210452":
+                delivery = {"accounts": [{"user": "gmail-recovery-demo@gmail.com", "password": "DryRunGmail!123", "verifyEmail": "recovery-demo@example.com"}]}
+            else:
+                delivery = {"accounts": [{"user": "gmail-demo@gmail.com", "password": "DryRunGmail!123"}]}
+            response = {"order": {"orderCode": order_code, "status": "completed", "productId": product_id}, "payment": {"amount": amount, "currency": "USD"}, "delivery": delivery}
+            self.orders[order_code] = {"orderCode": order_code, "status": "completed", "delivery": delivery}
         else:
-            response = {"order": {"orderCode": order_code, "status": "paid", "fulfillmentStatus": "waiting_seller", "productId": payload["product_id"]}}
+            response = {"order": {"orderCode": order_code, "status": "paid", "fulfillmentStatus": "waiting_seller", "productId": product_id}}
             self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
         self.idempotent[key] = response
         return response

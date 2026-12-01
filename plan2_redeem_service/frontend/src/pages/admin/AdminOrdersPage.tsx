@@ -11,11 +11,13 @@ import type {
   AdminOverviewCounts,
 } from "../../types/api";
 import {
+  ALL_SKU_OPTIONS,
   formatDateTime,
   formatOrderErrorMessage,
   formatUsd,
   getChannelLabel,
   getSkuShortLabel,
+  isDirectAccountSku,
 } from "../../utils/format";
 import { isImeComposing } from "../../utils/ime";
 
@@ -147,6 +149,22 @@ function renderOrderEmails(item: AdminCodeSummary) {
             <span className="mono">{storeEmail}</span>
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (isDirectAccountSku(item.sku_key, item.product_type)) {
+    if (!storeEmail) {
+      return (
+        <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>
+          {isInStock ? "在库存未发出" : item.status === "waiting_fulfillment" ? "等待配号出货" : "还没提货"}
+        </span>
+      );
+    }
+    return (
+      <div className="email-line">
+        <span className="email-role-tag email-role-tag-store">成品</span>
+        <span className="mono">{storeEmail}</span>
       </div>
     );
   }
@@ -509,9 +527,11 @@ export function AdminOrdersPage({
               onChange={(event) => updateParams({ sku_key: event.target.value })}
             >
               <option value="">全部规格</option>
-              <option value="ultra_shared_slot">共享车位</option>
-              <option value="ultra_shared_slot_random">共享车位（随机积分）</option>
-              <option value="ultra_exclusive_admin">独享整组</option>
+              {ALL_SKU_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.shortLabel}
+                </option>
+              ))}
             </select>
 
             <button type="submit" className="btn btn-primary">

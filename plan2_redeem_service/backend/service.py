@@ -90,6 +90,12 @@ SKUS = {
     "ultra_shared_slot": {"title": "Google Ultra x20 共享车位", "product_type": "slot", "product_id": "6ac26aaeec73a42d6430a837", "reference_price_usd": 13.47, "max_cost_usd": 16.0},
     "ultra_shared_slot_random": {"title": "Google Ultra x20 共享车位（随机积分）", "product_type": "slot", "product_id": "6aa13981fcf511ee841365b2", "reference_price_usd": 17.02, "max_cost_usd": 20.0},
     "ultra_exclusive_admin": {"title": "Google Ultra x20 独享整组（管理员版）", "product_type": "account", "product_id": "6ae03419c0080f9e15f695a8", "reference_price_usd": 67.50, "max_cost_usd": 72.0},
+    "gpt_plus_apple": {"title": "ChatGPT Plus 成品号（iOS直充·30天双保）", "product_type": "account", "product_id": "6ac74ac2247ad165e50456de", "reference_price_usd": 5.32, "max_cost_usd": 6.50, "goods_no": "G92514493"},
+    "gpt_plus_ggpay": {"title": "ChatGPT Plus 成品号（GGPay直充·30天双保）", "product_type": "account", "product_id": "6ae0c5f5c0080f9e151d5c21", "reference_price_usd": 4.94, "max_cost_usd": 6.00, "goods_no": "G81569337"},
+    "gpt_pro_100": {"title": "ChatGPT Pro 100 成品号（24h配号·7天双保）", "product_type": "account", "product_id": "6ae9c726ed6738dee170886e", "reference_price_usd": 65.11, "max_cost_usd": 72.00, "goods_no": "G43648209"},
+    "gmail_ytb_trial": {"title": "Gmail 稳定号（含YTB试用·24h首登保）", "product_type": "account", "product_id": "6b0de81b09135bc1b6210395", "reference_price_usd": 0.88, "max_cost_usd": 1.20, "goods_no": "G73725925"},
+    "gmail_new_recovery": {"title": "Gmail 新号（带辅助邮箱·24h首登保）", "product_type": "account", "product_id": "6b0de82509135bc1b6210452", "reference_price_usd": 0.84, "max_cost_usd": 1.20, "goods_no": "G89861239"},
+    "gmail_multi_trial": {"title": "Gmail 稳定号（多订阅试用·24h首登保）", "product_type": "account", "product_id": "6b05b9119363e03673ecb940", "reference_price_usd": 1.22, "max_cost_usd": 1.60, "goods_no": "G77693778"},
 }
 
 
@@ -512,23 +518,46 @@ class Service:
             target, reason = "needs_manual_review", "canboso_purchase_cancelled"
             updates.update(self._canboso_cancellation(status))
         elif sku["product_type"] == "account":
-            delivery = self._safe_delivery(result.get("delivery") or {})
-            if status in {"completed", "delivered"} or self._has_delivery_credentials(delivery):
-                updates.update({
-                    "delivery_json": json.dumps(delivery, ensure_ascii=False),
-                    "completed_at": None,
-                    "last_error_code": None,
-                    "last_error_message": None,
-                })
-                target, reason = "delivered_pending_warranty", "exclusive_delivered"
+            sku_key = sku["sku_key"]
+            delivery = self._safe_delivery(self._extract_order_delivery(result), sku_key=sku_key)
+            has_credentials = self._has_delivery_credentials(delivery)
+            if sku_key == "ultra_exclusive_admin":
+                if status in {"completed", "delivered"} or has_credentials:
+                    updates.update({
+                        "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                        "completed_at": None,
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    })
+                    target, reason = "delivered_pending_warranty", "exclusive_delivered"
+                else:
+                    updates.update({"last_error_code": None, "last_error_message": None})
+                    target, reason = "waiting_fulfillment", "exclusive_order_accepted"
             else:
-                updates.update({"last_error_code": None, "last_error_message": None})
-                target, reason = "waiting_fulfillment", "exclusive_order_accepted"
+                if has_credentials:
+                    updates.update({
+                        "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                        "completed_at": now_iso(),
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    })
+                    target, reason = "completed", "direct_account_delivered"
+                elif status in {"completed", "delivered"}:
+                    updates.update({
+                        "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
+                        "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                    })
+                    target, reason = "needs_manual_review", "direct_account_empty_delivery"
+                else:
+                    updates.update({"last_error_code": None, "last_error_message": None})
+                    target, reason = "waiting_fulfillment", "direct_account_order_accepted"
         else:
             updates.update({"last_error_code": None, "last_error_message": None})
             target, reason = "waiting_fulfillment", "shared_order_accepted"
         if not self.ledger.transition(code, target, reason, updates, ("purchasing",)):
             logger.error("Canboso accepted purchase but order could not be recorded")
+        elif target == "needs_manual_review" and reason == "direct_account_empty_delivery":
+            self.alert(code, "UPSTREAM_ERROR")
         return self.public_row(self.ledger.get_code(code))
 
     def replay(
@@ -682,6 +711,7 @@ class Service:
             error = {
                 "UPSTREAM_TIMEOUT": "UPSTREAM_TIMEOUT",
                 "CANBOSO_ORDER_CANCELLED": "CANBOSO_ORDER_CANCELLED",
+                "UPSTREAM_EMPTY_DELIVERY": "UPSTREAM_EMPTY_DELIVERY",
             }.get(updated["last_error_code"], "CANBOSO_PURCHASE_UNCONFIRMED")
             return self.admin_detail(updated), error
         return self.admin_detail(updated), None
@@ -765,21 +795,53 @@ class Service:
                 self.ledger.transition(code, "needs_manual_review", "admin_poll_cancelled", updates, ("needs_manual_review",))
                 return self.public_row(self.ledger.get_code(code))
             return self._record_canboso_cancellation(code, status, updates)
-        if status in {"completed", "delivered"} or item.get("deliveredAt"):
-            sku = self.ledger.get_sku(row["sku_key"])
+        sku = self.ledger.get_sku(row["sku_key"])
+        is_direct_account = bool(sku and sku["product_type"] == "account" and row["sku_key"] != "ultra_exclusive_admin")
+        fresh_direct_delivery = (
+            self._safe_delivery(self._extract_order_delivery(item), sku_key=row["sku_key"])
+            if is_direct_account
+            else None
+        )
+        has_fresh_direct_credentials = self._has_delivery_credentials(fresh_direct_delivery)
+        if status in {"completed", "delivered"} or item.get("deliveredAt") or has_fresh_direct_credentials:
             if sku and sku["product_type"] == "account":
-                if not row.get("delivery_json"):
-                    delivery = self._safe_delivery(item.get("delivery") or item)
-                    updates["delivery_json"] = json.dumps(delivery, ensure_ascii=False)
-                has_warranty = bool(row.get("warranty_json"))
-                target = "completed" if has_warranty else "delivered_pending_warranty"
-                updates.update({
-                    "completed_at": (row.get("completed_at") or now_iso()) if has_warranty else None,
-                    "last_error_code": None,
-                    "last_error_message": None,
-                })
-                reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
-                self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                if row["sku_key"] == "ultra_exclusive_admin":
+                    if not row.get("delivery_json"):
+                        delivery = self._safe_delivery(
+                            self._extract_order_delivery(item),
+                            sku_key="ultra_exclusive_admin",
+                        )
+                        updates["delivery_json"] = json.dumps(delivery, ensure_ascii=False)
+                    has_warranty = bool(row.get("warranty_json"))
+                    target = "completed" if has_warranty else "delivered_pending_warranty"
+                    updates.update({
+                        "completed_at": (row.get("completed_at") or now_iso()) if has_warranty else None,
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    })
+                    reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
+                    self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                else:
+                    existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
+                    delivery = fresh_direct_delivery if has_fresh_direct_credentials else existing_delivery
+                    if self._has_delivery_credentials(delivery):
+                        updates["delivery_json"] = json.dumps(delivery, ensure_ascii=False)
+                        updates.update({
+                            "completed_at": row.get("completed_at") or now_iso(),
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        reason = "admin_poll_completed" if is_manual_poll else "direct_account_delivered"
+                        self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                    else:
+                        updates.update({
+                            "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
+                            "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                        })
+                        reason = "admin_poll_empty_delivery" if is_manual_poll else "direct_account_empty_delivery"
+                        self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        if not is_manual_poll:
+                            self.alert(code, "UPSTREAM_ERROR")
             else:
                 updates.update({
                     "completed_at": now_iso(),
@@ -810,7 +872,12 @@ class Service:
             if recovered_from_error:
                 updates.update({"last_error_code": None, "last_error_message": None})
             if state_changed or recovered_from_error:
-                poll_reason = "exclusive_poll" if row["sku_key"] == "ultra_exclusive_admin" else "shared_poll"
+                if row["sku_key"] == "ultra_exclusive_admin":
+                    poll_reason = "exclusive_poll"
+                elif is_direct_account:
+                    poll_reason = "direct_account_poll"
+                else:
+                    poll_reason = "shared_poll"
                 self.ledger.transition(code, "waiting_fulfillment", poll_reason, updates, ("waiting_fulfillment",))
             else:
                 self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
@@ -1443,25 +1510,197 @@ class Service:
             "ultra_shared_slot": "U20S",
             "ultra_shared_slot_random": "U20R",
             "ultra_exclusive_admin": "U20E",
+            "gpt_plus_apple": "GPTA",
+            "gpt_plus_ggpay": "GPTG",
+            "gpt_pro_100": "GPTP",
+            "gmail_ytb_trial": "GMLY",
+            "gmail_new_recovery": "GMLR",
+            "gmail_multi_trial": "GMLM",
         }
         prefix = prefixes.get(sku_key, "U20E")
         return f"{prefix}-" + "-".join("".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)) for _ in range(2))
 
-    def _safe_delivery(self, raw: dict[str, Any]) -> dict[str, Any]:
-        accounts = raw.get("accounts") or []
-        first = accounts[0] if accounts else {}
-        if isinstance(first, str):
-            email = first.strip()
-        elif isinstance(first, dict):
-            email = str(first.get("user") or first.get("email") or first.get("otherInfo") or "").strip()
+    @staticmethod
+    def _extract_order_delivery(item: dict[str, Any]) -> dict[str, Any]:
+        delivery_obj = item.get("delivery")
+        if isinstance(delivery_obj, dict) and delivery_obj:
+            return delivery_obj
+        if isinstance(delivery_obj, list):
+            return {"accounts": delivery_obj}
+        if isinstance(delivery_obj, str) and delivery_obj.strip():
+            return {"text": delivery_obj.strip()}
+        for key in ("accounts", "deliveredAccounts", "items"):
+            value = item.get(key)
+            if isinstance(value, list) and value:
+                return {"accounts": value}
+        for key in ("account", "text", "deliveryText", "content"):
+            value = item.get(key)
+            if isinstance(value, str) and value.strip():
+                return {"text": value.strip()}
+        email_val = item.get("email")
+        if isinstance(email_val, str) and email_val.strip():
+            return {"email": email_val.strip()}
+        return {}
+
+    @staticmethod
+    def _parse_delimited_account_line(line: str, *, is_gpt: bool, prefix: str = "") -> tuple[str, list[dict[str, str]]]:
+        if "----" in line:
+            parts = [part.strip() for part in line.split("----")]
+        elif "|" in line:
+            parts = [part.strip() for part in line.split("|")]
+        elif ":" in line and "://" not in line and "@" in line.split(":", 1)[0] and " " not in line.split(":", 1)[0]:
+            parts = [part.strip() for part in line.split(":")]
         else:
-            email = ""
-        if not email and isinstance(raw, dict):
-            email = str(raw.get("account") or raw.get("email") or raw.get("text") or "").strip()
+            parts = [line.strip()]
+        parts = [part for part in parts if part]
+        if not parts:
+            return "", []
+        if len(parts) == 1:
+            return parts[0], [{"label": f"{prefix}账号信息", "value": parts[0]}]
+        creds: list[dict[str, str]] = [
+            {"label": f"{prefix}账号邮箱", "value": parts[0]},
+            {"label": f"{prefix}登录密码", "value": parts[1]},
+        ]
+        has_recovery = False
+        has_two_factor = False
+        for extra in parts[2:]:
+            if "@" in extra and not has_recovery:
+                creds.append({"label": f"{prefix}辅助邮箱", "value": extra})
+                has_recovery = True
+            elif is_gpt and not has_two_factor:
+                creds.append({"label": f"{prefix}2FA 密钥 / 附加信息", "value": extra})
+                has_two_factor = True
+            else:
+                creds.append({"label": f"{prefix}附加信息", "value": extra})
+        return parts[0], creds
+
+    def _safe_delivery(self, raw: dict[str, Any], sku_key: Optional[str] = None) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raw = {"accounts": raw} if isinstance(raw, list) else ({"text": str(raw).strip()} if raw else {})
+        if sku_key is None or sku_key == "ultra_exclusive_admin":
+            accounts = raw.get("accounts") or []
+            first = accounts[0] if accounts else {}
+            if isinstance(first, str):
+                email = first.strip()
+            elif isinstance(first, dict):
+                email = str(first.get("user") or first.get("email") or first.get("otherInfo") or "").strip()
+            else:
+                email = ""
+            if not email and isinstance(raw, dict):
+                email = str(raw.get("account") or raw.get("email") or raw.get("text") or "").strip()
+            return {
+                "account_text": email,
+                "credentials": [{"label": "商店套餐邮箱", "value": email}] if email else [],
+                "raw_lines": [email] if email else [],
+                "delivered_at": now_iso(),
+            }
+        is_gpt = sku_key.startswith("gpt_")
+        other_label = "2FA 密钥 / 附加信息" if is_gpt else "附加信息"
+        accounts = raw.get("accounts") or []
+        if not isinstance(accounts, list):
+            accounts = [accounts]
+        credentials: list[dict[str, str]] = []
+        raw_lines: list[str] = []
+        primary_account = ""
+        multi = len(accounts) > 1
+        for idx, entry in enumerate(accounts, start=1):
+            prefix = f"#{idx} " if multi else ""
+            if isinstance(entry, str):
+                cleaned = entry.strip()
+                if not cleaned:
+                    continue
+                raw_lines.append(cleaned)
+                parsed_primary, parsed_creds = self._parse_delimited_account_line(cleaned, is_gpt=is_gpt, prefix=prefix)
+                if parsed_primary and not primary_account:
+                    primary_account = parsed_primary
+                credentials.extend(parsed_creds)
+            elif isinstance(entry, dict):
+                used_keys: set[str] = set()
+
+                def _pick(keys: tuple[str, ...]) -> str:
+                    for candidate in keys:
+                        val = entry.get(candidate)
+                        if val not in (None, "") and str(val).strip():
+                            used_keys.add(candidate)
+                            return str(val).strip()
+                    return ""
+
+                user = _pick(("user", "email"))
+                password = _pick(("password",))
+                verify_email = _pick(("verifyEmail", "verify_email", "recoveryEmail"))
+                other_info = _pick(("otherInfo", "other_info", "totp", "twoFactor", "2fa"))
+                expiry_text = _pick(("expiryText", "expiry_text"))
+                extras = [
+                    (str(key), str(val).strip())
+                    for key, val in entry.items()
+                    if key not in used_keys and val not in (None, "") and str(val).strip()
+                ]
+                is_delimited_user = bool(
+                    user
+                    and (
+                        "|" in user
+                        or "----" in user
+                        or (":" in user and "://" not in user and "@" in user.split(":", 1)[0] and " " not in user.split(":", 1)[0])
+                    )
+                )
+                if (
+                    is_delimited_user
+                    and not password
+                    and not verify_email
+                    and not other_info
+                    and not expiry_text
+                    and not extras
+                ):
+                    raw_lines.append(user)
+                    parsed_primary, parsed_creds = self._parse_delimited_account_line(user, is_gpt=is_gpt, prefix=prefix)
+                    if parsed_primary and not primary_account:
+                        primary_account = parsed_primary
+                    credentials.extend(parsed_creds)
+                    continue
+                if user:
+                    credentials.append({"label": f"{prefix}账号邮箱", "value": user})
+                if password:
+                    credentials.append({"label": f"{prefix}登录密码", "value": password})
+                if verify_email:
+                    credentials.append({"label": f"{prefix}辅助邮箱", "value": verify_email})
+                if other_info:
+                    credentials.append({"label": f"{prefix}{other_label}", "value": other_info})
+                if expiry_text:
+                    credentials.append({"label": f"{prefix}有效期", "value": expiry_text})
+                for extra_key, extra_val in extras:
+                    credentials.append({"label": f"{prefix}{extra_key}", "value": extra_val})
+                raw_parts = [
+                    part
+                    for part in (
+                        user,
+                        password,
+                        verify_email,
+                        other_info,
+                        expiry_text,
+                        *(f"{extra_key}:{extra_val}" for extra_key, extra_val in extras),
+                    )
+                    if part
+                ]
+                if raw_parts:
+                    raw_lines.append("|".join(raw_parts))
+                    if not primary_account:
+                        primary_account = user or raw_parts[0]
+        if not credentials and isinstance(raw, dict):
+            fallback_text = str(raw.get("account") or raw.get("text") or raw.get("content") or raw.get("email") or "").strip()
+            if fallback_text:
+                lines = [line.strip() for line in fallback_text.splitlines() if line.strip()]
+                multi_lines = len(lines) > 1
+                for idx, line in enumerate(lines, start=1):
+                    prefix = f"#{idx} " if multi_lines else ""
+                    raw_lines.append(line)
+                    parsed_primary, parsed_creds = self._parse_delimited_account_line(line, is_gpt=is_gpt, prefix=prefix)
+                    if parsed_primary and not primary_account:
+                        primary_account = parsed_primary
+                    credentials.extend(parsed_creds)
         return {
-            "account_text": email,
-            "credentials": [{"label": "商店套餐邮箱", "value": email}] if email else [],
-            "raw_lines": [email] if email else [],
+            "account_text": primary_account,
+            "credentials": credentials,
+            "raw_lines": raw_lines,
             "delivered_at": now_iso(),
         }
 
@@ -1593,11 +1832,14 @@ class Service:
             if delivery_on_hold
             else self._elapsed_minutes_from_iso(warranty_submitted_at)
         )
-        eta_text = (
-            self.settings.shared_sla_eta_text
-            if sku["product_type"] == "slot"
-            else self.settings.exclusive_sla_eta_text
-        )
+        if sku["product_type"] == "slot":
+            eta_text = self.settings.shared_sla_eta_text
+        elif row["sku_key"] == "ultra_exclusive_admin":
+            eta_text = self.settings.exclusive_sla_eta_text
+        elif row["sku_key"] == "gpt_pro_100":
+            eta_text = "下单后 24 小时内人工配号交付，请收藏本页随时查看进度"
+        else:
+            eta_text = "现货秒发，一般数秒内自动显示账号密码"
         return {
             "code": row["code"],
             "sku_key": row["sku_key"],

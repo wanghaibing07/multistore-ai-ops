@@ -34,7 +34,7 @@ import type {
   AdminChannel16688StockResponse,
   SkuKey,
 } from "../../types/api";
-import { formatDateTime, getSkuShortLabel } from "../../utils/format";
+import { ALL_SKU_OPTIONS, formatDateTime, getSkuShortLabel } from "../../utils/format";
 
 interface AdminAutomationPageProps {
   token: string;
@@ -1127,9 +1127,11 @@ export function AdminAutomationPage({
                     value={mapSkuKey}
                     onChange={(event) => setMapSkuKey(event.target.value as SkuKey)}
                   >
-                    <option value="ultra_shared_slot">共享车位（ultra_shared_slot）</option>
-                    <option value="ultra_shared_slot_random">共享车位随机积分（ultra_shared_slot_random）</option>
-                    <option value="ultra_exclusive_admin">独享整组（ultra_exclusive_admin）</option>
+                    {ALL_SKU_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.shortLabel}（{option.value}）
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="field-group">
@@ -1320,9 +1322,11 @@ export function AdminAutomationPage({
                     value={pushSkuKey}
                     onChange={(event) => setPushSkuKey(event.target.value as SkuKey)}
                   >
-                    <option value="ultra_shared_slot">共享车位</option>
-                    <option value="ultra_shared_slot_random">共享车位（随机积分）</option>
-                    <option value="ultra_exclusive_admin">独享整组</option>
+                    {ALL_SKU_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.shortLabel}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="field-group">

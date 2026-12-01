@@ -3,7 +3,7 @@ import { ApiError, sendAdminTestEmail, updateAdminSku } from "../../api/client";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { useToast } from "../../components/ToastProvider";
 import type { AdminOverviewResponse, AdminSkuStatus, SkuKey } from "../../types/api";
-import { formatUsd, getSkuShortLabel } from "../../utils/format";
+import { formatUsd, getSkuShortLabel, isDirectAccountSku } from "../../utils/format";
 
 interface AdminSettingsPageProps {
   token: string;
@@ -17,12 +17,8 @@ interface SkuDraft {
   goodsNo: string;
 }
 
-function buildDrafts(skus: AdminSkuStatus[]): Record<SkuKey, SkuDraft> {
-  const result: Record<SkuKey, SkuDraft> = {
-    ultra_shared_slot: { maxCost: "16", goodsNo: "" },
-    ultra_shared_slot_random: { maxCost: "20", goodsNo: "" },
-    ultra_exclusive_admin: { maxCost: "72", goodsNo: "" },
-  };
+function buildDrafts(skus: AdminSkuStatus[]): Record<string, SkuDraft> {
+  const result: Record<string, SkuDraft> = {};
   for (const sku of skus) {
     result[sku.sku_key] = {
       maxCost: String(sku.max_cost_usd),
@@ -39,7 +35,7 @@ export function AdminSettingsPage({
   onUpdated,
 }: AdminSettingsPageProps) {
   const { pushToast } = useToast();
-  const [drafts, setDrafts] = useState<Record<SkuKey, SkuDraft>>(() =>
+  const [drafts, setDrafts] = useState<Record<string, SkuDraft>>(() =>
     buildDrafts(overview.skus)
   );
   const [savingSku, setSavingSku] = useState<SkuKey | null>(null);
@@ -53,6 +49,7 @@ export function AdminSettingsPage({
   const handleSaveSku = async (event: FormEvent, skuKey: SkuKey) => {
     event.preventDefault();
     const draft = drafts[skuKey];
+    if (!draft) return;
     const parsedCost = Number(draft.maxCost);
     if (!Number.isFinite(parsedCost) || parsedCost <= 0) {
       pushToast("单笔最高进价必须是大于 0 的数字", "error");
@@ -104,16 +101,20 @@ export function AdminSettingsPage({
         <div>
           <h1 className="admin-page-title">价格与设置</h1>
           <p className="admin-page-sub">
-            设置共享车位和独享整组的单笔最高进价，超过会自动暂停下单，防止上游突然涨价亏钱。
+            设置各规格的单笔最高进价与 16688 商品编号，超过上限会自动暂停下单，防止上游突然涨价亏钱。
           </p>
         </div>
       </header>
 
       <div className="admin-two-col">
         {overview.skus.map((sku) => {
-          const draft = drafts[sku.sku_key];
+          const draft = drafts[sku.sku_key] || {
+            maxCost: String(sku.max_cost_usd),
+            goodsNo: sku.goods_no || "",
+          };
           const saving = savingSku === sku.sku_key;
           const isExclusive = sku.sku_key === "ultra_exclusive_admin";
+          const isDirect = isDirectAccountSku(sku.sku_key);
           return (
             <form
               key={sku.sku_key}
@@ -125,7 +126,7 @@ export function AdminSettingsPage({
                   <CastoriceIcon name="admin-settings" size={24} />
                   <span
                     className={`sku-tag ${
-                      isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"
+                      isExclusive || isDirect ? "sku-tag-exclusive" : "sku-tag-shared"
                     }`}
                   >
                     {getSkuShortLabel(sku.sku_key)}
@@ -149,7 +150,13 @@ export function AdminSettingsPage({
                 <div className="kv-item">
                   <span className="kv-label">发货方式</span>
                   <span className="kv-value">
-                    {isExclusive ? "秒发商店套餐邮箱" : "排队拉进家庭组"}
+                    {isExclusive
+                      ? "秒发商店套餐邮箱"
+                      : isDirect
+                        ? sku.sku_key === "gpt_pro_100"
+                          ? "24h 人工现配成品号"
+                          : "现货秒发成品号"
+                        : "排队拉进家庭组"}
                   </span>
                 </div>
               </div>

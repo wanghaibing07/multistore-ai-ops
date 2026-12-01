@@ -28,11 +28,13 @@ import {
   getOrderDisplayStatusMeta,
   getSkuShortLabel,
   getUpstreamStatusLabel,
+  isDirectAccountSku,
 } from "../../utils/format";
 import { validateGmailInput } from "../../utils/validation";
 
 function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
   const isExclusive = detail.sku_key === "ultra_exclusive_admin";
+  const isDirectAccount = isDirectAccountSku(detail.sku_key, detail.product_type);
   const statusLabel = getOrderDisplayStatusMeta({
     sku_key: detail.sku_key,
     status: detail.status,
@@ -53,7 +55,9 @@ function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
     `外部订单号：${detail.external_order_id || "未绑定"}`,
     `商品规格：${detail.sku_title || getSkuShortLabel(detail.sku_key)}`,
     `当前状态：${statusLabel}`,
-    `买家邮箱：${buyerEmail}`,
+    ...(isDirectAccount
+      ? [`交付账号：${storeEmail || "尚未出号"}`]
+      : [`买家邮箱：${buyerEmail}`]),
   ];
   if (isExclusive && storeEmail) {
     lines.push(`商店套餐邮箱：${storeEmail}`);
@@ -537,6 +541,9 @@ export function AdminOrderDrawer({
   };
 
   const isExclusive = detail?.sku_key === "ultra_exclusive_admin";
+  const isDirectAccount = Boolean(
+    detail && isDirectAccountSku(detail.sku_key, detail.product_type)
+  );
   const exclusiveBuyerEmail =
     detail?.warranty?.admin_email || detail?.buyer_email || detail?.buyer_email_masked || null;
   const exclusiveBuyerCopyText = detail?.warranty?.admin_email || detail?.buyer_email || null;
@@ -750,6 +757,26 @@ export function AdminOrderDrawer({
                           </div>
                         </div>
                       </>
+                    ) : isDirectAccount ? (
+                      <div className="kv-item">
+                        <span className="kv-label">交付账号</span>
+                        <div className="row-between" style={{ gap: 6 }}>
+                          <span
+                            className={`kv-value ${exclusiveStoreEmail ? "mono" : "muted"}`}
+                            style={exclusiveStoreEmail ? undefined : { color: "var(--ink-3)" }}
+                          >
+                            {exclusiveStoreEmail || "尚未出号"}
+                          </span>
+                          {exclusiveStoreEmail && (
+                            <CopyButton
+                              text={exclusiveStoreEmail}
+                              label="复制"
+                              toastMessage="已复制交付账号"
+                              variant="ghost"
+                            />
+                          )}
+                        </div>
+                      </div>
                     ) : (
                       <div className="kv-item">
                         <span className="kv-label">买家邮箱</span>
@@ -849,8 +876,15 @@ export function AdminOrderDrawer({
                   const credentials = Array.isArray(detail.delivery.credentials)
                     ? detail.delivery.credentials
                     : [];
+                  const rawLines = Array.isArray(detail.delivery.raw_lines)
+                    ? detail.delivery.raw_lines.filter((line) => typeof line === "string" && line.trim().length > 0)
+                    : [];
                   const fallbackText =
-                    typeof detail.delivery.account_text === "string" &&
+                    rawLines.length > 0
+                      ? rawLines.join("\n")
+                      : credentials.length > 0
+                      ? credentials.map((item) => `${item.label}：${item.value}`).join("\n")
+                      : typeof detail.delivery.account_text === "string" &&
                     detail.delivery.account_text.trim().length > 0
                       ? detail.delivery.account_text
                       : JSON.stringify(detail.delivery);
@@ -866,10 +900,10 @@ export function AdminOrderDrawer({
                       </div>
                       <div className="credential-box">
                         {credentials.length > 0 ? (
-                          credentials.map((credential) => (
-                            <div key={credential.label} className="row-between">
+                          credentials.map((credential, idx) => (
+                            <div key={`${credential.label}-${idx}`} className="row-between" style={{ gap: 8 }}>
                               <span className="credential-label">{credential.label}</span>
-                              <span className="credential-value" style={{ fontSize: 13.5 }}>
+                              <span className="credential-value" style={{ fontSize: 13.5, wordBreak: "break-all" }}>
                                 {credential.value}
                               </span>
                             </div>

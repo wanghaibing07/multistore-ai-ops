@@ -10,7 +10,12 @@ import type {
   Channel,
   SkuKey,
 } from "../../types/api";
-import { downloadTextFile, getSkuShortLabel } from "../../utils/format";
+import {
+  ALL_SKU_OPTIONS,
+  downloadTextFile,
+  getSkuShortLabel,
+  isDirectAccountSku,
+} from "../../utils/format";
 
 interface AdminIssuePageProps {
   token: string;
@@ -27,6 +32,15 @@ function getSkuIssueHint(skuKey: SkuKey): string {
   if (skuKey === "ultra_shared_slot_random") {
     return "共享车位（随机积分）：买家提货时填自己的邮箱，系统自动向上游随机积分车位下单排队拉人，每 20 分钟自动查一次进度。";
   }
+  if (skuKey === "gpt_pro_100") {
+    return "ChatGPT Pro 100 成品号：买家点击提货后自动向上游提交 24 小时人工配号订单，系统自动轮询并在配好后直接展示完整账密与 2FA（7 天双保）。";
+  }
+  if (skuKey.startsWith("gpt_")) {
+    return "ChatGPT Plus 成品号：现货秒发，买家提货时实时向上游出号并展示完整邮箱、密码与 2FA 密钥（30 天双保）。";
+  }
+  if (isDirectAccountSku(skuKey)) {
+    return "Gmail 成品号：现货秒发，买家提货时实时向上游出号并展示邮箱、密码与辅助邮箱（24 小时首登质保）。";
+  }
   return "共享车位：买家提货时填自己的邮箱，系统自动向上游下单排队拉人，每 20 分钟自动查一次进度。";
 }
 
@@ -38,6 +52,10 @@ export function AdminIssuePage({
   onOpenCode,
 }: AdminIssuePageProps) {
   const { pushToast } = useToast();
+  const skuOptions =
+    overview.skus.length > 0
+      ? overview.skus.map((sku) => ({ value: sku.sku_key, label: sku.title }))
+      : ALL_SKU_OPTIONS.map((item) => ({ value: item.value, label: item.label }));
 
   // Single issue state
   const [singleSku, setSingleSku] = useState<SkuKey>("ultra_shared_slot");
@@ -194,9 +212,11 @@ export function AdminIssuePage({
                 value={singleSku}
                 onChange={(event) => setSingleSku(event.target.value as SkuKey)}
               >
-                <option value="ultra_shared_slot">Google Ultra x20 共享车位</option>
-                <option value="ultra_shared_slot_random">Google Ultra x20 共享车位（随机积分）</option>
-                <option value="ultra_exclusive_admin">Google Ultra x20 独享整组（管理员版）</option>
+                {skuOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
               <span className="field-hint">{getSkuIssueHint(singleSku)}</span>
             </div>
@@ -345,9 +365,11 @@ export function AdminIssuePage({
                 value={batchSku}
                 onChange={(event) => handleBatchSkuChange(event.target.value as SkuKey)}
               >
-                <option value="ultra_shared_slot">Google Ultra x20 共享车位</option>
-                <option value="ultra_shared_slot_random">Google Ultra x20 共享车位（随机积分）</option>
-                <option value="ultra_exclusive_admin">Google Ultra x20 独享整组（管理员版）</option>
+                {skuOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
               <span className="field-hint">{getSkuIssueHint(batchSku)}</span>
             </div>
