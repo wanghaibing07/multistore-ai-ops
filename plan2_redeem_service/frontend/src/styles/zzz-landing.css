@@ -568,6 +568,7 @@
   background-image: none;
   --page: #f4eef9;
   --ink-1: #1e182b;
+  color: var(--ink-1);
   --ink-2: #3a3150;
   --ink-3: #5a516e;
   --ink-4: #7a7090;
@@ -672,6 +673,17 @@
   background: rgba(248, 244, 255, 0.72);
   border-color: rgba(138, 102, 196, 0.18);
   color: #1e182b;
+}
+
+.buyer-page .credential-box.stack-sm {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.buyer-page .credential-box.stack-sm > .row-between + .row-between {
+  padding-top: 10px;
+  border-top: 1px dashed rgba(138, 102, 196, 0.22);
 }
 
 .buyer-page .store-email-box {
