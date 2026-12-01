@@ -1988,7 +1988,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       ? "本款为人工现配独立成品号，点下方按钮立即自动排单，一般 24 小时内在本页直接显示完整账密，无需再私信加客服排单。"
                       : isChatGptDirect
                       ? "现货独立成品号，确认下方使用与质保须知后点击立即提货，系统一般数秒内自动输出账号、密码与 2FA 信息。"
-                      : "现货独立 Gmail 成品号，确认下方须知后点击立即提货，系统一般数秒内自动输出账号、密码与辅助邮箱。"}
+                      : "现货独立 Gmail 成品号，确认下方须知后点击立即提货，系统一般数秒内自动输出邮箱与密码（部分批次附带辅助邮箱或 2FA，以页面实际显示为准）。"}
                   </p>
                 </div>
 
@@ -1997,30 +1997,32 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   {isChatGptDirect ? (
                     <ol className="guide-steps">
                       <li>
-                        <strong>登录方式</strong>：使用交付的邮箱 + 密码登录，请选择{" "}
-                        <strong>Continue with password</strong>，切勿点击 Google / Apple 快捷登录；若需二次验证，可用 2FA 密钥在{" "}
-                        <span className="mono">2fa.live</span> 获取 6 位动态码。
+                        <strong>登录方式</strong>：在官网输入邮箱点 Continue 后，如弹出「Check your inbox / 邮箱验证码」，<strong>不要去查邮箱</strong>，直接点底部{" "}
+                        <strong>Continue with password</strong>，再填密码与{" "}
+                        <span className="mono">2fa.live</span> 生成的 6 位 2FA 动态码（切勿点 Google / Apple 快捷登录）；不含原邮箱收件权、不可换绑邮箱。
                       </li>
                       <li>
-                        <strong>使用红线</strong>：请勿取消订阅或修改账单；<strong>严禁</strong>用于反代、号池、9Router、脚本批量并发或高频切换污染 IP，此类违规封号不保。
+                        <strong>使用红线</strong>：若遇{" "}
+                        <strong>Device Limit Reached（设备上限）</strong> 弹窗，<strong>切勿点击 Cancel Subscription（取消订阅）</strong>，请立刻截图联系客服；<strong>严禁</strong> 9Router、反代/中转、号池、脚本并发或多人共享，违规或自行取消订阅导致掉会员不保修。
                       </li>
                       <li>
                         <strong>质保政策</strong>：
                         {isPro100Direct
-                          ? "下单后 24 小时内人工配号交付，质保 7 天（7 天内非违规掉订阅或异常双保补号/按天退款）；出号后非商品问题不支持退换。"
-                          : "现货秒发，质保 30 天（30 天内非违规掉订阅或封号双保补号/按天退款）；出号后非商品问题不支持退换。"}
+                          ? "下单后 24 小时内人工配号交付，质保 7 天（仅保 7 天内非违规封号/掉订阅，超 7 天无质保）；提交排单后不可中途取消退款，无货全额退款；不保证 Codex 登录与短信验证。"
+                          : "现货秒发，质保 30 天（30 天内非违规封号/掉订阅双保补号或按天退款）；不保证 Codex 登录与短信验证；出号后非商品问题不支持退换。"}
                       </li>
                     </ol>
                   ) : (
                     <ol className="guide-steps">
                       <li>
-                        <strong>交付内容</strong>：现货秒发独立账号，页面直接展示邮箱、密码及辅助邮箱/附加信息。
+                        <strong>交付内容</strong>：现货秒发独立 Gmail 账号，页面直接展示邮箱与密码（部分批次附带辅助邮箱或 2FA，以实际显示为准）。
                       </li>
                       <li>
-                        <strong>安全建议</strong>：首次登录成功后请尽快修改登录密码、更新辅助邮箱并开启两步验证。
+                        <strong>防风控改密建议</strong>：请在 24 小时内用干净独立 IP 登录{" "}
+                        <span className="mono">mail.google.com</span> 验号；<strong>首登成功后建议先稳定使用 24 小时～7 天，再修改密码并绑定自己的辅助邮箱与 2FA</strong>（避免首登立刻改资料触发风控）。
                       </li>
                       <li>
-                        <strong>质保政策</strong>：<strong>24 小时首登质保</strong>（仅保首次登录成功；登录成功或超 24 小时后因环境、改密改绑、滥用引发的风控不在质保范围；出号后非商品问题不支持退换）。
+                        <strong>质保政策</strong>：<strong>24 小时首登质保</strong>（24h 内首登遇密码错误、账号停用或强制跳手机验证可截图包换；<strong>首登成功即质保结束</strong>，超 24h 未首登或登录后因环境/改资料/滥用引发风控不售后；含试用资格规格不含已付会员，不包特定第三方项目过审）。
                       </li>
                     </ol>
                   )}
@@ -2036,11 +2038,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <div className="check-card-body">
                     {isChatGptDirect ? (
                       <>
-                        <strong>已知晓登录方式、使用红线与质保规则</strong>：使用邮箱密码（Continue with password）与 2FA 登录，不取消订阅、不反代/不接入 9Router，虚拟成品号一经出货非商品问题不支持退换。
+                        <strong>已知晓登录方式、使用红线与质保规则</strong>：按 Continue with password + 2FA 登录，不点取消订阅、不反代/不接入 9Router、不换绑邮箱；虚拟成品号一经提交/出货非商品问题不支持退换。
                       </>
                     ) : (
                       <>
-                        <strong>已知晓 24 小时首登质保规则</strong>：首登成功后及时改密改辅邮，虚拟成品号一经出货非商品问题不支持退换。
+                        <strong>已知晓 24 小时首登质保规则</strong>：首登成功即质保结束，稳定使用 24 小时后再改密绑辅邮；虚拟成品号一经出货非商品问题不支持退换。
                       </>
                     )}
                   </div>
@@ -2236,31 +2238,32 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   {isChatGptDirect ? (
                     <ol className="guide-steps">
                       <li>
-                        打开官网登录页，输入上方<strong>账号邮箱</strong>后选择{" "}
-                        <strong>Continue with password</strong>，粘贴登录密码进入（<strong>切勿</strong>点 Google / Apple 快捷登录）。
+                        打开官网输入上方<strong>账号邮箱</strong>点 Continue，若出现「Check your inbox」提示，<strong>不要去查邮箱</strong>，直接点底部{" "}
+                        <strong>Continue with password</strong> 粘贴密码进入（<strong>切勿</strong>点 Google / Apple 快捷登录）。
                       </li>
                       <li>
-                        如要求输入 2FA 动态码，打开{" "}
+                        如要求 2FA 动态码，打开{" "}
                         <a href="https://2fa.live" target="_blank" rel="noreferrer">
                           https://2fa.live
-                        </a>
-                        ，粘贴上方 <strong>2FA 密钥</strong> 即可生成 6 位验证码。
+                        </a>{" "}
+                        粘贴上方 <strong>2FA 密钥</strong>获取 6 位验证码。
                       </li>
                       <li>
-                        请勿取消订阅、勿用于反代 / 9Router / 脚本并发；
-                        {isPro100Direct ? "质保 7 天双保" : "质保 30 天双保"}，遇异常请带兑换码联系客服。
+                        如遇 <strong>Device Limit Reached</strong> 弹窗<strong>切勿点 Cancel Subscription</strong>，立刻带排查凭证找客服；严禁 9Router/反代/共享/换绑邮箱；
+                        {isPro100Direct ? "质保 7 天双保（超 7 天无质保）" : "质保 30 天双保"}。
                       </li>
                     </ol>
                   ) : (
                     <ol className="guide-steps">
                       <li>
-                        使用上方账号密码登录 Gmail；如系统提示确认辅助邮箱，请直接输入上方<strong>辅助邮箱</strong>完成验证。
+                        请在 24 小时内用干净独立 IP 登录{" "}
+                        <span className="mono">mail.google.com</span>；若页面附带辅助邮箱且提示验证身份，请选择「确认您的辅助邮箱」填入。
                       </li>
                       <li>
-                        <strong>首登成功后请立即修改密码、更换辅助邮箱并开启两步验证</strong>，确保账号长期稳定。
+                        <strong>首登成功后建议稳定使用 24 小时～7 天，再修改密码并绑定自己的辅助邮箱与两步验证</strong>，避免首登立刻改资料触发 Google 风控。
                       </li>
                       <li>
-                        <strong>24 小时首登质保</strong>：如首次登录遇密码错误或异常，请在 24 小时内带兑换码联系客服处理。
+                        <strong>24 小时首登质保</strong>：首登遇密码错误、停用或强制跳手机验证请在 24 小时内带排查凭证与报错截图联系客服；<strong>首登成功即质保结束</strong>。
                       </li>
                     </ol>
                   )}

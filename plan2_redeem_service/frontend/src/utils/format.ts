@@ -14,7 +14,7 @@ export const ALL_SKU_OPTIONS: Array<{ value: SkuKey; label: string; shortLabel: 
   { value: "gpt_plus_ggpay", label: "ChatGPT Plus 成品号（GGPay直充·30天双保）", shortLabel: "GPT Plus（GGPay）" },
   { value: "gpt_pro_100", label: "ChatGPT Pro 100 成品号（24h配号·7天双保）", shortLabel: "GPT Pro 100" },
   { value: "gmail_ytb_trial", label: "Gmail 稳定号（含YTB试用·24h首登保）", shortLabel: "Gmail（含YTB试用）" },
-  { value: "gmail_new_recovery", label: "Gmail 新号（带辅助邮箱·24h首登保）", shortLabel: "Gmail（带辅邮）" },
+  { value: "gmail_new_recovery", label: "Gmail 独立新号（全设备可登·24h首登保）", shortLabel: "Gmail（独立新号）" },
   { value: "gmail_multi_trial", label: "Gmail 稳定号（多订阅试用·24h首登保）", shortLabel: "Gmail（多试用）" },
 ];
 
@@ -458,7 +458,7 @@ export function getSkuShortLabel(skuKey: SkuKey | string): string {
     case "gmail_ytb_trial":
       return "Gmail（含YTB试用）";
     case "gmail_new_recovery":
-      return "Gmail（带辅邮）";
+      return "Gmail（独立新号）";
     case "gmail_multi_trial":
       return "Gmail（多试用）";
     default:

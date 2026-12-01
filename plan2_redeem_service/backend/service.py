@@ -94,7 +94,7 @@ SKUS = {
     "gpt_plus_ggpay": {"title": "ChatGPT Plus 成品号（GGPay直充·30天双保）", "product_type": "account", "product_id": "6ae0c5f5c0080f9e151d5c21", "reference_price_usd": 4.94, "max_cost_usd": 6.00, "goods_no": "G81569337"},
     "gpt_pro_100": {"title": "ChatGPT Pro 100 成品号（24h配号·7天双保）", "product_type": "account", "product_id": "6ae9c726ed6738dee170886e", "reference_price_usd": 65.11, "max_cost_usd": 72.00, "goods_no": "G43648209"},
     "gmail_ytb_trial": {"title": "Gmail 稳定号（含YTB试用·24h首登保）", "product_type": "account", "product_id": "6b0de81b09135bc1b6210395", "reference_price_usd": 0.88, "max_cost_usd": 1.20, "goods_no": "G73725925"},
-    "gmail_new_recovery": {"title": "Gmail 新号（带辅助邮箱·24h首登保）", "product_type": "account", "product_id": "6b0de82509135bc1b6210452", "reference_price_usd": 0.84, "max_cost_usd": 1.20, "goods_no": "G89861239"},
+    "gmail_new_recovery": {"title": "Gmail 独立新号（全设备可登·24h首登保）", "product_type": "account", "product_id": "6b0de82509135bc1b6210452", "reference_price_usd": 0.84, "max_cost_usd": 1.20, "goods_no": "G89861239"},
     "gmail_multi_trial": {"title": "Gmail 稳定号（多订阅试用·24h首登保）", "product_type": "account", "product_id": "6b05b9119363e03673ecb940", "reference_price_usd": 1.22, "max_cost_usd": 1.60, "goods_no": "G77693778"},
 }
 

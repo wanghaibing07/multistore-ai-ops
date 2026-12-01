@@ -39,7 +39,7 @@ function getSkuIssueHint(skuKey: SkuKey): string {
     return "ChatGPT Plus 成品号：现货秒发，买家提货时实时向上游出号并展示完整邮箱、密码与 2FA 密钥（30 天双保）。";
   }
   if (isDirectAccountSku(skuKey)) {
-    return "Gmail 成品号：现货秒发，买家提货时实时向上游出号并展示邮箱、密码与辅助邮箱（24 小时首登质保）。";
+    return "Gmail 成品号：现货秒发，买家提货时实时向上游出号并展示邮箱与密码（部分批次附带辅助邮箱或 2FA；24 小时首登质保）。";
   }
   return "共享车位：买家提货时填自己的邮箱，系统自动向上游下单排队拉人，每 20 分钟自动查一次进度。";
 }

@@ -54,6 +54,7 @@ def test_six_new_skus_seeded_with_prefixes_and_code_regex(components):
             code = _issue(client, sku_key)
             assert code.startswith(f"{prefix}-")
             assert PLAN2_CODE_RE.fullmatch(code) is not None
+        assert by_key["gmail_new_recovery"]["title"] == "Gmail 独立新号（全设备可登·24h首登保）"
 
 
 def test_instant_gpt_plus_and_gmail_direct_delivery(components):
@@ -272,6 +273,8 @@ def test_agiso_delivery_message_distinguishes_direct_account_from_exclusive():
     )
     assert "点链接自助提取账号信息：" in direct_msg
     assert DIRECT_ACCOUNT_DELIVERY_GUIDE in direct_msg
+    assert "24 小时～7 天" in DIRECT_ACCOUNT_DELIVERY_GUIDE
+    assert "及时修改密码" not in DIRECT_ACCOUNT_DELIVERY_GUIDE
     assert EXCLUSIVE_DELIVERY_GUIDE not in direct_msg
 
     excl_msg = format_delivery_message(
