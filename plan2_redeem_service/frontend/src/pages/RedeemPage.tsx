@@ -670,7 +670,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const steps = isExclusive
     ? ["领邮箱", "建组登记排队", "等待会员邮箱进组", "生效完成"]
     : isDirectAccount
-    ? ["确认须知", isPro100Direct ? "24h配号" : "自动出号", "提取账密"]
+    ? ["确认须知", isPro100Direct ? "24h 现配" : "现货秒发", "提取账密"]
     : ["填邮箱", "排队拉人", "收邀请"];
 
   const accountCredentials =
@@ -715,7 +715,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       ? "账号已出货，请妥善保存登录信息"
       : isPro100Direct && record?.status === "waiting_fulfillment"
       ? "已排单配号，24 小时内自动显示在本页"
-      : "确认须知后点击立即提货即可"
+      : isPro100Direct
+      ? "本款为 24h 现配非秒发，确认须知后提交排单"
+      : "现货秒发，确认须知点按钮几秒出号"
     : isExclusive
     ? exclusiveAwaiting
       ? "一般 3-7 小时进组，关掉本页也不掉队"
@@ -1981,14 +1983,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div>
                   <h2 className="card-title">
-                    {isPro100Direct ? "确认须知并提交 24h 配号" : "确认须知并立即提货"}
+                    {isPro100Direct
+                      ? "确认须知并提交 24h 现配排单（非秒发）"
+                      : "确认须知并立即提货（现货秒发）"}
                   </h2>
                   <p className="card-subtitle">
                     {isPro100Direct
-                      ? "本款为人工现配独立成品号，点下方按钮立即自动排单，一般 24 小时内在本页直接显示完整账密，无需再私信加客服排单。"
+                      ? "本款为下单现配独立号（非现货秒出）：点下方按钮即可自动提交排单，24 小时内配好后直接显示在本页，无货 100% 全额退款，无需再私信催单。"
                       : isChatGptDirect
-                      ? "现货独立成品号，确认下方使用与质保须知后点击立即提货，系统一般数秒内自动输出账号、密码与 2FA 信息。"
-                      : "现货独立 Gmail 成品号，确认下方须知后点击立即提货，系统一般数秒内自动输出邮箱与密码（部分批次附带辅助邮箱或 2FA，以页面实际显示为准）。"}
+                      ? "现货秒发独立成品号（电脑网页 / iPhone / Android 全设备可用）：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱、密码与 2FA 安全密钥。"
+                      : "现货秒发独立 Gmail 邮箱：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱与密码（部分批次附带辅助邮箱或 2FA，以页面实际显示为准）。"}
                   </p>
                 </div>
 
@@ -1997,32 +2001,42 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   {isChatGptDirect ? (
                     <ol className="guide-steps">
                       <li>
-                        <strong>登录方式</strong>：在官网输入邮箱点 Continue 后，如弹出「Check your inbox / 邮箱验证码」，<strong>不要去查邮箱</strong>，直接点底部{" "}
-                        <strong>Continue with password</strong>，再填密码与{" "}
-                        <span className="mono">2fa.live</span> 生成的 6 位 2FA 动态码（切勿点 Google / Apple 快捷登录）；不含原邮箱收件权、不可换绑邮箱。
+                        <strong>新手登录要点（电脑/手机通用）</strong>：打开{" "}
+                        <a href="https://chatgpt.com" target="_blank" rel="noreferrer">
+                          chatgpt.com
+                        </a>{" "}
+                        粘贴账号邮箱点 Continue；如弹出「Check your inbox / 邮箱验证码」，<strong>不要去查邮箱</strong>，直接点底部{" "}
+                        <strong>Continue with password</strong> 用密码登录（切勿点 Google / Apple 快捷登录）。若提示 2FA 动态安全码，打开{" "}
+                        <a href="https://2fa.live" target="_blank" rel="noreferrer">
+                          2fa.live
+                        </a>{" "}
+                        将密钥粘进上方输入框点 <strong>Submit</strong>，复制<strong>最后 6 位数字</strong>即可。成品号不含原邮箱收件权、不支持换绑邮箱。
                       </li>
                       <li>
-                        <strong>使用红线</strong>：若遇{" "}
-                        <strong>Device Limit Reached（设备上限）</strong> 弹窗，<strong>切勿点击 Cancel Subscription（取消订阅）</strong>，请立刻截图联系客服；<strong>严禁</strong> 9Router、反代/中转、号池、脚本并发或多人共享，违规或自行取消订阅导致掉会员不保修。
+                        <strong>特别提醒（保护会员权益）</strong>：个人日常网页/App 正常对话放心使用。如遇{" "}
+                        <strong>Device Limit Reached（设备上限）</strong> 弹窗，<strong>千万别点 Cancel Subscription（取消订阅）</strong>（自行取消会导致会员立刻失效且不在质保范围），请保持页面立刻截屏找客服处理。请勿接入 9Router、反代/中转、号池、脚本并发或多人共享，也不建议自行移除或修改 2FA 以免锁号。
                       </li>
                       <li>
-                        <strong>质保政策</strong>：
+                        <strong>交付与质保说明</strong>：
                         {isPro100Direct
-                          ? "下单后 24 小时内人工配号交付，质保 7 天（仅保 7 天内非违规封号/掉订阅，超 7 天无质保）；提交排单后不可中途取消退款，无货全额退款；不保证 Codex 登录与短信验证。"
-                          : "现货秒发，质保 30 天（30 天内非违规封号/掉订阅双保补号或按天退款）；不保证 Codex 登录与短信验证；出号后非商品问题不支持退换。"}
+                          ? "本款为下单现配（非秒发），提交排单后 24 小时内自动出号，无货 100% 全额退款，进入排单后不支持中途取消；交付起享 7 天双质保（保 7 天内非违规封号/掉订阅，满 7 天后无质保）；不包 Codex 登录与短信验证。"
+                          : "本款为现货秒发（iOS/GGPay 仅代表官方订阅扣费渠道，不限你的使用设备），交付起享 30 天双质保（30 天内非违规封号/掉订阅免费补换或按剩余天数退款）；不包 Codex 登录与短信验证；出号后非商品质量问题不支持退换。"}
                       </li>
                     </ol>
                   ) : (
                     <ol className="guide-steps">
                       <li>
-                        <strong>交付内容</strong>：现货秒发独立 Gmail 账号，页面直接展示邮箱与密码（部分批次附带辅助邮箱或 2FA，以实际显示为准）。
+                        <strong>现货秒发交付</strong>：确认后几秒内直接在本页显示完整 Gmail 邮箱与密码（部分批次附带辅助邮箱或 2FA，以实际显示为准）；请自备可正常访问 Google 官方的网络环境。
                       </li>
                       <li>
-                        <strong>防风控改密建议</strong>：请在 24 小时内用干净独立 IP 登录{" "}
-                        <span className="mono">mail.google.com</span> 验号；<strong>首登成功后建议先稳定使用 24 小时～7 天，再修改密码并绑定自己的辅助邮箱与 2FA</strong>（避免首登立刻改资料触发风控）。
+                        <strong>安全验号与改密说明</strong>：请在 <strong>24 小时内</strong>用干净独立网络打开{" "}
+                        <a href="https://mail.google.com" target="_blank" rel="noreferrer">
+                          mail.google.com
+                        </a>{" "}
+                        登录验号；<strong>首登成功后建议先在固定设备稳用 24 小时～7 天再改密码和辅邮</strong>（新设备刚登就秒改资料，极易被谷歌误判为盗号触发风控锁号）。
                       </li>
                       <li>
-                        <strong>质保政策</strong>：<strong>24 小时首登质保</strong>（24h 内首登遇密码错误、账号停用或强制跳手机验证可截图包换；<strong>首登成功即质保结束</strong>，超 24h 未首登或登录后因环境/改资料/滥用引发风控不售后；含试用资格规格不含已付会员，不包特定第三方项目过审）。
+                        <strong>24 小时首登质保说明</strong>：收货 24 小时内首次登录遇密码错误、账号停用或强制跳手机验证，截屏找客服免费包换；<strong>首次登录成功即质保结束</strong>，超 24h 未首登或首登后因网络环境/秒改资料/群发滥用触发风控不在质保范围；含试用资格款仅含试用资格，不含已付费会员，不包特定第三方平台过审。
                       </li>
                     </ol>
                   )}
@@ -2038,11 +2052,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <div className="check-card-body">
                     {isChatGptDirect ? (
                       <>
-                        <strong>已知晓登录方式、使用红线与质保规则</strong>：按 Continue with password + 2FA 登录，不点取消订阅、不反代/不接入 9Router、不换绑邮箱；虚拟成品号一经提交/出货非商品问题不支持退换。
+                        <strong>已阅读并知晓登录方式与质保说明</strong>：使用 Continue with password + 2FA 登录，遇设备上限弹窗不点取消订阅，不接入 9Router/反代/共享、不换绑邮箱；虚拟商品提交/出货后非质量问题不支持退换。
                       </>
                     ) : (
                       <>
-                        <strong>已知晓 24 小时首登质保规则</strong>：首登成功即质保结束，稳定使用 24 小时后再改密绑辅邮；虚拟成品号一经出货非商品问题不支持退换。
+                        <strong>已阅读并知晓 24 小时首登质保说明</strong>：首登成功即质保结束，稳用 24 小时～7 天后再改密绑辅邮；虚拟商品出货后非质量问题不支持退换。
                       </>
                     )}
                   </div>
@@ -2172,7 +2186,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 <div className="callout callout-success">
                   <CastoriceIcon name="check" size={19} className="callout-icon" />
                   <div>
-                    <strong>账号已出货，请妥善保存登录信息</strong>
+                    <strong>账号已出货（完整明文），请妥善保存登录信息</strong>
                     <div style={{ marginTop: 4 }}>
                       {record.fulfillment.completed_at
                         ? `出货时间：${formatDateTime(record.fulfillment.completed_at)}，随时可凭兑换码重新打开本页查看。`
@@ -2229,41 +2243,91 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       </div>
                     )}
                   </div>
+
+                  <div className="field-hint">
+                    提示：请直接点每行右侧「复制」按钮分别粘贴，避免手动输入多空格或漏字符
+                    {isChatGptDirect ? "（若邮箱里带有「+」号，它是完整邮箱地址的一部分，请勿删改）" : ""}。
+                  </div>
+                </div>
+
+                <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                  {isChatGptDirect ? (
+                    <>
+                      <a
+                        href="https://chatgpt.com"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-primary"
+                      >
+                        <CastoriceIcon name="check" size={16} />
+                        <span>打开 ChatGPT 官网登录</span>
+                        <CastoriceIcon name="external" size={14} />
+                      </a>
+                      <a
+                        href="https://2fa.live"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary"
+                      >
+                        <CastoriceIcon name="emblem" size={16} />
+                        <span>打开 2FA 取码工具 (2fa.live)</span>
+                        <CastoriceIcon name="external" size={14} />
+                      </a>
+                    </>
+                  ) : (
+                    <a
+                      href="https://mail.google.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-primary"
+                    >
+                      <CastoriceIcon name="mail" size={16} />
+                      <span>去 Gmail 官方登录 (mail.google.com)</span>
+                      <CastoriceIcon name="external" size={14} />
+                    </a>
+                  )}
                 </div>
 
                 <div className="inset-panel stack-sm">
                   <strong style={{ fontSize: 13.5 }}>
-                    {isChatGptDirect ? "登录步骤与售后提醒" : "首次登录安全提醒"}
+                    {isChatGptDirect ? "新手登录步骤与质保提醒（1 分钟上手）" : "新手安全验号与改密指引"}
                   </strong>
                   {isChatGptDirect ? (
                     <ol className="guide-steps">
                       <li>
-                        打开官网输入上方<strong>账号邮箱</strong>点 Continue，若出现「Check your inbox」提示，<strong>不要去查邮箱</strong>，直接点底部{" "}
-                        <strong>Continue with password</strong> 粘贴密码进入（<strong>切勿</strong>点 Google / Apple 快捷登录）。
-                      </li>
-                      <li>
-                        如要求 2FA 动态码，打开{" "}
-                        <a href="https://2fa.live" target="_blank" rel="noreferrer">
-                          https://2fa.live
+                        点上方按钮打开{" "}
+                        <a href="https://chatgpt.com" target="_blank" rel="noreferrer">
+                          chatgpt.com
                         </a>{" "}
-                        粘贴上方 <strong>2FA 密钥</strong>获取 6 位验证码。
+                        （电脑网页 / 手机均可登录），粘贴上方<strong>账号邮箱</strong>点 Continue；如出现「Check your inbox / 邮箱验证码」，<strong>不要去查邮箱</strong>，直接点底部{" "}
+                        <strong>Continue with password</strong> 再粘贴密码（<strong>切勿</strong>点 Google / Apple 快捷登录）。
                       </li>
                       <li>
-                        如遇 <strong>Device Limit Reached</strong> 弹窗<strong>切勿点 Cancel Subscription</strong>，立刻带排查凭证找客服；严禁 9Router/反代/共享/换绑邮箱；
-                        {isPro100Direct ? "质保 7 天双保（超 7 天无质保）" : "质保 30 天双保"}。
+                        页面提示输入 2FA 动态安全码时，点上方按钮打开{" "}
+                        <a href="https://2fa.live" target="_blank" rel="noreferrer">
+                          2fa.live
+                        </a>{" "}
+                        → 把上方 <strong>2FA 密钥</strong>粘进顶部输入框 → 点 <strong>Submit</strong> → 复制输出框<strong>最后 6 位数字</strong>填入即可（每 30 秒自动刷新）。
+                      </li>
+                      <li>
+                        个人日常网页/App 正常对话放心用；如遇 <strong>Device Limit Reached（设备上限）</strong> 弹窗<strong>千万别点 Cancel Subscription</strong>，立刻截屏并点下方「复制排查凭证」联系客服处理。请勿换绑邮箱、移除 2FA 或接入 9Router/反代/多人共享；
+                        {isPro100Direct ? "交付起享 7 天双质保（满 7 天后无质保）" : "交付起享 30 天双质保"}。
                       </li>
                     </ol>
                   ) : (
                     <ol className="guide-steps">
                       <li>
-                        请在 24 小时内用干净独立 IP 登录{" "}
-                        <span className="mono">mail.google.com</span>；若页面附带辅助邮箱且提示验证身份，请选择「确认您的辅助邮箱」填入。
+                        请在 <strong>24 小时内</strong>使用干净独立网络，点上方按钮登录{" "}
+                        <a href="https://mail.google.com" target="_blank" rel="noreferrer">
+                          mail.google.com
+                        </a>{" "}
+                        验号；若页面附带辅助邮箱且提示验证身份，请选择「确认您的辅助邮箱」填入。
                       </li>
                       <li>
-                        <strong>首登成功后建议稳定使用 24 小时～7 天，再修改密码并绑定自己的辅助邮箱与两步验证</strong>，避免首登立刻改资料触发 Google 风控。
+                        <strong>为什么要稳用 24 小时～7 天再改密码？</strong>刚在新设备登录就立刻改密码/改辅邮，极易被谷歌安全机制误判为盗号并触发风控锁号；先在固定设备稳用 24 小时～7 天后再改密码并绑定自己的辅助邮箱与两步验证最稳妥。
                       </li>
                       <li>
-                        <strong>24 小时首登质保</strong>：首登遇密码错误、停用或强制跳手机验证请在 24 小时内带排查凭证与报错截图联系客服；<strong>首登成功即质保结束</strong>。
+                        <strong>24 小时首登质保</strong>：首登遇密码错误、停用或强制跳手机验证，请在 24 小时内截屏并点下方「复制排查凭证」联系客服免费包换；<strong>首次登录成功即质保结束</strong>。
                       </li>
                     </ol>
                   )}
