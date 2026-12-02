@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
+import { Image as ImageIcon } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
@@ -44,6 +45,7 @@ import { runRedeemViewTransition } from "../utils/viewTransition";
 const AUTO_POLL_INTERVAL_MS = 30_000;
 const MANUAL_REVIEW_POLL_INTERVAL_MS = 60_000;
 const EXCLUSIVE_WAIT_POLL_INTERVAL_MS = 60_000;
+const PAYMENT_CLOSED_EXAMPLE_SRC = "/assets/guides/google-payments-closed-example.png";
 
 interface RedeemRouteState {
   prefetchedRecord?: PublicCodeResponse;
@@ -261,6 +263,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [exclusiveWaitDismissed, setExclusiveWaitDismissed] = useState<boolean>(() =>
     readExclusiveDismissedFlag(code)
   );
+  const [paymentExampleOpen, setPaymentExampleOpen] = useState(false);
+  const paymentExampleDialogRef = useRef<HTMLDialogElement | null>(null);
   const previousStatusRef = useRef<CodeStatus | null>(prefetchedForCode?.status ?? null);
 
   const fetchRecord = useCallback(
@@ -303,6 +307,54 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   useEffect(() => {
     previousStatusRef.current = record?.status ?? null;
   }, [record?.status]);
+
+  useEffect(() => {
+    setPaymentExampleOpen(false);
+  }, [code]);
+
+  useEffect(() => {
+    const dialog = paymentExampleDialogRef.current;
+    if (!dialog) return;
+    if (paymentExampleOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [paymentExampleOpen]);
+
+  useEffect(() => {
+    const dialog = paymentExampleDialogRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      setPaymentExampleOpen(false);
+    };
+    dialog.addEventListener("close", handleClose);
+    return () => {
+      dialog.removeEventListener("close", handleClose);
+    };
+  }, []);
+
+  const handleOpenPaymentExample = (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setPaymentExampleOpen(true);
+  };
+
+  const handlePaymentDialogBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
+    const dialog = paymentExampleDialogRef.current;
+    if (!dialog || event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const clickedOutside =
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom;
+    if (clickedOutside) {
+      dialog.close();
+    }
+  };
 
   useEffect(() => {
     if (!prefetchedForCode) {
@@ -1046,6 +1098,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
                       </a>{" "}
                       关闭，不然会提示地区不符）。
+                      <button
+                        type="button"
+                        className="payment-example-trigger"
+                        onClick={handleOpenPaymentExample}
+                      >
+                        <ImageIcon size={13} aria-hidden="true" />
+                        <span>点击查看关闭完成示例图</span>
+                      </button>
                     </div>
                   </label>
 
@@ -1265,7 +1325,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         payments.google.com/gp/w/home/settings{" "}
                         <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
                       </a>{" "}
-                      关掉付款资料，再点接受邀请。提示「12 个月内家庭组限制」：需补{" "}
+                      关掉付款资料，再点接受邀请。
+                      <button
+                        type="button"
+                        className="payment-example-trigger"
+                        onClick={handleOpenPaymentExample}
+                      >
+                        <ImageIcon size={13} aria-hidden="true" />
+                        <span>点击查看关闭完成示例图</span>
+                      </button>{" "}
+                      提示「12 个月内家庭组限制」：需补{" "}
                       <strong>49.9 元</strong>换邮箱，或扣 <strong>49.9 元</strong>退款。
                     </li>
                   </ol>
@@ -1339,7 +1408,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckPayment(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已关掉 Google 付款资料</strong>（<strong>关闭 Google 付款资料不会删除绑定的银行卡/信用卡</strong>；点{" "}
+                      <strong>已关闭 Google 付款资料</strong>，点击关闭：
                       <a
                         href="https://payments.google.com/gp/w/home/settings"
                         target="_blank"
@@ -1347,8 +1416,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       >
                         payments.google.com/gp/w/home/settings{" "}
                         <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
-                      </a>{" "}
-                      关闭，不然可能提示地区受限）。
+                      </a>
+                      （不关闭会员邮箱进不来，需要重新排队）。
+                      <button
+                        type="button"
+                        className="payment-example-trigger"
+                        onClick={handleOpenPaymentExample}
+                      >
+                        <ImageIcon size={13} aria-hidden="true" />
+                        <span>点击查看关闭完成示例图</span>
+                      </button>
                     </div>
                   </label>
 
@@ -2438,6 +2515,67 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           </a>
         </div>
       ) : null}
+
+      <dialog
+        ref={paymentExampleDialogRef}
+        className="native-dialog payment-example-dialog"
+        aria-labelledby="payment-example-dialog-title"
+        onClick={handlePaymentDialogBackdropClick}
+      >
+        <div className="dialog-body">
+          <div className="dialog-header">
+            <div className="dialog-title-row">
+              <h3 id="payment-example-dialog-title" className="card-title" style={{ fontSize: 16.5 }}>
+                关闭付款资料完成示例图
+              </h3>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              aria-label="关闭示例图"
+              onClick={() => paymentExampleDialogRef.current?.close()}
+            >
+              <CastoriceIcon name="close" size={19} />
+            </button>
+          </div>
+
+          <p className="payment-example-caption">
+            关闭后打开付款资料页面显示下方「添加支付方式」，即表示已关闭完成。
+          </p>
+
+          <div className="payment-example-frame">
+            {paymentExampleOpen ? (
+              <img
+                src={PAYMENT_CLOSED_EXAMPLE_SRC}
+                alt="Google 付款资料关闭完成后显示的添加支付方式页面示例"
+                width={532}
+                height={477}
+                decoding="async"
+                className="payment-example-img"
+              />
+            ) : null}
+          </div>
+
+          <div className="dialog-actions">
+            <a
+              href="https://payments.google.com/gp/w/home/settings"
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-secondary btn-sm"
+            >
+              <span>去关闭付款资料</span>
+              <CastoriceIcon name="external" size={13} />
+            </a>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => paymentExampleDialogRef.current?.close()}
+            >
+              我知道了
+            </button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

@@ -739,6 +739,74 @@
   border-color: rgba(168, 85, 247, 0.36);
 }
 
+.buyer-page .payment-example-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  margin-top: 2px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(147, 51, 234, 0.28);
+  background: rgba(168, 85, 247, 0.10);
+  color: #7e22ce;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+}
+
+.buyer-page .payment-example-trigger:hover {
+  background: rgba(168, 85, 247, 0.18);
+  border-color: rgba(147, 51, 234, 0.46);
+  color: #6b21a8;
+}
+
+.buyer-page .payment-example-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.buyer-page dialog.native-dialog.payment-example-dialog {
+  width: min(520px, calc(100vw - 28px));
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid rgba(138, 102, 196, 0.28);
+  box-shadow: 0 24px 56px rgba(36, 20, 62, 0.28);
+  color: #1e182b;
+}
+
+.buyer-page dialog.native-dialog.payment-example-dialog::backdrop {
+  background: rgba(20, 14, 34, 0.62);
+  backdrop-filter: blur(5px);
+}
+
+.buyer-page .payment-example-caption {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.buyer-page .payment-example-frame {
+  border-radius: 12px;
+  border: 1px solid rgba(110, 82, 156, 0.18);
+  background: #ffffff;
+  padding: 10px;
+  overflow: hidden;
+}
+
+.buyer-page .payment-example-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 62dvh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
 .buyer-page .btn-primary {
   background: linear-gradient(108deg, #a855f7 0%, #c946df 50%, #ec4899 100%);
   color: #ffffff;
@@ -1586,6 +1654,11 @@ html[data-vt-fallback] .redeem-card-morph {
     text-align: right;
     overflow-wrap: anywhere;
     word-break: break-all;
+  }
+
+  .buyer-page dialog.native-dialog.payment-example-dialog .dialog-body {
+    padding: 16px;
+    gap: 12px;
   }
 }
 
