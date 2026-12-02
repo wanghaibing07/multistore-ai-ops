@@ -41,11 +41,11 @@ import {
 } from "../utils/format";
 import { validateGmailInput } from "../utils/validation";
 import { runRedeemViewTransition } from "../utils/viewTransition";
+import paymentClosedExampleUrl from "../assets/guides/google-payments-closed-example.png?inline";
 
 const AUTO_POLL_INTERVAL_MS = 30_000;
 const MANUAL_REVIEW_POLL_INTERVAL_MS = 60_000;
 const EXCLUSIVE_WAIT_POLL_INTERVAL_MS = 60_000;
-const PAYMENT_CLOSED_EXAMPLE_SRC = "/assets/guides/google-payments-closed-example.png";
 
 interface RedeemRouteState {
   prefetchedRecord?: PublicCodeResponse;
@@ -2546,11 +2546,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           <div className="payment-example-frame">
             {paymentExampleOpen ? (
               <img
-                src={PAYMENT_CLOSED_EXAMPLE_SRC}
+                src={paymentClosedExampleUrl}
                 alt="Google 付款资料关闭完成后显示的添加支付方式页面示例"
                 width={532}
                 height={477}
-                decoding="async"
+                decoding="sync"
                 className="payment-example-img"
               />
             ) : null}

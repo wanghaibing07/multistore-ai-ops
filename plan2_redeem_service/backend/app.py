@@ -1192,17 +1192,29 @@ def create_app(
 
     dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if dist.is_dir():
+        dist_root = dist.resolve()
+        index_html = dist_root / "index.html"
+        vite_hashed_asset_re = re.compile(r"-[A-Za-z0-9_-]{8}\.[^.]+$")
+
         async def spa(request: Request, path: str = "") -> Response:
             if path == "api" or path.startswith("api/"):
                 return error("NOT_FOUND", "没有这个接口", 404)
-            requested = (dist / path).resolve()
+            requested = (dist_root / path).resolve()
             try:
-                requested.relative_to(dist.resolve())
+                rel = requested.relative_to(dist_root)
             except ValueError:
-                requested = dist / "index.html"
+                requested = index_html
+                rel = Path("index.html")
             if not requested.is_file():
-                requested = dist / "index.html"
-            return FileResponse(str(requested))
+                requested = index_html
+                rel = Path("index.html")
+            if requested == index_html:
+                cache_control = "no-cache"
+            elif len(rel.parts) == 2 and rel.parts[0] == "assets" and vite_hashed_asset_re.search(requested.name):
+                cache_control = "public, max-age=31536000, immutable"
+            else:
+                cache_control = "public, max-age=604800, stale-while-revalidate=86400"
+            return FileResponse(str(requested), headers={"Cache-Control": cache_control})
 
         app.add_api_route("/{path:path}", spa, methods=["GET"])
     return app
