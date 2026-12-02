@@ -16,11 +16,19 @@
 
 ### 2.1 SKU 定义 (`sku_key`)
 
-| `sku_key` | 展示名称 (`sku_title`) | `product_type` | Canboso `productId` | 参考进价 | 默认熔断上限 `max_cost_usd` |
-|---|---|---|---|---:|---:|
-| `ultra_shared_slot` | Google Ultra x20 共享车位 | `slot` | `6ac26aaeec73a42d6430a837` | `$13.47` | `$16.00` |
-| `ultra_shared_slot_random` | Google Ultra x20 共享车位（随机积分） | `slot` | `6aa13981fcf511ee841365b2` | `$17.02` | `$20.00` |
-| `ultra_exclusive_admin` | Google Ultra x20 独享整组（管理员版） | `account` | `6ae03419c0080f9e15f695a8` | `$67.50` | `$72.00` |
+| `sku_key` | 兑换码前缀 | 展示名称 (`sku_title`) | `product_type` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` |
+|---|---|---|---|---|---|---:|---:|
+| `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot` | `6ac26aaeec73a42d6430a837` | — | `$13.47` | `$16.00` |
+| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `6aa13981fcf511ee841365b2` | — | `$17.02` | `$20.00` |
+| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `6ae03419c0080f9e15f695a8` | — | `$67.50` | `$72.00` |
+| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` |
+| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` |
+| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` |
+| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `6b0de81b09135bc1b6210395` | `G73725925` | `$0.88` | `$1.20` |
+| `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `6b0de82509135bc1b6210452` | `G89861239` | `$0.84` | `$1.20` |
+| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` |
+
+- 履约分流规则：`product_type == "slot"` 走共享车位拉人链路；`ultra_exclusive_admin` 走独享整组（发商店邮箱 + 保修登记 + 可选进组生效标记）；其余 6 个 `product_type == "account"` SKU 归为**成品号直发**（`direct_account`），不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步配号如 `gpt_pro_100` 先进入 `waiting_fulfillment` 轮询，拿到凭据后转 `completed`）。
 
 ### 2.2 渠道 (`channel`)
 - `taobao`：淘宝订单（支持手动单笔发码、批量制码导出，以及阿奇索 Webhook 自动发码、退款作废/恢复与低水位补库）
@@ -30,10 +38,10 @@
 - `unused`：未使用，等待买家提交核销
 - `validating`：枚举保留态（`backend/db.py` 已定义，当前运行期由 `claim_for_purchase()` 通过 CAS 从 `unused` 直接原子跃迁至 `purchasing`）
 - `purchasing`：正在调用 Canboso 下单（`Idempotency-Key` 已落库，防双花）
-- `waiting_fulfillment`：共享车位上游已受理（`paid` / `waiting_seller`），排队拉人中（3-7h，最晚 24h）
+- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h），或异步成品号（如 `gpt_pro_100`）等待配号交付
 - `delivered_pending_warranty`：独享整组已秒发商店套餐邮箱，待买家建家庭组邀请并回填保修信息
-- `completed`：履约完成（共享车位上游状态已变为 `completed`/`delivered`；独享整组买家已提交保修登记）
-- `needs_manual_review`：触发异常需商家人工介入（价格熔断、余额不足、上游断货/报错、24h 超时等；对买家隐藏内部敏感原因）
+- `completed`：履约完成（共享车位上游状态变为 `completed`/`delivered`；独享整组买家已提交保修登记；成品号直发已返回非空交付凭据）
+- `needs_manual_review`：触发异常需商家人工介入（价格熔断、余额不足、上游断货/报错、成品号空交付 `UPSTREAM_EMPTY_DELIVERY`、24h 超时等；对买家隐藏内部敏感原因）。其中尚未生成上游单号的 `LOW_BALANCE` 预检失败单，在 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（默认开启，后台每 60 秒轮询 + 买家刷新触发）且余额、价格与库存校验通过后，会自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它无上游单号的预检失败单也可手动通过 `reset-unused` 退回 `unused`。
 - `revoked`：兑换码已作废（退款、投诉或商家手动作废）
 
 ### 2.4 保修状态 (`warranty.status`，仅 `ultra_exclusive_admin`)
@@ -348,14 +356,28 @@
 
 ### 5.8 后台操作动作
 - `POST /api/v1/admin/codes/{code}/poll`：立即查一次 Canboso 订单状态。上游终止的订单转待人工，保留订单号和采购记录，退款以钱包入账为准。
-- `POST /api/v1/admin/codes/{code}/revoke`：请求 `{ "reason": "买家退款" }`，作废兑换码，返回最新 `AdminCodeDetail`。
-- `POST /api/v1/admin/codes/{code}/retry`：对有原始请求、尚无上游单号的 `needs_manual_review` 订单复用已落库 `Idempotency-Key`。请求可带 `override_price_limit`、`note` 和 `merchant_verified_order_no`。16688 共享车位还需填写与买家核实的收邀请邮箱 `merchant_verified_recipient_email`，并与原请求一致。仅在 16688 明确暂停 OpenAPI 时使用商家核验的单号，实时验单明确拒绝时会拦截。上游未确认或返回取消时返回对应错误，订单详情保留核对信息。
+- `POST /api/v1/admin/codes/{code}/revoke`：请求 `{ "reason": "买家退款", "force": false }`，作废兑换码并返回最新 `AdminCodeDetail`。已完成的单返回 `409 CANNOT_REVOKE_COMPLETED`；若已存在活跃（未取消）上游单且 `force=false`，默认返回 `409 UPSTREAM_ORDER_ACTIVE` 防误废，核实上游退款或确认需本地强制作废时传 `"force": true`。
+- `POST /api/v1/admin/codes/{code}/reset-unused`：请求 `{ "note": "" }`（`note` 最长 200 字符），仅允许将尚未生成上游单号的预检失败单（如余额不足、缺货、超限价）退回 `unused` 状态，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 CONCURRENT_IN_PROGRESS`、`409 UPSTREAM_ORDER_EXISTS`、`409 RESET_NOT_AVAILABLE`。
+- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（可选更换收件邮箱，格式非法返回 `422 INVALID_EMAIL`）。对尚无上游单号的订单默认复用已落库 `Idempotency-Key`；16688 共享车位在 OpenAPI 暂停降级时须核实并传入一致的 `merchant_verified_recipient_email`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
+- `POST /api/v1/admin/codes/{code}/upstream-refund`：请求 `{ "upstream_refund_usd": 13.47, "note": "" }`（`upstream_refund_usd >= 0`，`note` 最长 300 字符），为已有关联上游采购单号的记录登记上游实退金额（USD）以核算净损耗，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 NO_UPSTREAM_ORDER`。
 - `POST /api/v1/admin/codes/{code}/warranty-ack`：请求 `{ "note": "已发Canboso管理员" }`，将独享保修状态标记为 `registered_upstream`，返回最新 `AdminCodeDetail`。
+- `POST /api/v1/admin/codes/{code}/exclusive-activated`：请求 `{ "activated": true, "note": "" }`（`note` 最长 200 字符），仅适用于 `ultra_exclusive_admin`，维护 `fulfillment.exclusive_activated_at` 进组生效标记，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 WARRANTY_NOT_APPLICABLE`、`409 WARRANTY_NOT_ALLOWED`。
 - `POST /api/v1/admin/codes/{code}/warranty-forward`：管理员手动触发 / 重试 Telegram 私聊保修报备（带单号锁幂等防重发）。成功返回 `200 AdminCodeDetail`（状态流转为 `registered_upstream`）；未配置/未就绪返回 `503 TG_NOT_CONFIGURED`，发送失败返回 `503 TG_FORWARD_FAILED`（返回脱敏错误并记录 `warranty_tg_forward_failed` 审计），已报备返回 `409 WARRANTY_LOCKED`。
 
 ### 5.9 风控配置与邮件测试
 - `PATCH /api/v1/admin/settings/skus/{sku_key}`：请求 `{ "max_cost_usd": 16.0, "goods_no": "G12345678" }`，返回更新后的 SKU 对象。
 - `POST /api/v1/admin/notifications/test-email`：发送一封测试邮件到商家邮箱，返回 `{ "ok": true, "message": "..." }`。
+
+### 5.10 采购对账记录导出（零卡密明文）
+- `GET /api/v1/admin/reconciliation-export`：导出所有已生成 `upstream_order_code` 的采购单（不含账号密码等敏感交付明文），用于导入根目录账本核对。
+- 查询参数：
+  - `start_date` / `end_date`（可选）：`YYYY-MM-DD`，按 `submitted_at`（空则退回 `created_at`）日期闭区间筛选；非法格式返回 `400 INVALID_DATE`。
+  - `channel`（可选）：支持 `taobao`（兼容 `qianniu`/`千牛`/`淘宝`）或 `16688`（兼容 `16688_store`/`16688自营`/`16688卖货`）。
+  - `format`（默认 `json`）：`json` 或 `csv`；其它值返回 `400 INVALID_FORMAT`。
+  - `exclude_inactive`（默认 `false`）：为 `true` 时排除 `status == "revoked"` 及 `upstream_status` 为 `cancelled`/`canceled`/`refunded` 的记录。
+- 响应格式：
+  - `format=json`：返回 `{ "source": "tg_fatbunny", "count": N, "items": [...] }`，每条含 `code`、`sku_key`、`sku_title`、`product_type`、`channel`、`external_order_id`、`agiso_tid`、`agiso_oid`、`goods_no`、`upstream_order_code`、`upstream_status`、`status`、`cost_usd`、`upstream_refund_usd`（如有）、`quantity`、`source`、`seller` 及时间戳字段。
+  - `format=csv`：返回带 UTF-8 BOM 与 Excel 公式注入防护的 CSV，固定 14 列：`采购单号, 来源, 商品名称, 商家名称, 数量, 原币币种, 原币金额, 付款时间, 状态, 关联渠道, 关联销售单号, 关联子单号, 兑换码, SKU`。
 
 ## 6. 阿奇索（Agiso）自动发货接口
 

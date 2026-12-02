@@ -2,6 +2,9 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](../docs/architecture.md) · 运维规范见 [维护手册](../docs/maintenance.md)
 
+> [!NOTE]
+> **当前定位（预购囤货模式 · 归档参考）**：当前主力运营中的 ChatGPT / Gmail 等直登成品号已统一收敛至 [方案 2（`plan2_redeem_service`）](../plan2_redeem_service/README.md) 的**按需核销、零预购囤货**链路，以减少资金占用并避免预囤卡密滞销或跨方案抢库存。本模块完整保留双库隔离、幂等恢复与风控熔断源码及 18 项单元测试作为预购囤货架构参考；**切勿在未核对 SKU 冲突的情况下对同一商品并行开启本模块实盘与方案 2 自动补码**。
+
 本模块专门承接 **Canboso `productType=account` 成品号** 自动补库到 16688 自营卡密商品（`source=local`、`delivery_method=1`）。家庭组车位（`slot`）和代充（`upgrade_account`）会被代码硬拦截，留给方案 2（自助提货/兑换码链路）。
 
 ## 快速开始

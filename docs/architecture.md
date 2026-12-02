@@ -1,6 +1,6 @@
 # 架构与数据流
 
-> 返回 [仓库首页](../README.md) · 日常操作与排障见 [维护手册](maintenance.md)
+> 返回 [仓库首页](../README.md) · 日常操作与排障见 [维护手册](maintenance.md) · [商品规格与文案红线](sku-and-copy-spec.md) · [对账与风控运维](reconciliation-and-risk-ops.md)
 
 ## 总体设计原则
 
@@ -9,7 +9,7 @@ MultiStore AI Ops 由三个物理隔离的模块组成，分别解决账本核�
 1. **故障域与资金权限隔离**：根目录账本只做统计核对，不持有上游采购密钥；方案 1 与方案 2 持有上游扣款和发卡凭据，且按商品类型拆分为“成品号直接入卡密库”和“兑换码按需采购”两条独立链路。
 2. **部署形态差异**：根目录偏本机或私有容器内网使用；方案 1 是无 UI 的 CLI / 常驻守护进程；方案 2 是长期运行在云端主机（`systemd + Caddy`）的公网全栈服务。
 
-三个模块拥有各自独立的 Python 虚拟环境、依赖清单、鉴权体系和 SQLite 文件。运行期唯一的跨模块数据交互，是方案 1 通过 `export-csv` 导出零卡密明文的采购对账文件，再由店主导入根目录账本。
+三个模块拥有各自独立的 Python 虚拟环境、依赖清单、鉴权体系和 SQLite 文件。当前生产链路以**方案 2 统一按需履约**为主（已覆盖共享车位、独享整组与 6 个成品号直发共 9 个 SKU），**方案 1 保留为预购制归档参考实现**（严禁与方案 2 对同一 16688 SKU 并行跑 `--live`）。运行期的跨模块数据交互统一采用零卡密明文的对账导出：方案 2 通过 `GET /api/v1/admin/reconciliation-export` 导出采购对账 CSV/JSON（方案 1 亦保留 `export-csv`），再导入根目录账本核对。
 
 ```mermaid
 flowchart TD
@@ -42,6 +42,7 @@ flowchart TD
         SVC2 --> APICAN2["Canboso API（slot / account）"]
         SVC2 --> API16688B["16688 核销校验与自动补货"]
         SVC2 --> TGFWD["Telegram 双通道保修转发"]
+        DB2 -. "reconciliation-export（零明文）" .-> API1
     end
 ```
 
@@ -97,6 +98,8 @@ sequenceDiagram
 
 ## 模块 2：方案 1 自动补库守护进程（`plan1_auto_restock/`）
 
+> **当前定位（预购制归档参考）**：成品号日常履约已统一收敛到方案 2 的按需履约链路，避免资金预占用与多进程双补冲突。方案 1 保留双库 WAL 隔离、幂等意图恢复与价格熔断的工程参考与测试覆盖，严禁对已接入方案 2 的 16688 SKU 并行启动 `--live` 实例。
+
 ### 双库 WAL 物理隔离（`storage.py`）
 
 `DualDatabaseStore` 同时管理两个开启 `PRAGMA journal_mode=WAL` 的 SQLite 数据库：
@@ -132,26 +135,31 @@ flowchart LR
 ### 部署与存储拓扑
 
 - **同源全栈**：后端为 FastAPI + Uvicorn 单进程（`--workers 1`），前端为 React 19 + TypeScript 5.8 + Vite 6.3 SPA，构建产物 `frontend/dist/` 随源码一并提交并由后端同源托管。
+- **9 个 SKU 与 3 类履约模式**：覆盖 2 个共享车位（`slot`）、1 个独享整组（`ultra_exclusive_admin`）及 6 个成品号直发（`direct_account`，含 ChatGPT Plus/Pro 与 Gmail；其中 `gpt_pro_100` 为 24h 异步配号），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
 - **SQLite WAL 数据模型（`backend/db.py`，共 8 张表）**：`sku_settings`、`codes`、`audit_events`、`batches`、`notification_keys`、`agiso_sku_mappings`、`agiso_deliveries`、`agiso_events`。
-- **生产托管**：云端固定运行于 `plan2-prod` 主机 `/opt/plan2_redeem_service`，由 `plan2-redeem.service`（监听 `127.0.0.1:8000`）与 `caddy.service` 反向代理提供 HTTPS，日常运维统一通过根目录 `scripts/plan2-cloud.ps1` 执行。
+- **生产托管**：云端固定运行于 `plan2-prod` 主机 `/opt/plan2_redeem_service`，由 `plan2-redeem.service`（监听 `127.0.0.1:8000`）与 `caddy.service` 反向代理提供 HTTPS，日常运维统一通过根目录 `scripts/plan2-cloud.ps1` 执行（`status`/`health`/`logs`/`backup`/`deploy`/`rollback`；发布与回滚前自动等待 `purchasing` 在途单排空，回滚仅恢复代码与 `frontend/dist` 而不覆盖生产数据库）。
 
 ### 兑换码原子抢占与状态流转（`backend/db.py`、`backend/service.py`）
 
 ```mermaid
 flowchart LR
     UN["unused（待核销）"] -->|"claim_for_purchase（BEGIN IMMEDIATE CAS）"| PU["purchasing（调用 Canboso）"]
-    PU -->|"共享车位已受理"| WF["waiting_fulfillment（每 20 分钟轮询）"]
+    PU -->|"成品号即时交付（direct_account_delivered）"| CMP["completed（履约完成）"]
+    PU -->|"共享车位 / 异步成品号已受理"| WF["waiting_fulfillment（每 20 分钟轮询）"]
     PU -->|"独享整组秒发商店邮箱"| DPW["delivered_pending_warranty（待提交保修）"]
-    PU -->|"熔断 / 余额不足 / 上游异常"| NMR["needs_manual_review（人工处理）"]
-    WF -->|"上游完成"| CMP["completed（履约完成）"]
-    WF -->|"超 24h 未完或上游异常"| NMR
+    PU -->|"熔断 / 余额不足 / 空交付 / 上游异常"| NMR["needs_manual_review（人工处理）"]
+    WF -->|"上游完成并拿到凭据"| CMP
+    WF -->|"超 24h 未完 / 空交付 / 上游异常"| NMR
     DPW -->|"买家免截图提交保修邮箱"| CMP
+    NMR -->|"LOW_BALANCE 充值后自动退回待提货"| UN
+    NMR -->|"预检失败退回（reset-unused）"| UN
     UN -->|"退款或手动作废"| REV["revoked（已作废）"]
     REV -->|"阿奇索退款关闭满足 6 条件"| UN
 ```
 
 - `STATUSES` 枚举中保留了 `validating` 占位态，运行期核销抢占由 `claim_for_purchase()` 在 `BEGIN IMMEDIATE` 事务中直接完成 `unused -> purchasing` 的原子 CAS，避免同一兑换码在并发请求下向 Canboso 重复扣款。
-- 上游预检会校验 `max_cost_usd`、钱包余额与库存；任何风控阻断或上游故障统一进入 `needs_manual_review`，对买家隐藏内部异常细节并触发邮件告警。
+- **预检风控、空交付防护与余额不足自动恢复**：上游预检校验 `max_cost_usd`、钱包余额与库存；成品号直发若上游成单但未返回凭据（`UPSTREAM_EMPTY_DELIVERY`）自动转入 `needs_manual_review`。对尚未生成上游单号的 `LOW_BALANCE` 预检失败单，默认开启 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（后台每 60 秒轮询 + 买家刷新触发），检测到余额充足且通过价格与库存校验后自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它无上游单号的预检失败单亦可通过 `reset-unused` 手动退回 `unused`。
+- **后台运营闭环与零明文对账**：支持 `revoke`（存在活跃上游单默认 `409` 拦截防误废）、`retry`（复用幂等键 / `force_new_order` / `new_buyer_email`）、`exclusive-activated`（独享家庭组进组生效标记）、`upstream-refund`（登记上游 USD 实退核算净损耗）及 `GET /api/v1/admin/reconciliation-export`（JSON/CSV 零明文对账导出，供根目录账本对接）。
 
 ### 淘宝阿奇索与 16688 渠道联动（`backend/agiso.py`、`backend/service.py`）
 

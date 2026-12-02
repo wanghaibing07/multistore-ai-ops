@@ -1,8 +1,13 @@
 # Plan 2 自助提货与履约服务
 
-> 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](../docs/architecture.md) · 接口定义见 [API_CONTRACT.md](API_CONTRACT.md)
+> 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](../docs/architecture.md) · 接口定义见 [API_CONTRACT.md](API_CONTRACT.md) · 商品矩阵见 [SKU 与文案规范](../docs/sku-and-copy-spec.md) · 视觉规范见 [DESIGN_REFERENCE.md](frontend/DESIGN_REFERENCE.md)
 
 后端使用 Python 3.12、FastAPI、Uvicorn、SQLite WAL、httpx、Telethon（可选 Playwright Web K）和 SMTP；前端使用 React 19、TypeScript 5.8、Vite 6.3 与 React Router 7.6，构建产物 `frontend/dist/` 由 FastAPI 同源托管。
+
+当前线上支持 **9 个在售 SKU**，覆盖三类按需履约模式（详情见 [`docs/sku-and-copy-spec.md`](../docs/sku-and-copy-spec.md)）：
+- **共享车位（`slot`）**：`ultra_shared_slot`、`ultra_shared_slot_random`
+- **独享整组（`exclusive_admin`）**：`ultra_exclusive_admin`（交付商店套餐邮箱 + 免截图保修报备 + 后台 `exclusive-activated` 生效标记）
+- **直登成品号（`direct_account`，零预购按需核销）**：`gpt_plus_apple`、`gpt_plus_ggpay`、`gpt_pro_100`、`gmail_ytb_trial`、`gmail_new_recovery`、`gmail_multi_trial`
 
 ## 本机开发
 
@@ -18,7 +23,7 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
 打开 `http://127.0.0.1:8000/`。前端构建产物存在于 `frontend/dist/` 时，FastAPI 会同源托管静态资源和 SPA 路由。
 
-后台默认每 20 分钟（1200 秒）自动轮询一次 Canboso 共享车位订单。可通过 `PLAN2_POLL_INTERVAL_SECONDS` 调整，服务端会保留至少 10 秒的下限。买家端查询自己订单的 30 秒刷新节奏不受此配置影响。
+后台默认每 20 分钟（1200 秒）自动轮询一次未终态上游订单（共享车位与异步直登成品号）。可通过 `PLAN2_POLL_INTERVAL_SECONDS` 调整，服务端会保留至少 10 秒的下限。同时默认开启低余额自动恢复循环（`PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`，每 `PLAN2_LOW_BALANCE_RECOVERY_INTERVAL_SECONDS=60` 秒检查一次；检测到钱包余额充足且通过价格/库存校验后，自动将因 `LOW_BALANCE` 挂起且无上游单号的兑换码退回 `unused` 待提货并邮件通知商家，由买家凭原码重提）。买家端查询自己订单的 30 秒刷新节奏不受此配置影响。
 
 ## 单台云服务器启动
 
@@ -26,8 +31,11 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
 ```powershell
 pwsh -File .\scripts\plan2-cloud.ps1 -Action status
+pwsh -File .\scripts\plan2-cloud.ps1 -Action health
 pwsh -File .\scripts\plan2-cloud.ps1 -Action logs -Lines 80
+pwsh -File .\scripts\plan2-cloud.ps1 -Action backup -KeepBackups 10
 pwsh -File .\scripts\plan2-cloud.ps1 -Action deploy
+pwsh -File .\scripts\plan2-cloud.ps1 -Action rollback
 ```
 
 首次初始化云端主机时的手工启动步骤如下：
@@ -46,7 +54,9 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
 
 ## 配置项
 
-`PLAN2_CONFIG_FILE` 可选，指向 YAML 配置文件。环境变量会覆盖 YAML 中的同名字段。`PLAN2_DB_PATH` 指向 SQLite 文件，`PLAN2_STORAGE_DIR` 保存不公开的保修截图，`PLAN2_PUBLIC_BASE_URL` 用于生成提货链接。`PLAN2_ADMIN_TOKEN` 保护所有 `/api/v1/admin/*` 接口。`PLAN2_CANBOSO_API_SECRET` 填 Canboso buyer key，`PLAN2_CANBOSO_BASE_URL` 默认使用 `https://canboso.com`。16688 的 `PLAN2_CHANNEL16688_API_KEY` 对应 Open API 的 `app_id`。SMTP 配置控制商家告警和履约通知。`PLAN2_POLL_INTERVAL_SECONDS` 控制后台上游轮询间隔，默认 1200 秒，代码下限为 10 秒。
+`PLAN2_CONFIG_FILE` 可选，指向 YAML 配置文件。环境变量会覆盖 YAML 中的同名字段。`PLAN2_DB_PATH` 指向 SQLite 文件，`PLAN2_STORAGE_DIR` 保存不公开的保修截图，`PLAN2_PUBLIC_BASE_URL` 用于生成提货链接。`PLAN2_ADMIN_TOKEN` 保护所有 `/api/v1/admin/*` 接口。`PLAN2_CANBOSO_API_SECRET` 填 Canboso buyer key，`PLAN2_CANBOSO_BASE_URL` 默认使用 `https://canboso.com`。16688 的 `PLAN2_CHANNEL16688_API_KEY` 对应 Open API 的 `app_id`。SMTP 配置控制商家告警和履约通知。`PLAN2_POLL_INTERVAL_SECONDS` 控制后台上游轮询间隔（默认 1200 秒，代码下限 10 秒）；`PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED`（默认 `true`）与 `PLAN2_LOW_BALANCE_RECOVERY_INTERVAL_SECONDS`（默认 `60`）控制余额补足后自动退回待提货（`unused`）的恢复检查。
+
+后台日常异常处理与对账常用接口包括 `reset-unused`（仅无上游单的预检失败单退回待提货）、`upstream-refund`（登记上游实退 USD）、`exclusive-activated`（标记独享家庭组进组生效）与 `reconciliation-export`（导出 JSON/CSV 采购对账单），详见 [`API_CONTRACT.md`](API_CONTRACT.md)。
 
 ### 阿奇索（淘宝）与 16688 渠道联动配置（可选）
 
@@ -93,5 +103,5 @@ npm --prefix plan2_redeem_service/frontend run build
 .\plan2_redeem_service\.venv\Scripts\python.exe -X utf8 -m pytest plan2_redeem_service\tests -q
 ```
 
-98 项后端测试全部使用 Mock 网关与 `dry_run`，不会发起真实扣款、真实 16688 收费、真实 Telegram 发送或真实邮件发送。
+132 项后端测试全部使用 Mock 网关与 `dry_run`，不会发起真实扣款、真实 16688 收费、真实 Telegram 发送或真实邮件发送。
 
