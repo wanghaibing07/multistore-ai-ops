@@ -12,7 +12,7 @@ export type SkuKey =
   | "gmail_old_ytb_trial"
   | "capcut_pro_30d";
 export type ProductType = "slot" | "account";
-export type Channel = "taobao" | "16688";
+export type Channel = "taobao" | "16688" | "ldxp";
 
 export type CodeStatus =
   | "unused"
@@ -140,10 +140,13 @@ export interface AdminSkuStatus {
   price_exceeded: boolean;
   unused_codes_taobao: number;
   unused_codes_16688: number;
+  unused_codes_ldxp?: number;
   in_stock_codes_taobao?: number;
   dispatched_unused_codes_taobao?: number;
   in_stock_codes_16688?: number;
   dispatched_unused_codes_16688?: number;
+  in_stock_codes_ldxp?: number;
+  dispatched_unused_codes_ldxp?: number;
 }
 
 export interface AdminOverviewCounts {

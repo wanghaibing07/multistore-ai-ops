@@ -233,7 +233,10 @@ class Service:
             raise ValueError("UNKNOWN_SKU")
         code = self._new_code(sku_key)
         t = now_iso()
-        self.ledger.insert_code({"code": code, "sku_key": sku_key, "channel": channel, "batch_id": batch_id, "goods_no": goods_no or sku.get("goods_no"), "external_order_id": external_order_id, "remark": remark, "status": "unused", "created_at": t, "updated_at": t})
+        trimmed_goods = (goods_no or "").strip() or None
+        sku_goods = (sku.get("goods_no") or "").strip() or None
+        resolved_goods = trimmed_goods or (sku_goods if channel == "16688" else None)
+        self.ledger.insert_code({"code": code, "sku_key": sku_key, "channel": channel, "batch_id": batch_id, "goods_no": resolved_goods, "external_order_id": external_order_id, "remark": remark, "status": "unused", "created_at": t, "updated_at": t})
         return self._code_row(code)
 
     def _generate_unique_codes(self, sku_key: str, count: int) -> list[str]:
@@ -302,7 +305,7 @@ class Service:
         batch_id = "B" + datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(2).upper()
         trimmed_goods = (goods_no or "").strip() or None
         sku_goods = (sku.get("goods_no") or "").strip() or None
-        resolved_goods = trimmed_goods or sku_goods
+        resolved_goods = trimmed_goods or (sku_goods if channel == "16688" else None)
         if channel == "16688" and not resolved_goods:
             raise ValueError("GOODS_NO_REQUIRED")
         codes = self._generate_unique_codes(sku_key, count)
@@ -2061,10 +2064,13 @@ class Service:
             "price_exceeded": price is not None and price > s["max_cost_usd"],
             "unused_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused'", (sku_key,)),
             "unused_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused'", (sku_key,)),
+            "unused_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused'", (sku_key,)),
             "in_stock_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
             "dispatched_unused_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
             "in_stock_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
             "dispatched_unused_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
+            "in_stock_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
+            "dispatched_unused_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
         }
 
     def _count(self, where: str = "", params: tuple[Any, ...] = ()) -> int:

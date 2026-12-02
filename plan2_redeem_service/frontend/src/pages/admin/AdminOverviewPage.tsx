@@ -103,7 +103,7 @@ export function AdminOverviewPage({
       key: "total",
       label: "总发码量",
       value: counts.total,
-      meta: "淘宝 + 16688 全部订单",
+      meta: "全渠道全部订单",
       status: "",
       highlight: "idle",
     },
@@ -131,7 +131,7 @@ export function AdminOverviewPage({
         <div className="admin-header-copy">
           <h1 className="admin-page-title">总览</h1>
           <p className="admin-page-sub">
-            实时监控 Canboso 余额、双规格进价库存，每 20 分钟自动查排队进度。
+            实时监控 Canboso 余额与全渠道各规格进价库存，每 20 分钟自动查排队进度。
           </p>
         </div>
         <div className="row">
@@ -329,13 +329,13 @@ export function AdminOverviewPage({
                 <div className="ops-meta-row">
                   <span className="ops-meta-key">在库存余量</span>
                   <span className="mono tabular ops-meta-val">
-                    淘宝 {sku.in_stock_codes_taobao ?? sku.unused_codes_taobao} · 16688 {sku.in_stock_codes_16688 ?? sku.unused_codes_16688}
+                    淘宝 {sku.in_stock_codes_taobao ?? sku.unused_codes_taobao} · 16688 {sku.in_stock_codes_16688 ?? sku.unused_codes_16688} · 链动小铺 {sku.in_stock_codes_ldxp ?? sku.unused_codes_ldxp ?? 0}
                   </span>
                 </div>
                 <div className="ops-meta-row">
                   <span className="ops-meta-key">已发出待提货</span>
                   <span className="mono tabular ops-meta-val">
-                    淘宝 {sku.dispatched_unused_codes_taobao ?? 0} · 16688 {sku.dispatched_unused_codes_16688 ?? 0}
+                    淘宝 {sku.dispatched_unused_codes_taobao ?? 0} · 16688 {sku.dispatched_unused_codes_16688 ?? 0} · 链动小铺 {sku.dispatched_unused_codes_ldxp ?? 0}
                   </span>
                 </div>
                 <div className="ops-meta-row">

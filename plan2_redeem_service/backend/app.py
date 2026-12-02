@@ -587,8 +587,8 @@ def create_app(
 
     @app.post("/api/v1/admin/codes/issue", status_code=201, dependencies=[Depends(require_admin)])
     def issue(body: IssueRequest, svc: Service = Depends(get_service)) -> Any:
-        if body.channel not in {"taobao", "16688"}:
-            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao 或 16688", 422)
+        if body.channel not in {"taobao", "16688", "ldxp"}:
+            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688 或 ldxp", 422)
         try:
             row = svc.issue(body.sku_key, body.channel, body.external_order_id, body.remark)
         except ValueError as e:
@@ -606,8 +606,8 @@ def create_app(
 
     @app.post("/api/v1/admin/codes/batch", status_code=201, dependencies=[Depends(require_admin)])
     def batch(body: BatchRequest, svc: Service = Depends(get_service)) -> Any:
-        if body.channel not in {"taobao", "16688"}:
-            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao 或 16688", 422)
+        if body.channel not in {"taobao", "16688", "ldxp"}:
+            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688 或 ldxp", 422)
         try:
             return svc.batch(body.sku_key, body.channel, body.count, body.goods_no, body.batch_label)
         except ValueError as e:

@@ -3319,3 +3319,162 @@ def test_low_balance_auto_recovery_blocks_agiso_refund_and_preserves_cooldown(co
         assert recovered.json()["status"] == "unused"
         assert ledger.get_code(refunded_sub)["status"] == "needs_manual_review"
 
+
+def test_ldxp_channel_end_to_end_and_isolation(components, monkeypatch):
+    app, settings, _, channel, _ = components
+    verify_calls: list[tuple[str, str]] = []
+
+    def spy_verify_order(code, goods_no):
+        verify_calls.append((code, goods_no))
+        raise AssertionError("ldxp channel must not call 16688 verify_order")
+
+    monkeypatch.setattr(channel, "verify_order", spy_verify_order)
+
+    with client(app) as c:
+        # 为 SKU 配置 16688 商品编号，验证 ldxp 不会误继承该编号
+        patched = c.patch(
+            "/api/v1/admin/settings/skus/ultra_shared_slot",
+            headers=ADMIN,
+            json={"max_cost_usd": 16.0, "goods_no": "G16688-SLOT-99"},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["goods_no"] == "G16688-SLOT-99"
+
+        # 1. 非法渠道在单笔发码与批量制码均返回 422 INVALID_CHANNEL
+        bad_issue = c.post(
+            "/api/v1/admin/codes/issue",
+            headers=ADMIN,
+            json={"sku_key": "ultra_shared_slot", "channel": "pdd", "external_order_id": "PDD-1"},
+        )
+        assert bad_issue.status_code == 422
+        assert bad_issue.json()["error_code"] == "INVALID_CHANNEL"
+        assert "ldxp" in bad_issue.json()["message"]
+
+        bad_batch = c.post(
+            "/api/v1/admin/codes/batch",
+            headers=ADMIN,
+            json={"sku_key": "ultra_shared_slot", "channel": "pdd", "count": 2},
+        )
+        assert bad_batch.status_code == 422
+        assert bad_batch.json()["error_code"] == "INVALID_CHANNEL"
+        assert "ldxp" in bad_batch.json()["message"]
+
+        # 2. ldxp 单笔发码：不继承 16688 goods_no
+        single_resp = c.post(
+            "/api/v1/admin/codes/issue",
+            headers=ADMIN,
+            json={
+                "sku_key": "ultra_shared_slot",
+                "channel": "ldxp",
+                "external_order_id": "LDXP-ORDER-001",
+                "remark": "链动单笔测试",
+            },
+        )
+        assert single_resp.status_code == 201, single_resp.text
+        single_body = single_resp.json()
+        single_code = single_body["code"]
+        assert single_body["item"]["channel"] == "ldxp"
+        assert single_body["item"]["goods_no"] is None
+        assert single_body["item"]["external_order_id"] == "LDXP-ORDER-001"
+
+        # 顺手发一个 taobao 码作为对照，验证筛选与对账隔离
+        taobao_code = issue(c, sku="ultra_shared_slot", channel="taobao", external_order_id="TB-CTRL-001")
+        assert app.state.ledger.get_code(taobao_code)["goods_no"] is None
+
+        # 3. ldxp 批量制码（即便在 live 模式下也不调 16688 stock_secret_add，且返回导出行、不带 16688 goods_no）
+        monkeypatch.setattr(settings, "execution_mode", "live")
+        batch_resp = c.post(
+            "/api/v1/admin/codes/batch",
+            headers=ADMIN,
+            json={
+                "sku_key": "ultra_shared_slot",
+                "channel": "ldxp",
+                "count": 2,
+                "batch_label": "链动首批上货",
+            },
+        )
+        monkeypatch.setattr(settings, "execution_mode", "dry_run")
+        assert batch_resp.status_code == 201, batch_resp.text
+        batch_body = batch_resp.json()
+        assert batch_body["channel"] == "ldxp"
+        assert batch_body["count"] == 2
+        assert len(batch_body["codes"]) == 2
+        assert channel.imported == []
+        assert batch_body["export_lines_code_only"] == "\n".join(batch_body["codes"])
+        for code in batch_body["codes"]:
+            assert f"http://testserver/r/{code} | 兑换码：{code}" in batch_body["export_lines_with_url"]
+            row = app.state.ledger.get_code(code)
+            assert row["channel"] == "ldxp"
+            assert row["goods_no"] is None
+        with app.state.ledger.connect() as conn:
+            batch_row = conn.execute(
+                "SELECT channel, goods_no FROM batches WHERE batch_id=?",
+                (batch_body["batch_id"],),
+            ).fetchone()
+        assert batch_row["channel"] == "ldxp"
+        assert batch_row["goods_no"] is None
+
+        # 4. 总览统计 *_ldxp 计数（1 已发出未提货 + 2 在库存未发出 = 3 未使用）
+        overview = c.get("/api/v1/admin/overview", headers=ADMIN)
+        assert overview.status_code == 200
+        slot_sku = next(item for item in overview.json()["skus"] if item["sku_key"] == "ultra_shared_slot")
+        assert slot_sku["unused_codes_ldxp"] == 3
+        assert slot_sku["in_stock_codes_ldxp"] == 2
+        assert slot_sku["dispatched_unused_codes_ldxp"] == 1
+        assert slot_sku["unused_codes_taobao"] == 1
+        assert slot_sku["unused_codes_16688"] == 0
+
+        # 5. 管理端列表按 channel=ldxp 筛选
+        listed_default = c.get("/api/v1/admin/codes", headers=ADMIN, params={"channel": "ldxp"})
+        assert listed_default.status_code == 200
+        assert [item["code"] for item in listed_default.json()["items"]] == [single_code]
+
+        listed_stock = c.get(
+            "/api/v1/admin/codes",
+            headers=ADMIN,
+            params={"channel": "ldxp", "status": "in_stock"},
+        )
+        assert listed_stock.status_code == 200
+        assert set(item["code"] for item in listed_stock.json()["items"]) == set(batch_body["codes"])
+
+        # 6. 买家提货：不调 16688 verify_order，正常触发 Canboso 下单
+        pub_before = c.get(f"/api/v1/public/codes/{single_code}")
+        assert pub_before.status_code == 200
+        assert pub_before.json()["channel"] == "ldxp"
+
+        redeem_resp = c.post(
+            f"/api/v1/public/codes/{single_code}/redeem",
+            json={
+                "buyer_email": "ldxp.buyer@gmail.com",
+                "buyer_email_confirm": "ldxp.buyer@gmail.com",
+                "preflight_confirmed": True,
+            },
+        )
+        assert redeem_resp.status_code == 200, redeem_resp.text
+        redeem_body = redeem_resp.json()
+        assert redeem_body["status"] == "waiting_fulfillment"
+        assert redeem_body["channel"] == "ldxp"
+        assert redeem_body["buyer_email_masked"] == "ldxp.buyer@gmail.com"
+        assert verify_calls == []
+
+        # 提货后总览计数更新
+        overview_after = c.get("/api/v1/admin/overview", headers=ADMIN)
+        slot_after = next(item for item in overview_after.json()["skus"] if item["sku_key"] == "ultra_shared_slot")
+        assert slot_after["unused_codes_ldxp"] == 2
+        assert slot_after["in_stock_codes_ldxp"] == 2
+        assert slot_after["dispatched_unused_codes_ldxp"] == 0
+
+        # 7. 对账导出支持 链动小铺 及全部别名筛选
+        for alias in ("链动小铺", "ldxp", "liandong", "wzyp", "链动"):
+            recon = c.get("/api/v1/admin/reconciliation-export", headers=ADMIN, params={"channel": alias})
+            assert recon.status_code == 200, recon.text
+            recon_body = recon.json()
+            assert recon_body["count"] == 1
+            assert recon_body["items"][0]["code"] == single_code
+            assert recon_body["items"][0]["channel"] == "ldxp"
+            assert recon_body["items"][0]["goods_no"] == ""
+
+        recon_tb = c.get("/api/v1/admin/reconciliation-export", headers=ADMIN, params={"channel": "taobao"})
+        assert recon_tb.status_code == 200
+        assert recon_tb.json()["count"] == 0
+

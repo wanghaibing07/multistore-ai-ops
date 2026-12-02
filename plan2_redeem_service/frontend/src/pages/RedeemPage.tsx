@@ -31,6 +31,7 @@ import type { CodeStatus, ProductType, PublicCodeResponse, SkuKey, WarrantyStatu
 import {
   formatDateTime,
   formatElapsedMinutes,
+  getChannelLabel,
   getSkuShortLabel,
   isCapCutSku,
   isChatGptSku,
@@ -471,7 +472,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     ? [
         "【提货排查凭证】",
         `兑换码：${record.code}`,
-        `渠道：${record.channel}`,
+        `渠道：${getChannelLabel(record.channel)}`,
         `商品：${record.sku_title}`,
         `当前状态：${buyerStatusMeta ? buyerStatusMeta.label : record.status} (${record.status})`,
         ...(isDirectAccount

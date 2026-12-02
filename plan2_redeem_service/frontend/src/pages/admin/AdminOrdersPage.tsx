@@ -501,7 +501,7 @@ export function AdminOrdersPage({
               <input
                 type="search"
                 className="input"
-                placeholder="搜兑换码 / 淘宝单号 / 上游单号 / 买家或商店邮箱 / 备注"
+                placeholder="搜兑换码 / 平台单号 / 上游单号 / 买家或商店邮箱 / 备注"
                 aria-label="搜索订单关键词"
                 enterKeyHint="search"
                 value={searchDraft}
@@ -519,6 +519,7 @@ export function AdminOrdersPage({
               <option value="">全部渠道</option>
               <option value="taobao">淘宝</option>
               <option value="16688">16688</option>
+              <option value="ldxp">链动小铺</option>
             </select>
 
             <select

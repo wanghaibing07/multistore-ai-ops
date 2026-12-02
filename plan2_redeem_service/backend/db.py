@@ -1230,6 +1230,8 @@ class Ledger:
                 channel_val = "taobao"
             elif channel_low in ("16688", "16688_store", "16688自营", "16688卖货"):
                 channel_val = "16688"
+            elif channel_low in ("ldxp", "liandong", "wzyp", "链动小铺", "链动"):
+                channel_val = "ldxp"
             clauses.append("c.channel = ?")
             params.append(channel_val)
         start_val = (start_date or "").strip()

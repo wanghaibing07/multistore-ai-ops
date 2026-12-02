@@ -448,8 +448,11 @@ export function formatOrderErrorMessage(
   return "这笔订单遇到问题暂停了，请核对后再处理";
 }
 
-export function getChannelLabel(channel: Channel): string {
-  return channel === "16688" ? "16688" : "淘宝";
+export function getChannelLabel(channel: Channel | string): string {
+  if (channel === "16688") return "16688";
+  if (channel === "ldxp") return "链动小铺";
+  if (channel === "taobao") return "淘宝";
+  return channel;
 }
 
 export function getSkuShortLabel(skuKey: SkuKey | string): string {

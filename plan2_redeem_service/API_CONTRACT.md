@@ -36,6 +36,7 @@
 ### 2.2 渠道 (`channel`)
 - `taobao`：淘宝订单（支持手动单笔发码、批量制码导出，以及阿奇索 Webhook 自动发码、退款作废/恢复与低水位补库）
 - `16688`：16688 自营卡密单。买家持有效未使用的兑换码即可提货。16688 可用时，后台用卡密核对订单和商品，并检查付款、退款与投诉状态。OpenAPI 暂停时，已确认库存的有效兑换码通过本地一次性校验及 Canboso 价格、库存、余额检查后仍可下单。平台库存由 16688 自动发货。补货前会检查已使用、已分配或重复出现的待售码，发现冲突时暂停该商品补货并报告受影响的数量。
+- `ldxp`：链动小铺订单（支持手动单笔发码与批量制码导出上货，走自主提货链路，不调用 16688 或阿奇索接口，且不会自动回退写入 SKU 的 16688 `goods_no`）
 
 ### 2.3 兑换码/订单生命周期状态 (`status`)
 - `unused`：未使用，等待买家提交核销
@@ -211,7 +212,14 @@
       "is_available": true,
       "price_exceeded": false,
       "unused_codes_taobao": 0,
-      "unused_codes_16688": 0
+      "unused_codes_16688": 0,
+      "unused_codes_ldxp": 0,
+      "in_stock_codes_taobao": 0,
+      "dispatched_unused_codes_taobao": 0,
+      "in_stock_codes_16688": 0,
+      "dispatched_unused_codes_16688": 0,
+      "in_stock_codes_ldxp": 0,
+      "dispatched_unused_codes_ldxp": 0
     }
   ],
   "counts": {
@@ -239,8 +247,9 @@
 `POST /api/v1/admin/upstream/refresh`
 - 返回最新 `overview` 结构。
 
-### 5.3 单笔快速发码（淘宝手动发货专用）
+### 5.3 单笔快速发码（淘宝 / 链动小铺 / 16688 手动发货）
 `POST /api/v1/admin/codes/issue`
+- `channel` 允许：`taobao`、`16688`、`ldxp`；其它值返回 `422 INVALID_CHANNEL`。
 - 请求：
 ```json
 {
@@ -260,8 +269,9 @@
 }
 ```
 
-### 5.4 批量制码（16688 卡密导入 / 淘宝阿奇索码池）
+### 5.4 批量制码（16688 卡密导入 / 链动小铺导出上货 / 淘宝阿奇索码池）
 `POST /api/v1/admin/codes/batch`
+- `channel` 允许：`taobao`、`16688`、`ldxp`；其它值返回 `422 INVALID_CHANNEL`。
 - 请求：
 ```json
 {
@@ -285,7 +295,7 @@
   "export_lines_with_url": ""
 }
 ```
-- 16688 正式环境先记入本地账本，再上传给平台。确认全量入库后返回批次号和数量。淘宝批量制码仍返回导出行。
+- 16688 正式环境先记入本地账本，再上传给平台。确认全量入库后返回批次号和数量。淘宝与链动小铺（`ldxp`）批量制码不调用 16688 接口，仍返回 `codes`、`export_lines_code_only` 与 `export_lines_with_url`，且不会自动回退写入 SKU 的 16688 `goods_no`。
 - 16688 渠道导入失败时返回结构化错误：
   - `CHANNEL_16688_REJECTED`（`422` 或 `502`）：16688 明确拒绝，未发出的临时批次会清理。
   - `CHANNEL_16688_TIMEOUT`（`504`）或 `CHANNEL_16688_ERROR`（`502`）：请求结果不明确（超时或 5xx/断流），为防止 16688 实际已导入导致买家找不到码，本地会以「待核对库存」备注保留该批次兑换码并提示商家核对。
@@ -375,7 +385,7 @@
 - `GET /api/v1/admin/reconciliation-export`：导出所有已生成 `upstream_order_code` 的采购单（不含账号密码等敏感交付明文），用于导入根目录账本核对。
 - 查询参数：
   - `start_date` / `end_date`（可选）：`YYYY-MM-DD`，按 `submitted_at`（空则退回 `created_at`）日期闭区间筛选；非法格式返回 `400 INVALID_DATE`。
-  - `channel`（可选）：支持 `taobao`（兼容 `qianniu`/`千牛`/`淘宝`）或 `16688`（兼容 `16688_store`/`16688自营`/`16688卖货`）。
+  - `channel`（可选）：支持 `taobao`（兼容 `qianniu`/`千牛`/`淘宝`）、`16688`（兼容 `16688_store`/`16688自营`/`16688卖货`）或 `ldxp`（兼容 `liandong`/`wzyp`/`链动小铺`/`链动`）。
   - `format`（默认 `json`）：`json` 或 `csv`；其它值返回 `400 INVALID_FORMAT`。
   - `exclude_inactive`（默认 `false`）：为 `true` 时排除 `status == "revoked"` 及 `upstream_status` 为 `cancelled`/`canceled`/`refunded` 的记录。
 - 响应格式：

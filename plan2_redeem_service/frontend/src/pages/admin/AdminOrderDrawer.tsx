@@ -683,7 +683,7 @@ export function AdminOrderDrawer({
                       <CopyButton
                         text={buildDisputeEvidenceSummary(detail)}
                         label="复制举证摘要"
-                        toastMessage="已复制售后举证摘要，可直接发给淘宝或 16688 客服"
+                        toastMessage="已复制售后举证摘要，可直接发给平台客服"
                         variant="secondary"
                       />
                       <CopyButton text={detail.redeem_url} label="复制提货链接" variant="secondary" />

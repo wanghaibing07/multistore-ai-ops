@@ -107,7 +107,7 @@ export function AdminIssuePage({
     event.preventDefault();
     const trimmedOrder = externalOrderId.trim();
     if (!trimmedOrder) {
-      setSingleError("请填写淘宝或外部订单号，方便以后核对售后");
+      setSingleError("请填写平台或外部订单号，方便以后核对售后");
       return;
     }
 
@@ -184,7 +184,7 @@ export function AdminIssuePage({
         <div>
           <h1 className="admin-page-title">发兑换码</h1>
           <p className="admin-page-sub">
-            支持共享车位和独享整组两种规格：淘宝出一单发一个码，16688 可以一次批量生成导出上货，不提前占压货款。
+            支持共享车位、独享整组与成品号等全部规格：支持淘宝、链动小铺单笔发码，以及 16688 / 链动小铺 / 淘宝批量制码上货，不提前占压货款。
           </p>
         </div>
       </header>
@@ -194,8 +194,8 @@ export function AdminIssuePage({
           <div className="row">
             <CastoriceIcon name="admin-craft" size={28} />
             <div>
-              <h2 className="card-title">单笔发码（淘宝 / 手动发货）</h2>
-              <p className="card-subtitle">生成 1 个一次性兑换码，并自动生成可直接发给买家的旺旺话术</p>
+              <h2 className="card-title">单笔发码（淘宝 / 链动小铺 / 手动发货）</h2>
+              <p className="card-subtitle">生成 1 个一次性兑换码，并自动生成可直接发给买家的发货话术</p>
             </div>
           </div>
 
@@ -239,6 +239,7 @@ export function AdminIssuePage({
                 onChange={(event) => setSingleChannel(event.target.value as Channel)}
               >
                 <option value="taobao">淘宝（直接发码，不查 16688 订单）</option>
+                <option value="ldxp">链动小铺（直接发码，不查 16688 订单）</option>
                 <option value="16688">16688（买家提货前自动核对 16688 订单）</option>
               </select>
             </div>
@@ -252,7 +253,7 @@ export function AdminIssuePage({
                 id={singleOrderId}
                 type="text"
                 className={`input ${singleError ? "input-error" : ""}`}
-                placeholder="例如：TB202611230001"
+                placeholder="例如：TB202611230001 或链动小铺单号"
                 value={externalOrderId}
                 onChange={(event) => {
                   setExternalOrderId(event.target.value);
@@ -347,7 +348,7 @@ export function AdminIssuePage({
           <div className="row">
             <CastoriceIcon name="admin-settings" size={28} />
             <div>
-              <h2 className="card-title">批量制码（16688 上货 / 提前备码）</h2>
+              <h2 className="card-title">批量制码（16688 上货 / 链动小铺 / 提前备码）</h2>
               <p className="card-subtitle">一次最多生成 200 个兑换码，买家提货时才向上游下单，支持导出 TXT</p>
             </div>
           </div>
@@ -392,10 +393,15 @@ export function AdminIssuePage({
                 onChange={(event) => setBatchChannel(event.target.value as Channel)}
               >
                 <option value="16688">16688 自动发卡上货</option>
+                <option value="ldxp">链动小铺（批量生成导出上货）</option>
                 <option value="taobao">淘宝 / 手动发货备码</option>
               </select>
               <span className="field-hint">
-                {batchChannel === "16688" ? "生成后会上架到 16688，买家提货时会核验 16688 订单。" : "生成后可手动发给买家，提货时无需 16688 订单。"}
+                {batchChannel === "16688"
+                  ? "生成后会上架到 16688，买家提货时会核验 16688 订单。"
+                  : batchChannel === "ldxp"
+                    ? "生成后可导出上货到链动小铺或手动发给买家，提货时无需 16688 订单。"
+                    : "生成后可手动发给买家，提货时无需 16688 订单。"}
               </span>
             </div>
 

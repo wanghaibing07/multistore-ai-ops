@@ -11,6 +11,7 @@ from .payment_basis_review import fingerprint as basis_fingerprint
 CHANNEL_LABELS = {
     "qianniu": "千牛淘宝",
     "16688": "16688",
+    "ldxp": "链动小铺",
 }
 
 
