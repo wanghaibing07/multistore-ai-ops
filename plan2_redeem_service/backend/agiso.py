@@ -13,7 +13,12 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])(?:U20[SER]|GPT[AGP]|GML[YRM])-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
+PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])(?:U20[SERM]|GPT[AGP]|GML[YRMO]|CC30)-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
+EXCLUSIVE_ADMIN_SKU_KEYS = frozenset({"ultra_exclusive_admin", "ultra_exclusive_admin_2m"})
+
+
+def is_exclusive_admin_sku(sku_key: Optional[str]) -> bool:
+    return bool(sku_key and sku_key in EXCLUSIVE_ADMIN_SKU_KEYS)
 
 AOPIC_BUYER_CREATE = 1
 AOPIC_BUYER_PAY = 2
@@ -89,6 +94,27 @@ EXCLUSIVE_DELIVERY_GUIDE = (
     "4. 如果因为自己的号被封、登不上、12 个月换组限制，或不小心踢掉了我们给的会员邮箱导致用不了/掉会员，补救或换号要收 79.9 元手续费，而且不保证一定能恢复。"
 )
 
+EXCLUSIVE_2M_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领会员邮箱。\n"
+    "\n"
+    "【开通前先查这 3 件事】\n"
+    "1. 先关掉 Google 付款资料：https://payments.google.com/gp/w/home/settings\n"
+    "2. 先退出原来的 Google 家庭组：https://g.co/yourfamily\n"
+    "3. 准备一个你自己常用的稳定 Gmail 当组长，且这个号最近 12 个月里没加过、没退过、也没被重拉过其他家庭组（Google 规定每 12 个月只能换 1 次家庭组）。\n"
+    "\n"
+    "【3 步开通（很简单）】\n"
+    "1. 点上面的提货链接，立刻领到我们给的会员邮箱。\n"
+    "2. 用你自己的常用 Gmail 建一个 Google 家庭组，把这个会员邮箱拉进去；对方同意后你就开通 Ultra 会员了，自己还能再拉 4 个人一起用。\n"
+    "3. 发完邀请后，记得回到这个提货页填写你当组长的常用邮箱，系统会自动为你登记 2 个月（60 天）质保（免传截图；如果遇延迟一般 3-7 小时内处理，最晚 24 小时）。\n"
+    "\n"
+    "【质保和退换说明】\n"
+    "1. 千万别踢掉我们给的会员邮箱！踢掉就会立刻掉会员，而且没法保修。\n"
+    "2. 质保 2 个月（60 天，从领到邮箱那天开始算），含 30TB 空间与每月 25,000 Flow 积分（不含 YouTube Premium 及低优先无限生成额度）；非个人原因掉会员免费保修，领完邮箱后非商品问题不支持全额退款。\n"
+    "3. 如果是你自己的 Gmail 被封或登不上，没法保修。\n"
+    "4. 如果因为自己的号被封、登不上、12 个月换组限制，或不小心踢掉了我们给的会员邮箱导致用不了/掉会员，补救或换号要收 79.9 元手续费，而且不保证一定能恢复。"
+)
+
 DIRECT_ACCOUNT_DELIVERY_GUIDE = (
     "【先看这里】\n"
     "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取账号信息。\n"
@@ -96,7 +122,8 @@ DIRECT_ACCOUNT_DELIVERY_GUIDE = (
     "【提货与使用说明】\n"
     "1. 点开提货链接，确认页面须知后点“立即提货”。现货款数秒内显示完整账号密码，24 小时人工配号款请收藏本页随时回看进度。\n"
     "2. ChatGPT 成品号请按页面提示使用「账号邮箱 + 密码 + 2FA 验证码」登录（选 Continue with password，勿点 Continue with Google），切勿取消订阅或违规反代。\n"
-    "3. Gmail 成品号支持 24 小时首登质保（首登成功即质保结束），请使用干净独立 IP 在 24 小时内首登，稳定使用 24 小时～7 天后再修改密码并绑定自己的辅助邮箱与两步验证。"
+    "3. Gmail 成品号支持 24 小时首登质保（首登成功即质保结束），请使用干净独立 IP 在 24 小时内首登，稳定使用 24 小时～7 天后再修改密码并绑定自己的辅助邮箱与两步验证。\n"
+    "4. CapCut Pro 成品号请先将 App 更新至最新版本再登录，最多 1-2 台设备使用，仅质保 30 天 Pro 订阅权限，请勿修改账号邮箱或资料。"
 )
 
 
@@ -116,7 +143,7 @@ def format_delivery_message(
             "\n"
             f"{guide}"
         )
-    if sku_key and sku_key != "ultra_exclusive_admin":
+    if sku_key and not is_exclusive_admin_sku(sku_key):
         return (
             f"感谢下单 {sku_title}！\n"
             f"点链接自助提取账号信息：{redeem_url}\n"
@@ -124,12 +151,13 @@ def format_delivery_message(
             "\n"
             f"{DIRECT_ACCOUNT_DELIVERY_GUIDE}"
         )
+    exclusive_guide = EXCLUSIVE_2M_DELIVERY_GUIDE if sku_key == "ultra_exclusive_admin_2m" else EXCLUSIVE_DELIVERY_GUIDE
     return (
         f"感谢下单 {sku_title}！\n"
         f"点链接自助秒领会员邮箱：{redeem_url}\n"
         f"兑换码：{code}\n"
         "\n"
-        f"{EXCLUSIVE_DELIVERY_GUIDE}"
+        f"{exclusive_guide}"
     )
 
 
@@ -157,7 +185,7 @@ def format_trade_delivery_message(
         url = build_redeem_url(public_base_url, item["code"])
         if sku["product_type"] == "slot":
             link_label = "点链接自助填 Gmail 提货（不用在旺旺发邮箱）："
-        elif item["sku_key"] == "ultra_exclusive_admin":
+        elif is_exclusive_admin_sku(item["sku_key"]):
             link_label = "点链接自助秒领会员邮箱："
         else:
             link_label = "点链接自助提取账号信息："
@@ -171,28 +199,39 @@ def format_trade_delivery_message(
         for item in deliveries
     )
     has_slot_random = any(item["sku_key"] == "ultra_shared_slot_random" for item in deliveries)
-    has_exclusive = any(item["sku_key"] == "ultra_exclusive_admin" for item in deliveries)
+    has_exclusive_1m = any(item["sku_key"] == "ultra_exclusive_admin" for item in deliveries)
+    has_exclusive_2m = any(item["sku_key"] == "ultra_exclusive_admin_2m" for item in deliveries)
     has_direct_account = any(
-        skus[item["sku_key"]]["product_type"] != "slot" and item["sku_key"] != "ultra_exclusive_admin"
+        skus[item["sku_key"]]["product_type"] != "slot" and not is_exclusive_admin_sku(item["sku_key"])
         for item in deliveries
     )
     guides: list[str] = []
-    guide_kinds = int(has_slot_zero) + int(has_slot_random) + int(has_exclusive) + int(has_direct_account)
+    guide_kinds = (
+        int(has_slot_zero)
+        + int(has_slot_random)
+        + int(has_exclusive_1m)
+        + int(has_exclusive_2m)
+        + int(has_direct_account)
+    )
     if guide_kinds > 1:
         if has_slot_zero:
             guides.append(f"【共享车位·提货与使用须知】\n{SLOT_DELIVERY_GUIDE}")
         if has_slot_random:
             guides.append(f"【共享车位（随机积分）·提货与使用须知】\n{SLOT_RANDOM_DELIVERY_GUIDE}")
-        if has_exclusive:
+        if has_exclusive_1m:
             guides.append(f"【独享整组·开通与质保须知】\n{EXCLUSIVE_DELIVERY_GUIDE}")
+        if has_exclusive_2m:
+            guides.append(f"【独享整组（2个月）·开通与质保须知】\n{EXCLUSIVE_2M_DELIVERY_GUIDE}")
         if has_direct_account:
             guides.append(f"【成品号·自助提货与使用须知】\n{DIRECT_ACCOUNT_DELIVERY_GUIDE}")
     elif has_slot_zero:
         guides.append(SLOT_DELIVERY_GUIDE)
     elif has_slot_random:
         guides.append(SLOT_RANDOM_DELIVERY_GUIDE)
-    elif has_exclusive:
+    elif has_exclusive_1m:
         guides.append(EXCLUSIVE_DELIVERY_GUIDE)
+    elif has_exclusive_2m:
+        guides.append(EXCLUSIVE_2M_DELIVERY_GUIDE)
     elif has_direct_account:
         guides.append(DIRECT_ACCOUNT_DELIVERY_GUIDE)
     header = f"感谢下单！本次共为您发出 {len(deliveries)} 份提货码："
@@ -662,10 +701,15 @@ class AgisoClient:
         return data if isinstance(data, dict) else {"List": [], "HasNext": False}
 
     def card_pwd_category_get_storage(self, id_nos: list[int | str]) -> list[dict[str, Any]]:
-        body = self._post(
-            "/alds/CardPwdCategory/GetStorage",
-            {"idNos": ",".join(str(item) for item in id_nos)},
-        )
+        params = {"idNos": ",".join(str(item) for item in id_nos)}
+        try:
+            body = self._post("/alds/CardPwdCategory/GetStorage", params)
+        except AgisoError as exc:
+            if not exc.transient or exc.status_code not in {503, 504}:
+                raise
+            logger.warning("Agiso GetStorage transient error (%s), retrying once", exc)
+            time.sleep(0.5)
+            body = self._post("/alds/CardPwdCategory/GetStorage", params)
         data = body.get("Data")
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 

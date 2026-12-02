@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { PublicCodeResponse } from "../types/api";
-import { formatDateTime, formatElapsedMinutes, isDirectAccountSku } from "../utils/format";
+import { formatDateTime, formatElapsedMinutes, isDirectAccountSku, isExclusiveUltraSku } from "../utils/format";
 import "../styles/waiting-stage.css";
 
 export const EXCLUSIVE_WAIT_MAX_MINUTES = 36 * 60;
@@ -96,7 +96,7 @@ export function isExclusiveAwaitingActivation(
   dismissed = false
 ): boolean {
   if (dismissed) return false;
-  if (record.sku_key !== "ultra_exclusive_admin") return false;
+  if (!isExclusiveUltraSku(record.sku_key)) return false;
   if (record.status !== "completed") return false;
   const warrantyStatus = record.warranty?.status;
   if (warrantyStatus !== "submitted" && warrantyStatus !== "registered_upstream") {
@@ -111,7 +111,7 @@ function resolveWaitingStageMode(
   record: PublicCodeResponse,
   exclusiveDismissed: boolean
 ): WaitingStageMode {
-  const isExclusive = record.sku_key === "ultra_exclusive_admin";
+  const isExclusive = isExclusiveUltraSku(record.sku_key);
   const isDirectAccount = isDirectAccountSku(record.sku_key, record.product_type);
   if (
     record.status === "unused" ||
@@ -162,7 +162,7 @@ function isTerminalCompletedRecord(record: PublicCodeResponse): boolean {
   if (record.status !== "completed") {
     return false;
   }
-  if (record.sku_key === "ultra_exclusive_admin") {
+  if (isExclusiveUltraSku(record.sku_key)) {
     return Boolean(record.fulfillment.exclusive_activated_at);
   }
   return true;
@@ -205,7 +205,7 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
   spriteAlt: string;
   isExclusiveCheckSprite: boolean;
 } {
-  const isExclusive = record.sku_key === "ultra_exclusive_admin";
+  const isExclusive = isExclusiveUltraSku(record.sku_key);
   const isDirectAccount = isDirectAccountSku(record.sku_key, record.product_type);
   if (isDirectAccount) {
     const isPro100 = record.sku_key === "gpt_pro_100";
@@ -644,7 +644,7 @@ export function CastoriceWaitingStage({
   };
 
   if (isBlooming) {
-    const isExclusiveDone = record.sku_key === "ultra_exclusive_admin";
+    const isExclusiveDone = isExclusiveUltraSku(record.sku_key);
     const isDirectAccountDone = isDirectAccountSku(record.sku_key, record.product_type);
     return (
       <section

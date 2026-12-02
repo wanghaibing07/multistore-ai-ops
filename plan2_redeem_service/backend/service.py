@@ -28,6 +28,7 @@ from .agiso import (
     build_redeem_url,
     extract_sent_card_entries,
     format_trade_delivery_message,
+    is_exclusive_admin_sku,
     match_agiso_sku,
     parse_env_restock_rules,
     parse_env_sku_rules,
@@ -78,7 +79,7 @@ IN_STOCK_SQL = "status='unused' AND COALESCE(TRIM(external_order_id), '') = ''"
 NON_IN_STOCK_SQL = f"NOT ({IN_STOCK_SQL})"
 DISPATCHED_UNUSED_SQL = "status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''"
 PENDING_WARRANTY_ACK_SQL = (
-    "status='completed' AND sku_key='ultra_exclusive_admin' "
+    "status='completed' AND sku_key IN ('ultra_exclusive_admin', 'ultra_exclusive_admin_2m') "
     "AND warranty_json IS NOT NULL AND json_valid(warranty_json) = 1 "
     "AND json_extract(warranty_json, '$.status') = 'submitted'"
 )
@@ -90,12 +91,15 @@ SKUS = {
     "ultra_shared_slot": {"title": "Google Ultra x20 共享车位", "product_type": "slot", "product_id": "6ac26aaeec73a42d6430a837", "reference_price_usd": 13.47, "max_cost_usd": 16.0},
     "ultra_shared_slot_random": {"title": "Google Ultra x20 共享车位（随机积分）", "product_type": "slot", "product_id": "6aa13981fcf511ee841365b2", "reference_price_usd": 17.02, "max_cost_usd": 20.0},
     "ultra_exclusive_admin": {"title": "Google Ultra x20 独享整组（管理员版）", "product_type": "account", "product_id": "6ae03419c0080f9e15f695a8", "reference_price_usd": 67.50, "max_cost_usd": 72.0},
+    "ultra_exclusive_admin_2m": {"title": "Google Ultra x20 独享整组（2个月管理员版）", "product_type": "account", "product_id": "6acc3a4a9c22979a68b4be08", "reference_price_usd": 134.21, "max_cost_usd": 142.0},
     "gpt_plus_apple": {"title": "ChatGPT Plus 成品号（iOS直充·30天双保）", "product_type": "account", "product_id": "6ac74ac2247ad165e50456de", "reference_price_usd": 5.32, "max_cost_usd": 6.50, "goods_no": "G92514493"},
     "gpt_plus_ggpay": {"title": "ChatGPT Plus 成品号（GGPay直充·30天双保）", "product_type": "account", "product_id": "6ae0c5f5c0080f9e151d5c21", "reference_price_usd": 4.94, "max_cost_usd": 6.00, "goods_no": "G81569337"},
     "gpt_pro_100": {"title": "ChatGPT Pro 100 成品号（24h配号·7天双保）", "product_type": "account", "product_id": "6ae9c726ed6738dee170886e", "reference_price_usd": 65.11, "max_cost_usd": 72.00, "goods_no": "G43648209"},
     "gmail_ytb_trial": {"title": "Gmail 稳定号（含YTB试用·24h首登保）", "product_type": "account", "product_id": "6b0de81b09135bc1b6210395", "reference_price_usd": 0.88, "max_cost_usd": 1.20, "goods_no": "G73725925"},
     "gmail_new_recovery": {"title": "Gmail 独立新号（全设备可登·24h首登保）", "product_type": "account", "product_id": "6b0de82509135bc1b6210452", "reference_price_usd": 0.84, "max_cost_usd": 1.20, "goods_no": "G89861239"},
     "gmail_multi_trial": {"title": "Gmail 稳定号（多订阅试用·24h首登保）", "product_type": "account", "product_id": "6b05b9119363e03673ecb940", "reference_price_usd": 1.22, "max_cost_usd": 1.60, "goods_no": "G77693778"},
+    "gmail_old_ytb_trial": {"title": "Gmail 老号 201X-202X（含YTB试用·24h首登保）", "product_type": "account", "product_id": "6b0f7dfb035522f04bad5e08", "reference_price_usd": 1.91, "max_cost_usd": 2.50},
+    "capcut_pro_30d": {"title": "CapCut Pro 成品号（30天全保·个人版）", "product_type": "account", "product_id": "6b0f1457035522f04b98aa95", "reference_price_usd": 1.91, "max_cost_usd": 2.50},
 }
 
 
@@ -521,7 +525,7 @@ class Service:
             sku_key = sku["sku_key"]
             delivery = self._safe_delivery(self._extract_order_delivery(result), sku_key=sku_key)
             has_credentials = self._has_delivery_credentials(delivery)
-            if sku_key == "ultra_exclusive_admin":
+            if is_exclusive_admin_sku(sku_key):
                 if status in {"completed", "delivered"} or has_credentials:
                     updates.update({
                         "delivery_json": json.dumps(delivery, ensure_ascii=False),
@@ -796,7 +800,7 @@ class Service:
                 return self.public_row(self.ledger.get_code(code))
             return self._record_canboso_cancellation(code, status, updates)
         sku = self.ledger.get_sku(row["sku_key"])
-        is_direct_account = bool(sku and sku["product_type"] == "account" and row["sku_key"] != "ultra_exclusive_admin")
+        is_direct_account = bool(sku and sku["product_type"] == "account" and not is_exclusive_admin_sku(row["sku_key"]))
         fresh_direct_delivery = (
             self._safe_delivery(self._extract_order_delivery(item), sku_key=row["sku_key"])
             if is_direct_account
@@ -805,11 +809,11 @@ class Service:
         has_fresh_direct_credentials = self._has_delivery_credentials(fresh_direct_delivery)
         if status in {"completed", "delivered"} or item.get("deliveredAt") or has_fresh_direct_credentials:
             if sku and sku["product_type"] == "account":
-                if row["sku_key"] == "ultra_exclusive_admin":
+                if is_exclusive_admin_sku(row["sku_key"]):
                     if not row.get("delivery_json"):
                         delivery = self._safe_delivery(
                             self._extract_order_delivery(item),
-                            sku_key="ultra_exclusive_admin",
+                            sku_key=row["sku_key"],
                         )
                         updates["delivery_json"] = json.dumps(delivery, ensure_ascii=False)
                     has_warranty = bool(row.get("warranty_json"))
@@ -872,7 +876,7 @@ class Service:
             if recovered_from_error:
                 updates.update({"last_error_code": None, "last_error_message": None})
             if state_changed or recovered_from_error:
-                if row["sku_key"] == "ultra_exclusive_admin":
+                if is_exclusive_admin_sku(row["sku_key"]):
                     poll_reason = "exclusive_poll"
                 elif is_direct_account:
                     poll_reason = "direct_account_poll"
@@ -1103,7 +1107,7 @@ class Service:
             row = self.ledger.get_code(code)
             if not row:
                 return {}, "CODE_NOT_FOUND"
-            if row["sku_key"] != "ultra_exclusive_admin":
+            if not is_exclusive_admin_sku(row["sku_key"]):
                 return {}, "WARRANTY_NOT_APPLICABLE"
             if row["status"] not in {"delivered_pending_warranty", "completed"} or self._channel16688_delivery_on_hold(row):
                 return {}, "WARRANTY_NOT_ALLOWED"
@@ -1200,7 +1204,7 @@ class Service:
             row = self.ledger.get_code(code)
             if not row:
                 return {}, "CODE_NOT_FOUND", None
-            if row["sku_key"] != "ultra_exclusive_admin":
+            if not is_exclusive_admin_sku(row["sku_key"]):
                 return {}, "WARRANTY_NOT_APPLICABLE", None
             warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
             if (
@@ -1223,7 +1227,7 @@ class Service:
             row = self.ledger.get_code(code)
             if not row:
                 return {}, "CODE_NOT_FOUND"
-            if row["sku_key"] != "ultra_exclusive_admin":
+            if not is_exclusive_admin_sku(row["sku_key"]):
                 return {}, "WARRANTY_NOT_APPLICABLE"
             warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
             if (
@@ -1256,7 +1260,7 @@ class Service:
             row = self.ledger.get_code(code)
             if not row:
                 return {}, "CODE_NOT_FOUND"
-            if row["sku_key"] != "ultra_exclusive_admin":
+            if not is_exclusive_admin_sku(row["sku_key"]):
                 return {}, "WARRANTY_NOT_APPLICABLE"
             warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
             if (
@@ -1510,12 +1514,15 @@ class Service:
             "ultra_shared_slot": "U20S",
             "ultra_shared_slot_random": "U20R",
             "ultra_exclusive_admin": "U20E",
+            "ultra_exclusive_admin_2m": "U20M",
             "gpt_plus_apple": "GPTA",
             "gpt_plus_ggpay": "GPTG",
             "gpt_pro_100": "GPTP",
             "gmail_ytb_trial": "GMLY",
             "gmail_new_recovery": "GMLR",
             "gmail_multi_trial": "GMLM",
+            "gmail_old_ytb_trial": "GMLO",
+            "capcut_pro_30d": "CC30",
         }
         prefix = prefixes.get(sku_key, "U20E")
         return f"{prefix}-" + "-".join("".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)) for _ in range(2))
@@ -1577,7 +1584,7 @@ class Service:
     def _safe_delivery(self, raw: dict[str, Any], sku_key: Optional[str] = None) -> dict[str, Any]:
         if not isinstance(raw, dict):
             raw = {"accounts": raw} if isinstance(raw, list) else ({"text": str(raw).strip()} if raw else {})
-        if sku_key is None or sku_key == "ultra_exclusive_admin":
+        if sku_key is None or is_exclusive_admin_sku(sku_key):
             accounts = raw.get("accounts") or []
             first = accounts[0] if accounts else {}
             if isinstance(first, str):
@@ -1786,7 +1793,7 @@ class Service:
                 "has_screenshot": bool(raw_warranty.get("has_screenshot")),
                 "note": raw_warranty.get("note"),
             }
-        elif row["sku_key"] == "ultra_exclusive_admin" and row["status"] in {"delivered_pending_warranty", "completed"}:
+        elif is_exclusive_admin_sku(row["sku_key"]) and row["status"] in {"delivered_pending_warranty", "completed"}:
             warranty = {
                 "status": "pending",
                 "admin_email_masked": None,
@@ -1834,7 +1841,7 @@ class Service:
         )
         if sku["product_type"] == "slot":
             eta_text = self.settings.shared_sla_eta_text
-        elif row["sku_key"] == "ultra_exclusive_admin":
+        elif is_exclusive_admin_sku(row["sku_key"]):
             eta_text = self.settings.exclusive_sla_eta_text
         elif row["sku_key"] == "gpt_pro_100":
             eta_text = "下单后 24 小时内人工配号交付，请收藏本页随时查看进度"
@@ -1884,7 +1891,7 @@ class Service:
         is_dispatched = bool((row.get("external_order_id") or "").strip())
         if row["status"] == "unused":
             display_status = "dispatched_unused" if is_dispatched else "in_stock"
-        elif row["status"] == "completed" and row["sku_key"] == "ultra_exclusive_admin" and warranty_status == "submitted":
+        elif row["status"] == "completed" and is_exclusive_admin_sku(row["sku_key"]) and warranty_status == "submitted":
             display_status = "pending_warranty_ack"
         else:
             display_status = row["status"]
@@ -4131,19 +4138,20 @@ class Service:
     def _compute_exclusive_expiry(self, row: dict[str, Any], now_dt: datetime) -> tuple[str, str, int, datetime]:
         completed_raw = str(row.get("completed_at") or row.get("updated_at") or row.get("created_at") or "")
         completed_dt = self._parse_iso_datetime(completed_raw, now_dt.tzinfo) or now_dt
-        expires_dt = completed_dt + timedelta(days=30)
+        cycle_days = 60 if row.get("sku_key") == "ultra_exclusive_admin_2m" else 30
+        expires_dt = completed_dt + timedelta(days=cycle_days)
         days_remaining = int(math.ceil((expires_dt - now_dt).total_seconds() / 86400.0))
         completed_iso = completed_raw or completed_dt.isoformat(timespec="seconds")
         expires_iso = expires_dt.isoformat(timespec="seconds")
         return completed_iso, expires_iso, days_remaining, expires_dt
 
-    def _build_renewal_copy(self, code: str, days_remaining: int, expires_at: str) -> str:
+    def _build_renewal_copy(self, code: str, days_remaining: int, expires_at: str, cycle_days: int = 30) -> str:
         promo = self.public_promo_config()
         expires_date = expires_at[:10] if len(expires_at) >= 10 else expires_at
         if days_remaining > 0:
             lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）预计还有 {days_remaining} 天到期（到期日约 {expires_date}）。"
         else:
-            lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）的 30 天使用周期已到期（约 {expires_date}）。"
+            lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）的 {cycle_days} 天使用周期已到期（约 {expires_date}）。"
         lines = [
             lead,
             (
@@ -4195,9 +4203,10 @@ class Service:
             sku = sku_map.get(sku_key) or SKUS.get(sku_key) or {}
             product_type = sku.get("product_type")
 
-            if sku_key == "ultra_exclusive_admin":
+            if is_exclusive_admin_sku(sku_key):
                 exclusive_emails.add(email)
                 completed_at, expires_at, days_remaining, expires_dt = self._compute_exclusive_expiry(row, now_dt)
+                cycle_days = 60 if sku_key == "ultra_exclusive_admin_2m" else 30
                 code = row["code"]
                 reminder_sent = f"retention:renewal:{code}" in sent_keys
                 item = {
@@ -4211,7 +4220,7 @@ class Service:
                     "days_remaining": days_remaining,
                     "due_soon": days_remaining <= 5,
                     "reminder_sent": reminder_sent,
-                    "copy_text": self._build_renewal_copy(code, days_remaining, expires_at),
+                    "copy_text": self._build_renewal_copy(code, days_remaining, expires_at, cycle_days=cycle_days),
                 }
                 exclusive_entries.append((expires_dt, code, item))
             elif product_type == "slot" or sku_key in {"ultra_shared_slot", "ultra_shared_slot_random"}:
@@ -4297,7 +4306,7 @@ class Service:
         sku = self.ledger.get_sku(row["sku_key"]) or SKUS.get(row["sku_key"]) or {}
         product_type = sku.get("product_type")
         if kind == "renewal":
-            if row["sku_key"] != "ultra_exclusive_admin":
+            if not is_exclusive_admin_sku(row["sku_key"]):
                 return {}, "RETENTION_KIND_MISMATCH"
         elif kind == "upgrade":
             if product_type != "slot" and row["sku_key"] not in {"ultra_shared_slot", "ultra_shared_slot_random"}:
@@ -4312,8 +4321,9 @@ class Service:
         now_dt = datetime.now(timezone.utc).astimezone()
         if kind == "renewal":
             _, expires_at, days_remaining, _ = self._compute_exclusive_expiry(row, now_dt)
+            cycle_days = 60 if row["sku_key"] == "ultra_exclusive_admin_2m" else 30
             subject = "Google AI Ultra 20x 独享整组到期续费提醒与老客礼遇"
-            copy_text = self._build_renewal_copy(normalized_code, days_remaining, expires_at)
+            copy_text = self._build_renewal_copy(normalized_code, days_remaining, expires_at, cycle_days=cycle_days)
             body = f"{copy_text}\n\n如暂不需要续费，直接忽略本邮件即可。祝您使用顺心！"
         else:
             subject = "Google AI Ultra 20x 老客升级独享整组说明"

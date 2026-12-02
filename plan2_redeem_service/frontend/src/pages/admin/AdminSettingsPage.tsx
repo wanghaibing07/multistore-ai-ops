@@ -3,7 +3,7 @@ import { ApiError, sendAdminTestEmail, updateAdminSku } from "../../api/client";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { useToast } from "../../components/ToastProvider";
 import type { AdminOverviewResponse, AdminSkuStatus, SkuKey } from "../../types/api";
-import { formatUsd, getSkuShortLabel, isDirectAccountSku } from "../../utils/format";
+import { formatUsd, getSkuShortLabel, isDirectAccountSku, isExclusiveUltraSku } from "../../utils/format";
 
 interface AdminSettingsPageProps {
   token: string;
@@ -113,7 +113,7 @@ export function AdminSettingsPage({
             goodsNo: sku.goods_no || "",
           };
           const saving = savingSku === sku.sku_key;
-          const isExclusive = sku.sku_key === "ultra_exclusive_admin";
+          const isExclusive = isExclusiveUltraSku(sku.sku_key);
           const isDirect = isDirectAccountSku(sku.sku_key);
           return (
             <form

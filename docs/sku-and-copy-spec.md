@@ -2,29 +2,32 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md)
 
-本文档是 `plan2_redeem_service` 全部 **9 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
+本文档是 `plan2_redeem_service` 全部 **12 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
 
-## 1. Plan 2 在售 9 SKU 矩阵
+## 1. Plan 2 在售 12 SKU 矩阵
 
-以下 9 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()` 前缀映射一一对应：
+以下 12 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()` 前缀映射一一对应：
 
 | `sku_key` | 兑换码前缀 | 展示名称 | 交付模式 | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 |
 | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
 | `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot`（家庭组拉人） | `slot` | `6ac26aaeec73a42d6430a837` | 后台配置 | `$13.47` | `$16.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot`（家庭组拉人） | `slot` | `6aa13981fcf511ee841365b2` | 后台配置 | `$17.02` | `$20.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin`（发组长账号 + 保修报备） | `account` | `6ae03419c0080f9e15f695a8` | 后台配置 | `$67.50` | `$72.00` | 一般 3-7 小时内完成交付，最晚 24 小时；交付后免截图回填主邮箱完成保修报备 |
+| `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `exclusive_admin`（发组长账号 + 60 天保修报备） | `account` | `6acc3a4a9c22979a68b4be08` | 后台配置 | `$134.21` | `$142.00` | 一般 3-7 小时内完成交付，最晚 24 小时；交付后免截图回填主邮箱登记 2 个月（60 天）保修（不含 YouTube Premium 及低优先无限生成额度） |
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `direct_account`（现货秒发） | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `direct_account`（现货秒发） | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `direct_account`（异步配号） | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` | 下单后 24 小时内人工配号交付，请收藏本页随时查看进度 |
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `direct_account`（现货秒发） | `account` | `6b0de81b09135bc1b6210395` | `G73725925` | `$0.88` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `direct_account`（现货秒发） | `account` | `6b0de82509135bc1b6210452` | `G89861239` | `$0.84` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `direct_account`（现货秒发） | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account`（现货秒发） | `account` | `6b0f7dfb035522f04bad5e08` | 后台配置 | `$1.91` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码 |
+| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `direct_account`（现货秒发） | `account` | `6b0f1457035522f04b98aa95` | 后台配置 | `$1.91` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码（登录前先更新最新版 CapCut，限 1-2 设备） |
 
 ### 三类交付模式的扣费与状态边界
 
 - **`slot`（共享车位）**：买家输入收邀请 Gmail 并二次确认后才原子扣款；上游受理进入 `waiting_fulfillment`（后台每 20 分钟自动轮询，买家页可每 30 秒刷新）；超时 24 小时或上游终止转 `needs_manual_review`。
-- **`exclusive_admin`（独享整组）**：买家确认提交后按需采购并下发商店套餐邮箱，进入 `delivered_pending_warranty`；买家在自建家庭组后免截图回填组长邮箱，流转至 `completed` 并触发 Telegram 保修报备；商家确认买家已生效后可通过后台 `exclusive-activated` 标记激活状态。
-- **`direct_account`（直登成品号，6 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回 `delivery` 凭据则直接进入 `completed`；若上游受理但异步配号（如 `gpt_pro_100`）则进入 `waiting_fulfillment` 轮询；若上游已出单但 `delivery` 为空则转入 `needs_manual_review`（错误码 `UPSTREAM_EMPTY_DELIVERY`）由商家核对补发。
+- **`exclusive_admin`（独享整组，含 1 个月与 2 个月版）**：买家确认提交后按需采购并下发商店套餐邮箱，进入 `delivered_pending_warranty`；买家在自建家庭组后免截图回填组长邮箱，流转至 `completed` 并触发 Telegram 保修报备；商家确认买家已生效后可通过后台 `exclusive-activated` 标记激活状态（到期提醒分别按 30 天 / 60 天周期计算）。
+- **`direct_account`（直登成品号，8 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回 `delivery` 凭据则直接进入 `completed`；若上游受理但异步配号（如 `gpt_pro_100`）则进入 `waiting_fulfillment` 轮询；若上游已出单但 `delivery` 为空则转入 `needs_manual_review`（错误码 `UPSTREAM_EMPTY_DELIVERY`）由商家核对补发。
 
 ## 2. 紧库存防超卖与补码上限策略
 

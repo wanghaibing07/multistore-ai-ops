@@ -15,6 +15,7 @@ import {
   downloadTextFile,
   getSkuShortLabel,
   isDirectAccountSku,
+  isExclusiveUltraSku,
 } from "../../utils/format";
 
 interface AdminIssuePageProps {
@@ -26,7 +27,10 @@ interface AdminIssuePageProps {
 }
 
 function getSkuIssueHint(skuKey: SkuKey): string {
-  if (skuKey === "ultra_exclusive_admin") {
+  if (skuKey === "ultra_exclusive_admin_2m") {
+    return "独享整组（2个月管理员版）：买家提货立刻拿到商店套餐邮箱，拉进自己的家庭组后再填主邮箱登记 2 个月（60 天）质保（含 30TB + 每月 25,000 Flow 积分，不含 YouTube Premium 及低优先无限生成额度；支持 TG 自动报备）。";
+  }
+  if (isExclusiveUltraSku(skuKey)) {
     return "独享整组：买家提货立刻拿到商店套餐邮箱，拉进自己的家庭组后再填主邮箱登记保修（支持 TG 自动报备与后台查看越南语话术）。";
   }
   if (skuKey === "ultra_shared_slot_random") {
@@ -37,6 +41,9 @@ function getSkuIssueHint(skuKey: SkuKey): string {
   }
   if (skuKey.startsWith("gpt_")) {
     return "ChatGPT Plus 成品号：现货秒发，买家提货时实时向上游出号并展示完整邮箱、密码与 2FA 密钥（30 天双保）。";
+  }
+  if (skuKey.startsWith("capcut_")) {
+    return "CapCut Pro 成品号：现货秒发，买家提货时实时向上游出号并展示完整邮箱与密码（登录前先更新至最新版，限 1-2 台设备，30 天 Pro 订阅质保）。";
   }
   if (isDirectAccountSku(skuKey)) {
     return "Gmail 成品号：现货秒发，买家提货时实时向上游出号并展示邮箱与密码（部分批次附带辅助邮箱或 2FA；24 小时首登质保）。";
@@ -198,7 +205,7 @@ export function AdminIssuePage({
                 <span>商品规格</span>
                 <span
                   className={`sku-tag ${
-                    singleSku === "ultra_exclusive_admin"
+                    isExclusiveUltraSku(singleSku)
                       ? "sku-tag-exclusive"
                       : "sku-tag-shared"
                   }`}
@@ -351,7 +358,7 @@ export function AdminIssuePage({
                 <span>商品规格</span>
                 <span
                   className={`sku-tag ${
-                    batchSku === "ultra_exclusive_admin"
+                    isExclusiveUltraSku(batchSku)
                       ? "sku-tag-exclusive"
                       : "sku-tag-shared"
                   }`}

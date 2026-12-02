@@ -178,7 +178,7 @@ export function HomePage() {
                 </h1>
                 <p className="zzz-hero-subhead">输入兑换码，提货或查进度</p>
                 <p className="zzz-hero-lead">
-                  支持 Google AI Ultra、ChatGPT 与 Gmail 兑换码，粘贴即自动识别。
+                  支持 Google AI Ultra、ChatGPT、Gmail 与 CapCut 兑换码，粘贴即自动识别。
                 </p>
               </div>
 

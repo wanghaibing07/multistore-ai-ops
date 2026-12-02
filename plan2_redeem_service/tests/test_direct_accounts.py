@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend.agiso import (
     DIRECT_ACCOUNT_DELIVERY_GUIDE,
+    EXCLUSIVE_2M_DELIVERY_GUIDE,
     EXCLUSIVE_DELIVERY_GUIDE,
     PLAN2_CODE_RE,
     format_delivery_message,
@@ -361,3 +362,119 @@ def test_direct_account_colon_and_non_dict_delivery_and_replay_empty_error(compo
         replay = client.post(f"/api/v1/admin/codes/{code2}/retry", headers=ADMIN, json={"note": "retry"})
         assert replay.status_code == 503
         assert replay.json()["error_code"] == "UPSTREAM_EMPTY_DELIVERY"
+
+
+def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
+    app, _settings, canboso, _, _ = components
+    canboso.balance = 500.0
+    with TestClient(app) as client:
+        overview = client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert overview.status_code == 200
+        by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
+        assert len(by_key) == 12
+
+        expected_expanded = {
+            "ultra_exclusive_admin_2m": ("U20M", "6acc3a4a9c22979a68b4be08", 142.0),
+            "gmail_old_ytb_trial": ("GMLO", "6b0f7dfb035522f04bad5e08", 2.50),
+            "capcut_pro_30d": ("CC30", "6b0f1457035522f04b98aa95", 2.50),
+        }
+        for sku_key, (prefix, product_id, max_cost) in expected_expanded.items():
+            assert sku_key in by_key
+            assert by_key[sku_key]["product_type"] == "account"
+            assert by_key[sku_key]["canboso_product_id"] == product_id
+            assert by_key[sku_key]["max_cost_usd"] == max_cost
+            code = _issue(client, sku_key)
+            assert code.startswith(f"{prefix}-")
+            assert PLAN2_CODE_RE.fullmatch(code) is not None
+
+        # 1) Direct instant delivery: gmail_old_ytb_trial & capcut_pro_30d
+        gmail_old_code = _issue(client, "gmail_old_ytb_trial")
+        r_old = client.post(f"/api/v1/public/codes/{gmail_old_code}/redeem", json={"preflight_confirmed": True})
+        assert r_old.status_code == 200, r_old.text
+        body_old = r_old.json()
+        assert body_old["status"] == "completed"
+        assert body_old["warranty"] is None
+        assert any(c["value"] == "gmail-old-demo@gmail.com" for c in body_old["delivery"]["credentials"])
+
+        capcut_code = _issue(client, "capcut_pro_30d")
+        r_cc = client.post(f"/api/v1/public/codes/{capcut_code}/redeem", json={"preflight_confirmed": True})
+        assert r_cc.status_code == 200, r_cc.text
+        body_cc = r_cc.json()
+        assert body_cc["status"] == "completed"
+        assert body_cc["warranty"] is None
+        assert any(c["value"] == "capcut-pro-demo@example.com" for c in body_cc["delivery"]["credentials"])
+
+        # 2) Exclusive admin 2m lifecycle: deliver store email -> warranty submit -> pending_warranty_ack -> ack -> activated -> 60d retention
+        u2m_code = _issue(client, "ultra_exclusive_admin_2m")
+        r_u2m = client.post(f"/api/v1/public/codes/{u2m_code}/redeem", json={"preflight_confirmed": True})
+        assert r_u2m.status_code == 200, r_u2m.text
+        body_u2m = r_u2m.json()
+        assert body_u2m["status"] == "delivered_pending_warranty"
+        assert body_u2m["warranty"]["status"] == "pending"
+        assert body_u2m["delivery"]["account_text"] == "store-ultra@example.com"
+
+        w_resp = client.post(
+            f"/api/v1/public/codes/{u2m_code}/warranty",
+            data={"admin_email": "owner2m@gmail.com", "admin_email_confirm": "owner2m@gmail.com"},
+        )
+        assert w_resp.status_code == 200, w_resp.text
+        assert w_resp.json()["status"] == "completed"
+        assert w_resp.json()["warranty"]["status"] == "submitted"
+
+        ov_after_submit = client.get("/api/v1/admin/overview", headers=ADMIN).json()
+        assert ov_after_submit["counts"]["pending_warranty_ack"] == 1
+
+        ack_resp = client.post(f"/api/v1/admin/codes/{u2m_code}/warranty-ack", headers=ADMIN, json={"note": "registered 2m"})
+        assert ack_resp.status_code == 200, ack_resp.text
+        assert ack_resp.json()["warranty"]["status"] == "registered_upstream"
+
+        act_resp = client.post(
+            f"/api/v1/admin/codes/{u2m_code}/exclusive-activated",
+            headers=ADMIN,
+            json={"activated": True, "note": "family active"},
+        )
+        assert act_resp.status_code == 200, act_resp.text
+        assert act_resp.json()["warranty"]["activated_at"] is not None
+        pub_u2m = client.get(f"/api/v1/public/codes/{u2m_code}")
+        assert pub_u2m.status_code == 200
+        assert pub_u2m.json()["fulfillment"]["exclusive_activated_at"] is not None
+
+        # Backdate completed_at by 61 days to confirm 60-day cycle & expired copy
+        with closing(app.state.ledger.connect()) as conn:
+            conn.execute(
+                "UPDATE codes SET completed_at = '2026-09-01T00:00:00+00:00' WHERE code = ?",
+                (u2m_code,),
+            )
+            conn.commit()
+        ret = client.get("/api/v1/admin/retention/candidates", headers=ADMIN)
+        assert ret.status_code == 200, ret.text
+        renewals = {item["code"]: item for item in ret.json()["exclusive_renewals"]}
+        assert u2m_code in renewals
+        assert renewals[u2m_code]["expires_at"].startswith("2026-10-31")
+        assert "60 天使用周期已到期" in renewals[u2m_code]["copy_text"]
+
+        # 3) Agiso delivery guides distinguish 2m exclusive & mention CapCut
+        assert "CapCut Pro" in DIRECT_ACCOUNT_DELIVERY_GUIDE
+        msg_2m = format_delivery_message(
+            SKUS["ultra_exclusive_admin_2m"]["title"],
+            "account",
+            u2m_code,
+            f"https://xiaomaoai.me/r/{u2m_code}",
+            sku_key="ultra_exclusive_admin_2m",
+        )
+        assert "2 个月（60 天）" in msg_2m
+        assert "不含 YouTube Premium" in msg_2m
+        assert EXCLUSIVE_2M_DELIVERY_GUIDE in msg_2m
+
+        mixed = format_trade_delivery_message(
+            [
+                {"sku_key": "ultra_exclusive_admin", "code": "U20E-1111-2222"},
+                {"sku_key": "ultra_exclusive_admin_2m", "code": "U20M-3333-4444"},
+                {"sku_key": "capcut_pro_30d", "code": "CC30-5555-6666"},
+            ],
+            SKUS,
+            "https://xiaomaoai.me",
+        )
+        assert "【独享整组·开通与质保须知】" in mixed
+        assert "【独享整组（2个月）·开通与质保须知】" in mixed
+        assert "【成品号·自助提货与使用须知】" in mixed

@@ -405,12 +405,15 @@ class DryRunCanboso:
             "6ac26aaeec73a42d6430a837": {"productId": "6ac26aaeec73a42d6430a837", "name": "Google AI Ultra shared slot", "productType": "slot", "price": {"amount": 13.47, "currency": "USD"}, "availability": {"available": None}},
             "6aa13981fcf511ee841365b2": {"productId": "6aa13981fcf511ee841365b2", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
             "6ae03419c0080f9e15f695a8": {"productId": "6ae03419c0080f9e15f695a8", "name": "Google AI Ultra exclusive admin", "productType": "account", "price": {"amount": 67.50, "currency": "USD"}, "availability": {"available": 50}},
+            "6acc3a4a9c22979a68b4be08": {"productId": "6acc3a4a9c22979a68b4be08", "name": "Google AI Ultra exclusive admin 2m", "productType": "account", "price": {"amount": 134.21, "currency": "USD"}, "availability": {"available": 34}},
             "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus Apple 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},
             "6ae0c5f5c0080f9e151d5c21": {"productId": "6ae0c5f5c0080f9e151d5c21", "name": "ChatGPT Plus GGPay 30d", "productType": "account", "price": {"amount": 4.94, "currency": "USD"}, "availability": {"available": 10}},
             "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
             "6b0de81b09135bc1b6210395": {"productId": "6b0de81b09135bc1b6210395", "name": "Gmail Stable YTB Trial", "productType": "account", "price": {"amount": 0.88, "currency": "USD"}, "availability": {"available": 50}},
             "6b0de82509135bc1b6210452": {"productId": "6b0de82509135bc1b6210452", "name": "Gmail New With Recovery", "productType": "account", "price": {"amount": 0.84, "currency": "USD"}, "availability": {"available": 50}},
             "6b05b9119363e03673ecb940": {"productId": "6b05b9119363e03673ecb940", "name": "Gmail Multi Trial", "productType": "account", "price": {"amount": 1.22, "currency": "USD"}, "availability": {"available": 50}},
+            "6b0f7dfb035522f04bad5e08": {"productId": "6b0f7dfb035522f04bad5e08", "name": "Gmail Old 201X-202X YTB Trial", "productType": "account", "price": {"amount": 1.91, "currency": "USD"}, "availability": {"available": 50}},
+            "6b0f1457035522f04b98aa95": {"productId": "6b0f1457035522f04b98aa95", "name": "CapCut Pro 30d Personal", "productType": "account", "price": {"amount": 1.91, "currency": "USD"}, "availability": {"available": 50}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -440,12 +443,16 @@ class DryRunCanboso:
                 self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
                 self.idempotent[key] = response
                 return response
-            if product_id == "6ae03419c0080f9e15f695a8":
+            if product_id in {"6ae03419c0080f9e15f695a8", "6acc3a4a9c22979a68b4be08"}:
                 delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
             elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21"}:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
             elif product_id == "6b0de82509135bc1b6210452":
                 delivery = {"accounts": [{"user": "gmail-recovery-demo@gmail.com", "password": "DryRunGmail!123", "verifyEmail": "recovery-demo@example.com"}]}
+            elif product_id == "6b0f7dfb035522f04bad5e08":
+                delivery = {"accounts": [{"user": "gmail-old-demo@gmail.com", "password": "DryRunGmailOld!123", "verifyEmail": "old-recovery@example.com"}]}
+            elif product_id == "6b0f1457035522f04b98aa95":
+                delivery = {"accounts": [{"user": "capcut-pro-demo@example.com", "password": "DryRunCapCut!123"}]}
             else:
                 delivery = {"accounts": [{"user": "gmail-demo@gmail.com", "password": "DryRunGmail!123"}]}
             response = {"order": {"orderCode": order_code, "status": "completed", "productId": product_id}, "payment": {"amount": amount, "currency": "USD"}, "delivery": delivery}

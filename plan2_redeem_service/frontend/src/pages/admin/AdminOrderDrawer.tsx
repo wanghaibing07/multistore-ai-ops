@@ -29,11 +29,12 @@ import {
   getSkuShortLabel,
   getUpstreamStatusLabel,
   isDirectAccountSku,
+  isExclusiveUltraSku,
 } from "../../utils/format";
 import { validateGmailInput } from "../../utils/validation";
 
 function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
-  const isExclusive = detail.sku_key === "ultra_exclusive_admin";
+  const isExclusive = isExclusiveUltraSku(detail.sku_key);
   const isDirectAccount = isDirectAccountSku(detail.sku_key, detail.product_type);
   const statusLabel = getOrderDisplayStatusMeta({
     sku_key: detail.sku_key,
@@ -540,7 +541,7 @@ export function AdminOrderDrawer({
     }
   };
 
-  const isExclusive = detail?.sku_key === "ultra_exclusive_admin";
+  const isExclusive = isExclusiveUltraSku(detail?.sku_key);
   const isDirectAccount = Boolean(
     detail && isDirectAccountSku(detail.sku_key, detail.product_type)
   );

@@ -18,6 +18,7 @@ import {
   getChannelLabel,
   getSkuShortLabel,
   isDirectAccountSku,
+  isExclusiveUltraSku,
 } from "../../utils/format";
 import { isImeComposing } from "../../utils/ime";
 
@@ -105,7 +106,7 @@ function parsePageParam(raw: string | null): number {
 }
 
 function renderSkuTag(skuKey: AdminCodeSummary["sku_key"]) {
-  const isExclusive = skuKey === "ultra_exclusive_admin";
+  const isExclusive = isExclusiveUltraSku(skuKey);
   return (
     <span className={`sku-tag ${isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"}`}>
       {getSkuShortLabel(skuKey)}
@@ -122,7 +123,7 @@ function renderOrderEmails(item: AdminCodeSummary) {
       ? item.is_dispatched
       : Boolean(item.external_order_id && item.external_order_id.trim()));
 
-  if (item.sku_key === "ultra_exclusive_admin") {
+  if (isExclusiveUltraSku(item.sku_key)) {
     if (!buyerEmail && !storeEmail) {
       return (
         <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>

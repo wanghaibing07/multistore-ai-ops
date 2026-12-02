@@ -1211,3 +1211,49 @@ def test_agiso_restock_storage_query_error_does_not_alert(tmp_path: Path):
         assert mailer.sent == []
         events, _ = app.state.ledger.list_agiso_events(limit=5)
         assert events[0]["status"] == "restock_storage_error"
+
+
+def test_agiso_client_get_storage_retries_once_on_transient_timeout(monkeypatch):
+    client = AgisoClient(
+        base_url="https://gw-api.agiso.com",
+        app_secret="sec-1",
+        access_token="tok-1",
+        timeout=1.0,
+    )
+    calls: list[tuple[str, dict[str, str]]] = []
+    sleeps: list[float] = []
+
+    def fake_post(path: str, params: dict[str, str]):
+        calls.append((path, params))
+        if len(calls) == 1:
+            raise AgisoError("Agiso /alds/CardPwdCategory/GetStorage timed out", status_code=504, transient=True)
+        return {"IsSuccess": True, "Data": [{"IdNo": 3007871, "Storage": 12}]}
+
+    monkeypatch.setattr(client, "_post", fake_post)
+    monkeypatch.setattr("backend.agiso.time.sleep", lambda s: sleeps.append(s))
+
+    rows = client.card_pwd_category_get_storage([3007871])
+    assert len(calls) == 2
+    assert sleeps == [0.5]
+    assert rows == [{"IdNo": 3007871, "Storage": 12}]
+
+
+def test_agiso_client_get_storage_does_not_retry_non_transient_error(monkeypatch):
+    client = AgisoClient(
+        base_url="https://gw-api.agiso.com",
+        app_secret="sec-1",
+        access_token="tok-1",
+        timeout=1.0,
+    )
+    calls = 0
+
+    def fake_post(path: str, params: dict[str, str]):
+        nonlocal calls
+        calls += 1
+        raise AgisoError("HTTP 401", status_code=401, transient=False)
+
+    monkeypatch.setattr(client, "_post", fake_post)
+    with pytest.raises(AgisoError) as exc_info:
+        client.card_pwd_category_get_storage([3007871])
+    assert exc_info.value.status_code == 401
+    assert calls == 1

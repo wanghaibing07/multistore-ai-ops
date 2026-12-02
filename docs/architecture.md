@@ -9,7 +9,7 @@ MultiStore AI Ops 由三个物理隔离的模块组成，分别解决账本核�
 1. **故障域与资金权限隔离**：根目录账本只做统计核对，不持有上游采购密钥；方案 1 与方案 2 持有上游扣款和发卡凭据，且按商品类型拆分为“成品号直接入卡密库”和“兑换码按需采购”两条独立链路。
 2. **部署形态差异**：根目录偏本机或私有容器内网使用；方案 1 是无 UI 的 CLI / 常驻守护进程；方案 2 是长期运行在云端主机（`systemd + Caddy`）的公网全栈服务。
 
-三个模块拥有各自独立的 Python 虚拟环境、依赖清单、鉴权体系和 SQLite 文件。当前生产链路以**方案 2 统一按需履约**为主（已覆盖共享车位、独享整组与 6 个成品号直发共 9 个 SKU），**方案 1 保留为预购制归档参考实现**（严禁与方案 2 对同一 16688 SKU 并行跑 `--live`）。运行期的跨模块数据交互统一采用零卡密明文的对账导出：方案 2 通过 `GET /api/v1/admin/reconciliation-export` 导出采购对账 CSV/JSON（方案 1 亦保留 `export-csv`），再导入根目录账本核对。
+三个模块拥有各自独立的 Python 虚拟环境、依赖清单、鉴权体系和 SQLite 文件。当前生产链路以**方案 2 统一按需履约**为主（已覆盖共享车位、独享整组 1m/2m 与 8 个成品号直发共 12 个 SKU），**方案 1 保留为预购制归档参考实现**（严禁与方案 2 对同一 16688 SKU 并行跑 `--live`）。运行期的跨模块数据交互统一采用零卡密明文的对账导出：方案 2 通过 `GET /api/v1/admin/reconciliation-export` 导出采购对账 CSV/JSON（方案 1 亦保留 `export-csv`），再导入根目录账本核对。
 
 ```mermaid
 flowchart TD
@@ -135,7 +135,7 @@ flowchart LR
 ### 部署与存储拓扑
 
 - **同源全栈**：后端为 FastAPI + Uvicorn 单进程（`--workers 1`），前端为 React 19 + TypeScript 5.8 + Vite 6.3 SPA，构建产物 `frontend/dist/` 随源码一并提交并由后端同源托管。
-- **9 个 SKU 与 3 类履约模式**：覆盖 2 个共享车位（`slot`）、1 个独享整组（`ultra_exclusive_admin`）及 6 个成品号直发（`direct_account`，含 ChatGPT Plus/Pro 与 Gmail；其中 `gpt_pro_100` 为 24h 异步配号），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
+- **12 个 SKU 与 3 类履约模式**：覆盖 2 个共享车位（`slot`）、2 个独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）及 8 个成品号直发（`direct_account`，含 ChatGPT Plus/Pro、Gmail 与 CapCut Pro；其中 `gpt_pro_100` 为 24h 异步配号），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
 - **SQLite WAL 数据模型（`backend/db.py`，共 8 张表）**：`sku_settings`、`codes`、`audit_events`、`batches`、`notification_keys`、`agiso_sku_mappings`、`agiso_deliveries`、`agiso_events`。
 - **生产托管**：云端固定运行于 `plan2-prod` 主机 `/opt/plan2_redeem_service`，由 `plan2-redeem.service`（监听 `127.0.0.1:8000`）与 `caddy.service` 反向代理提供 HTTPS，日常运维统一通过根目录 `scripts/plan2-cloud.ps1` 执行（`status`/`health`/`logs`/`backup`/`deploy`/`rollback`；发布与回滚前自动等待 `purchasing` 在途单排空，回滚仅恢复代码与 `frontend/dist` 而不覆盖生产数据库）。
 
@@ -169,7 +169,7 @@ flowchart LR
 
 ### 独享整组双通道 Telegram 保修报备（`backend/telegram_forwarder.py`）
 
-独享整组（`ultra_exclusive_admin`）支持免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息：
+独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）支持免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息：
 
 - **通道一（`telethon`）**：基于 MTProto `StringSession` 直连发送，支持纯数字 `peerId` 或 `@username`。
 - **通道二（`PlaywrightTelegramWebForwarder`）**：基于持久化 Chromium Profile 操作 Telegram Web K，强制校验纯数字 `peerId` 防误发，配合 Profile 文件锁（`_profile_file_lock`）与 `systemd ProtectHome=true` 路径回退策略避免会话冲突。

@@ -31,8 +31,11 @@ import {
   formatDateTime,
   formatElapsedMinutes,
   getSkuShortLabel,
+  isCapCutSku,
   isChatGptSku,
   isDirectAccountSku,
+  isExclusiveUltra2mSku,
+  isExclusiveUltraSku,
   type Tone,
 } from "../utils/format";
 import { validateGmailInput } from "../utils/validation";
@@ -140,7 +143,7 @@ function getBuyerStatusMeta(
         return { label: "处理中", tone: "info" };
     }
   }
-  if (record.sku_key === "ultra_exclusive_admin") {
+  if (isExclusiveUltraSku(record.sku_key)) {
     if (record.status === "unused") {
       return { label: "待领会员邮箱", tone: "neutral" };
     }
@@ -323,11 +326,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   };
 
   const isSlot = record?.product_type === "slot";
-  const isExclusive = record?.sku_key === "ultra_exclusive_admin";
+  const isExclusive = Boolean(record && isExclusiveUltraSku(record.sku_key));
+  const isExclusive2m = Boolean(record && isExclusiveUltra2mSku(record.sku_key));
   const isDirectAccount = Boolean(
     record && isDirectAccountSku(record.sku_key, record.product_type)
   );
   const isChatGptDirect = Boolean(record && isChatGptSku(record.sku_key));
+  const isCapCutDirect = Boolean(record && isCapCutSku(record.sku_key));
   const isPro100Direct = record?.sku_key === "gpt_pro_100";
   const isRandomCreditSlot = record?.sku_key === "ultra_shared_slot_random";
   const exclusiveAwaitingRaw = Boolean(record && isExclusiveAwaitingActivation(record, false));
@@ -577,7 +582,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           } else {
             pushToast("进度已刷新", "info");
           }
-        } else if (updated.sku_key === "ultra_exclusive_admin") {
+        } else if (isExclusiveUltraSku(updated.sku_key)) {
           if (updated.fulfillment.exclusive_activated_at) {
             pushToast("独享家庭组已确认生效，现在可以拉家人一起用", "success");
           } else if (updated.status === "delivered_pending_warranty") {
@@ -733,7 +738,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           <strong>千万别把会员邮箱踢出家庭组</strong>，踢掉立刻掉会员且不保修。
         </li>
         <li>
-          <strong>质保 30 天</strong>（从领号起算），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
+          <strong>{isExclusive2m ? "质保 2 个月（60 天）" : "质保 30 天"}</strong>（从领号起算
+          {isExclusive2m ? "，含 30TB 空间与每月 25,000 Flow 积分，不含 YouTube Premium 及低优先无限生成额度" : ""}
+          ），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
         </li>
         <li>自己账号被封、登不上不保修。</li>
         <li>
@@ -1353,7 +1360,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckExclusiveRule(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已知晓使用与售后规则</strong>：独享整组含 25,000 Flow 积分（全组共享），别把会员邮箱踢出家庭组，发完邀请回来登记交付排队；领号后非商品问题不支持全额退款，个人原因换号或补救收{" "}
+                      <strong>已知晓使用与售后规则</strong>：独享整组含
+                      {isExclusive2m
+                        ? " 2 个月（60 天）质保与每月 25,000 Flow 积分（全组共享，不含 YouTube Premium 及低优先无限生成额度）"
+                        : " 25,000 Flow 积分（全组共享）"}
+                      ，别把会员邮箱踢出家庭组，发完邀请回来登记交付排队；领号后非商品问题不支持全额退款，个人原因换号或补救收{" "}
                       <strong>79.9 元</strong>（不保证一定恢复）。
                     </div>
                   </label>
@@ -1963,7 +1974,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         <strong>千万别把会员邮箱踢出家庭组</strong>，踢掉立刻掉会员且不保修。
                       </li>
                       <li>
-                        <strong>质保 30 天</strong>（从领号起算），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
+                        <strong>{isExclusive2m ? "质保 2 个月（60 天）" : "质保 30 天"}</strong>（从领号起算
+                        {isExclusive2m ? "，含 30TB 空间与每月 25,000 Flow 积分，不含 YouTube Premium 及低优先无限生成额度" : ""}
+                        ），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
                       </li>
                       <li>自己账号被封、登不上不保修。</li>
                       <li>
@@ -1992,6 +2005,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       ? "本款为下单现配独立号（非现货秒出）：点下方按钮即可自动提交排单，24 小时内配好后直接显示在本页，无货 100% 全额退款，无需再私信催单。"
                       : isChatGptDirect
                       ? "现货秒发独立成品号（电脑网页 / iPhone / Android 全设备可用）：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱、密码与 2FA 安全密钥。"
+                      : isCapCutDirect
+                      ? "现货秒发 CapCut Pro 独立成品号（30 天个人版）：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱与密码，登录国际版 CapCut 即可使用。"
                       : "现货秒发独立 Gmail 邮箱：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱与密码（部分批次附带辅助邮箱或 2FA，以页面实际显示为准）。"}
                   </p>
                 </div>
@@ -2021,6 +2036,22 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         {isPro100Direct
                           ? "本款为下单现配（非秒发），提交排单后 24 小时内自动出号，无货 100% 全额退款，进入排单后不支持中途取消；交付起享 7 天双质保（保 7 天内非违规封号/掉订阅，满 7 天后无质保）；不包 Codex 登录与短信验证。"
                           : "本款为现货秒发（iOS/GGPay 仅代表官方订阅扣费渠道，不限你的使用设备），交付起享 30 天双质保（30 天内非违规封号/掉订阅免费补换或按剩余天数退款）；不包 Codex 登录与短信验证；出号后非商品质量问题不支持退换。"}
+                      </li>
+                    </ol>
+                  ) : isCapCutDirect ? (
+                    <ol className="guide-steps">
+                      <li>
+                        <strong>登录前先更新 App</strong>：请先将手机或电脑上的国际版 CapCut（或打开官网{" "}
+                        <a href="https://www.capcut.com" target="_blank" rel="noreferrer">
+                          capcut.com
+                        </a>
+                        ）更新至最新版本再登录，避免旧版本引发登录异常或权限不同步。
+                      </li>
+                      <li>
+                        <strong>限 1-2 台个人设备自用</strong>：建议固定在个人常用设备登录（最多 1-2 台，如 1 台手机 + 1 台电脑）；请勿多人共享、频繁切换设备，也请勿修改账号邮箱、密码及个人资料。
+                      </li>
+                      <li>
+                        <strong>30 天 Pro 订阅质保说明</strong>：交付起享 30 天 Pro 会员订阅权限质保（非个人原因掉 Pro 免费处理）；仅质保 Pro 订阅权限本身，不保因多设备频繁登录、本地网络或旧版 App 引起的登录与功能报错；虚拟商品出货后非质量问题不支持退换。
                       </li>
                     </ol>
                   ) : (
@@ -2053,6 +2084,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     {isChatGptDirect ? (
                       <>
                         <strong>已阅读并知晓登录方式与质保说明</strong>：使用 Continue with password + 2FA 登录，遇设备上限弹窗不点取消订阅，不接入 9Router/反代/共享、不换绑邮箱；虚拟商品提交/出货后非质量问题不支持退换。
+                      </>
+                    ) : isCapCutDirect ? (
+                      <>
+                        <strong>已阅读并知晓使用与质保说明</strong>：登录前先更新至最新版 CapCut，限 1-2 台设备自用，不修改账号邮箱与资料，仅质保 30 天 Pro 订阅权限；虚拟商品出货后非质量问题不支持退换。
                       </>
                     ) : (
                       <>
@@ -2274,6 +2309,17 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         <CastoriceIcon name="external" size={14} />
                       </a>
                     </>
+                  ) : isCapCutDirect ? (
+                    <a
+                      href="https://www.capcut.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-primary"
+                    >
+                      <CastoriceIcon name="check" size={16} />
+                      <span>打开 CapCut 国际版官网 (capcut.com)</span>
+                      <CastoriceIcon name="external" size={14} />
+                    </a>
                   ) : (
                     <a
                       href="https://mail.google.com"
@@ -2290,7 +2336,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
                 <div className="inset-panel stack-sm">
                   <strong style={{ fontSize: 13.5 }}>
-                    {isChatGptDirect ? "新手登录步骤与质保提醒（1 分钟上手）" : "新手安全验号与改密指引"}
+                    {isChatGptDirect
+                      ? "新手登录步骤与质保提醒（1 分钟上手）"
+                      : isCapCutDirect
+                      ? "新手登录与 30 天质保指引"
+                      : "新手安全验号与改密指引"}
                   </strong>
                   {isChatGptDirect ? (
                     <ol className="guide-steps">
@@ -2312,6 +2362,22 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       <li>
                         个人日常网页/App 正常对话放心用；如遇 <strong>Device Limit Reached（设备上限）</strong> 弹窗<strong>千万别点 Cancel Subscription</strong>，立刻截屏并点下方「复制排查凭证」联系客服处理。请勿换绑邮箱、移除 2FA 或接入 9Router/反代/多人共享；
                         {isPro100Direct ? "交付起享 7 天双质保（满 7 天后无质保）" : "交付起享 30 天双质保"}。
+                      </li>
+                    </ol>
+                  ) : isCapCutDirect ? (
+                    <ol className="guide-steps">
+                      <li>
+                        登录前请先将手机/电脑上的<strong>国际版 CapCut</strong>更新至最新版本（也可点上方按钮访问{" "}
+                        <a href="https://www.capcut.com" target="_blank" rel="noreferrer">
+                          capcut.com
+                        </a>
+                        ），选择邮箱密码方式粘贴上方账号与密码登录即可看到 Pro 会员权限。
+                      </li>
+                      <li>
+                        请固定在 <strong>1-2 台个人常用设备</strong>内使用，不要多人共享或频繁切换设备，也请勿修改账号邮箱、密码和个人资料。
+                      </li>
+                      <li>
+                        <strong>30 天 Pro 订阅质保</strong>：30 天内非个人原因掉 Pro 订阅，请截屏并点下方「复制排查凭证」联系客服免费处理；因多设备频繁登录、改资料、本地网络或旧版 App 引起的登录与功能报错不在质保范围。
                       </li>
                     </ol>
                   ) : (

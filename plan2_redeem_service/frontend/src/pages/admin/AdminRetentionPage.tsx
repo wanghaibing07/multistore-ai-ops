@@ -146,7 +146,7 @@ export function AdminRetentionPage({
         <div>
           <h1 className="admin-page-title">老客续费与升级</h1>
           <p className="admin-page-sub">
-            自动筛出已完成独享整组（按 30 天到期升序）与可升级的拼车老客；仅支持人工逐条确认发送或复制话术，不自动群发。
+            自动筛出已完成独享整组（按到期日升序）与可升级的拼车老客；仅支持人工逐条确认发送或复制话术，不自动群发。
           </p>
         </div>
         <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>

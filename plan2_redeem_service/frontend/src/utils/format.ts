@@ -10,16 +10,23 @@ export const ALL_SKU_OPTIONS: Array<{ value: SkuKey; label: string; shortLabel: 
     shortLabel: "共享车位（随机积分）",
   },
   { value: "ultra_exclusive_admin", label: "Google Ultra x20 独享整组（管理员版）", shortLabel: "独享整组" },
+  { value: "ultra_exclusive_admin_2m", label: "Google Ultra x20 独享整组（2个月管理员版）", shortLabel: "独享整组（2个月）" },
   { value: "gpt_plus_apple", label: "ChatGPT Plus 成品号（iOS直充·30天双保）", shortLabel: "GPT Plus（iOS）" },
   { value: "gpt_plus_ggpay", label: "ChatGPT Plus 成品号（GGPay直充·30天双保）", shortLabel: "GPT Plus（GGPay）" },
   { value: "gpt_pro_100", label: "ChatGPT Pro 100 成品号（24h配号·7天双保）", shortLabel: "GPT Pro 100" },
   { value: "gmail_ytb_trial", label: "Gmail 稳定号（含YTB试用·24h首登保）", shortLabel: "Gmail（含YTB试用）" },
   { value: "gmail_new_recovery", label: "Gmail 独立新号（全设备可登·24h首登保）", shortLabel: "Gmail（独立新号）" },
   { value: "gmail_multi_trial", label: "Gmail 稳定号（多订阅试用·24h首登保）", shortLabel: "Gmail（多试用）" },
+  { value: "gmail_old_ytb_trial", label: "Gmail 老号 201X-202X（含YTB试用·24h首登保）", shortLabel: "Gmail（老号YTB）" },
+  { value: "capcut_pro_30d", label: "CapCut Pro 成品号（30天全保·个人版）", shortLabel: "CapCut Pro 30天" },
 ];
 
 export function isExclusiveUltraSku(skuKey: SkuKey | string | null | undefined): boolean {
-  return skuKey === "ultra_exclusive_admin";
+  return skuKey === "ultra_exclusive_admin" || skuKey === "ultra_exclusive_admin_2m";
+}
+
+export function isExclusiveUltra2mSku(skuKey: SkuKey | string | null | undefined): boolean {
+  return skuKey === "ultra_exclusive_admin_2m";
 }
 
 export function isChatGptSku(skuKey: SkuKey | string | null | undefined): boolean {
@@ -30,13 +37,17 @@ export function isGmailSku(skuKey: SkuKey | string | null | undefined): boolean 
   return typeof skuKey === "string" && skuKey.startsWith("gmail_");
 }
 
+export function isCapCutSku(skuKey: SkuKey | string | null | undefined): boolean {
+  return typeof skuKey === "string" && skuKey.startsWith("capcut_");
+}
+
 export function isDirectAccountSku(
   skuKey: SkuKey | string | null | undefined,
   productType?: ProductType | null
 ): boolean {
   if (!skuKey) return false;
-  if (skuKey === "ultra_exclusive_admin") return false;
-  if (skuKey.startsWith("gpt_") || skuKey.startsWith("gmail_")) return true;
+  if (isExclusiveUltraSku(skuKey)) return false;
+  if (skuKey.startsWith("gpt_") || skuKey.startsWith("gmail_") || skuKey.startsWith("capcut_")) return true;
   return productType === "account";
 }
 
@@ -96,7 +107,7 @@ export function getOrderDisplayStatusMeta(item: {
     }
     return { label: "已发出待提货", tone: "info" };
   }
-  if (item.sku_key === "ultra_exclusive_admin") {
+  if (isExclusiveUltraSku(item.sku_key)) {
     if (item.status === "validating" || item.status === "purchasing") {
       return { label: "正在出货", tone: "info" };
     }
@@ -445,6 +456,8 @@ export function getSkuShortLabel(skuKey: SkuKey | string): string {
   switch (skuKey) {
     case "ultra_exclusive_admin":
       return "独享整组";
+    case "ultra_exclusive_admin_2m":
+      return "独享整组（2个月）";
     case "ultra_shared_slot_random":
       return "共享车位（随机积分）";
     case "ultra_shared_slot":
@@ -461,6 +474,10 @@ export function getSkuShortLabel(skuKey: SkuKey | string): string {
       return "Gmail（独立新号）";
     case "gmail_multi_trial":
       return "Gmail（多试用）";
+    case "gmail_old_ytb_trial":
+      return "Gmail（老号YTB）";
+    case "capcut_pro_30d":
+      return "CapCut Pro 30天";
     default:
       return skuKey;
   }

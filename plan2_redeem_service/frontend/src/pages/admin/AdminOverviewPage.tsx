@@ -6,6 +6,7 @@ import {
   formatUsd,
   getSkuShortLabel,
   isDirectAccountSku,
+  isExclusiveUltraSku,
 } from "../../utils/format";
 
 interface AdminOverviewPageProps {
@@ -258,7 +259,7 @@ export function AdminOverviewPage({
         </article>
 
         {skus.map((sku) => {
-          const isExclusive = sku.sku_key === "ultra_exclusive_admin";
+          const isExclusive = isExclusiveUltraSku(sku.sku_key);
           const isDirectAccount = isDirectAccountSku(sku.sku_key, sku.product_type);
           const ratio =
             sku.current_price_usd !== null && sku.max_cost_usd > 0
