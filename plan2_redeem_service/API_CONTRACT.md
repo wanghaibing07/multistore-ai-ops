@@ -25,7 +25,7 @@
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` |
-| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `6b0de81b09135bc1b6210395` | `G73725925` | `$0.88` | `$1.20` |
+| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `6b0de82509135bc1b6210452` | `G89861239` | `$0.84` | `$1.20` |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` |
 | `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `6b0f7dfb035522f04bad5e08` | — | `$1.91` | `$2.50` |

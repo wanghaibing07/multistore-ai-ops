@@ -23,7 +23,7 @@ NEW_SKUS_EXPECTED = {
     "gpt_plus_apple": ("GPTA", "6ac74ac2247ad165e50456de", "G92514493", 6.50),
     "gpt_plus_ggpay": ("GPTG", "6ae0c5f5c0080f9e151d5c21", "G81569337", 6.00),
     "gpt_pro_100": ("GPTP", "6ae9c726ed6738dee170886e", "G43648209", 72.00),
-    "gmail_ytb_trial": ("GMLY", "6b0de81b09135bc1b6210395", "G73725925", 1.20),
+    "gmail_ytb_trial": ("GMLY", "6b105c82466cf27600359526", "G73725925", 1.20),
     "gmail_new_recovery": ("GMLR", "6b0de82509135bc1b6210452", "G89861239", 1.20),
     "gmail_multi_trial": ("GMLM", "6b05b9119363e03673ecb940", "G77693778", 1.60),
 }
