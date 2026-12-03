@@ -1,6 +1,7 @@
 export type SkuKey =
   | "ultra_shared_slot"
   | "ultra_shared_slot_random"
+  | "ultra_exclusive_slot"
   | "ultra_exclusive_admin"
   | "ultra_exclusive_admin_2m"
   | "gpt_plus_apple"

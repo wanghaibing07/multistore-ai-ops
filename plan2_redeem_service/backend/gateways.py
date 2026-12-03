@@ -404,6 +404,7 @@ class DryRunCanboso:
         self.products = {
             "6ac26aaeec73a42d6430a837": {"productId": "6ac26aaeec73a42d6430a837", "name": "Google AI Ultra shared slot", "productType": "slot", "price": {"amount": 13.47, "currency": "USD"}, "availability": {"available": None}},
             "6aa13981fcf511ee841365b2": {"productId": "6aa13981fcf511ee841365b2", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
+            "6b1103e116018071fe89a263": {"productId": "6b1103e116018071fe89a263", "name": "SLOT VEO3 Ultra x20 全额配额独用 – 1个月全保修", "productType": "slot", "price": {"amount": 49.38, "currency": "USD"}, "availability": {"available": None}},
             "6ae03419c0080f9e15f695a8": {"productId": "6ae03419c0080f9e15f695a8", "name": "Google AI Ultra exclusive admin", "productType": "account", "price": {"amount": 67.50, "currency": "USD"}, "availability": {"available": 50}},
             "6acc3a4a9c22979a68b4be08": {"productId": "6acc3a4a9c22979a68b4be08", "name": "Google AI Ultra exclusive admin 2m", "productType": "account", "price": {"amount": 134.21, "currency": "USD"}, "availability": {"available": 34}},
             "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus Apple 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},

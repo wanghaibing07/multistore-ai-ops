@@ -19,9 +19,12 @@ from backend.agiso import (
     GPT_BUSINESS_SLOT_DELIVERY_GUIDE,
     GPT_DIRECT_DELIVERY_GUIDE,
     PLAN2_CODE_RE,
+    SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE,
     VIBI_ELEVENLABS_DELIVERY_GUIDE,
     format_delivery_message,
     format_trade_delivery_message,
+    is_exclusive_admin_sku,
+    resolve_agiso_guide_key,
 )
 from backend.db import now_iso
 from backend.gateways import UpstreamError
@@ -383,7 +386,7 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 23
+        assert len(by_key) == 24
 
         expected_expanded = {
             "ultra_exclusive_admin_2m": ("U20M", "6acc3a4a9c22979a68b4be08", 142.0),
@@ -498,10 +501,10 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
 def test_all_23_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 23
+    assert len(SKUS) == 24
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 23
+    assert len(set(prefixes)) == 24
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -694,3 +697,61 @@ def test_agiso_new_sku_guides_have_no_cross_contamination():
     assert "【ElevenLabs 语音积分（Vibi.Pro 兑换）·提货与使用须知】" in mixed_new
     for bad in (*google_family_terms, *forbidden_taobao_words):
         assert bad not in mixed_new
+
+
+def test_ultra_exclusive_slot_catalog_isolation_and_flow(components):
+    app, _settings, canboso, _, _ = components
+    canboso.balance = 500.0
+    sku = SKUS["ultra_exclusive_slot"]
+    assert sku["code_prefix"] == "U20F"
+    assert sku["product_type"] == "slot"
+    assert sku["fulfillment_flow"] == "google_ultra_slot"
+    assert sku["delivery_format"] == "slot_invite"
+    assert sku["product_id"] == "6b1103e116018071fe89a263"
+    assert sku["reference_price_usd"] == pytest.approx(49.38)
+    assert sku["max_cost_usd"] == pytest.approx(55.0)
+    assert sku["retention_upgrade_eligible"] is False
+    assert sku["agiso_guide_key"] == "google_ultra_antigravity_slot"
+    assert is_exclusive_admin_sku("ultra_exclusive_slot") is False
+    assert PLAN2_CODE_RE.fullmatch("U20F-AB12-CD34") is not None
+    assert resolve_agiso_guide_key("ultra_exclusive_slot", sku_meta=sku) == "google_ultra_antigravity_slot"
+
+    guide_msg = format_delivery_message(
+        sku["title"],
+        sku["product_type"],
+        "U20F-AB12-CD34",
+        "https://xiaomaoai.me/r/U20F-AB12-CD34",
+        sku_key="ultra_exclusive_slot",
+    )
+    assert SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE in guide_msg
+    for token in ("Antigravity", "VEO3 / Google Flow", "38 元/次", "$5", "24 小时内修复"):
+        assert token in guide_msg
+    for bad in ("49.9 元", "0 积分", "虚拟发货"):
+        assert bad not in guide_msg
+
+    with TestClient(app) as client:
+        code = _issue(client, "ultra_exclusive_slot", channel="ldxp")
+        assert code.startswith("U20F-")
+        redeem_resp = client.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "antigravity.user@gmail.com", "preflight_confirmed": True},
+        )
+        assert redeem_resp.status_code == 200, redeem_resp.text
+        body = redeem_resp.json()
+        assert body["status"] == "waiting_fulfillment"
+        assert body["fulfillment_flow"] == "google_ultra_slot"
+        assert body["delivery_format"] == "slot_invite"
+
+        order_code = next(iter(canboso.orders))
+        canboso.orders[order_code]["status"] = "completed"
+        canboso.orders[order_code]["deliveredAt"] = now_iso()
+        refresh_resp = client.post(f"/api/v1/public/codes/{code}/refresh")
+        assert refresh_resp.status_code == 200, refresh_resp.text
+        polled = refresh_resp.json()
+        assert polled["status"] == "completed"
+
+        candidates_resp = client.get("/api/v1/admin/retention/candidates", headers=ADMIN)
+        assert candidates_resp.status_code == 200, candidates_resp.text
+        candidates = candidates_resp.json()
+        assert code not in {item["code"] for item in candidates["exclusive_renewals"]}
+        assert code not in {item["latest_code"] for item in candidates["shared_upgrade_targets"]}

@@ -460,6 +460,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const isExclusive2m = Boolean(record && isExclusiveUltra2mSku(record.sku_key));
   const isDirectAccount = flow === "direct_account";
   const isRandomCreditSlot = record?.sku_key === "ultra_shared_slot_random";
+  const isAntigravityExclusiveSlot = record?.sku_key === "ultra_exclusive_slot";
   const genericSlotConfig = isGenericSlot ? profile?.slotConfig ?? null : null;
   const directConfig = isDirectAccount ? profile?.directConfig ?? FALLBACK_DIRECT_CONFIG : null;
   const exclusiveAwaitingRaw = Boolean(record && isExclusiveAwaitingActivation(record, false));
@@ -1205,7 +1206,15 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckSlotRule(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      {isRandomCreditSlot ? (
+                      {isAntigravityExclusiveSlot ? (
+                        <>
+                          <strong>已知晓 Antigravity 专用规则、换绑费用与退换说明</strong>：
+                          本席位 <strong>100% 独享整组 Ultra x20 配额（不共享）</strong>，但
+                          <strong>仅限 Antigravity（反重力）使用，请勿启动 VEO3 / Google Flow 视频生成</strong>
+                          （系统检测到启动将被移出家庭组且无质保不退款）；提交后一般 3-7 小时发邀请（最晚 24 小时），个人 Gmail 异常或受限需换绑其他合规邮箱时支持费{" "}
+                          <strong>38 元/次（按上游 $5 换绑成本）</strong>，若主号触发邀请上限无法再换绑则无法质保或退款。
+                        </>
+                      ) : isRandomCreditSlot ? (
                         <>
                           <strong>已知晓随机积分规则、排队时间与退换说明</strong>：
                           <strong>积分整组共用、随机 0–25,000，仅保 30 天 Ultra 会员，不保修积分</strong>
@@ -1228,10 +1237,24 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <strong style={{ fontSize: 13.5 }}>购买和使用须知</strong>
                   <ol className="guide-steps">
                     <li>
-                      <strong>质保 30 天会员</strong>，不保个人账号；违规或反代封号不保。
+                      {isAntigravityExclusiveSlot ? (
+                        <>
+                          <strong>100% 独享整组配额 · 30 天质保</strong>：独享整组 x20 Ultra 满血配额（不与他人共享）；因店铺/上游原因丢失会员，自报错起{" "}
+                          <strong>24 小时内修复</strong>，超 24 小时无法修复则退款。
+                        </>
+                      ) : (
+                        <>
+                          <strong>质保 30 天会员</strong>，不保个人账号；违规或反代封号不保。
+                        </>
+                      )}
                     </li>
                     <li>
-                      {isRandomCreditSlot ? (
+                      {isAntigravityExclusiveSlot ? (
+                        <>
+                          <strong>仅限 Antigravity（反重力）专用</strong>：请勿打开或使用{" "}
+                          <strong>VEO3 / Google Flow</strong> 视频生成功能；若系统检测到启动将被移出家庭组，且无法享受质保与退款。
+                        </>
+                      ) : isRandomCreditSlot ? (
                         <>
                           <strong>积分整组共用，随机 0–25,000</strong>
                           ，仅质保 30 天 Ultra 会员，积分不保修；积分被用完、加入延迟或 Google 已停止部署 Veo 3 低优先模式均不保修不退款。
@@ -1243,8 +1266,17 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       )}
                     </li>
                     <li>
-                      账号受 12 个月限制、没退旧组、没关付款资料或填错邮箱等个人原因，按{" "}
-                      <strong>49.9 元</strong>换邮箱或扣 <strong>49.9 元</strong>退余款处理。
+                      {isAntigravityExclusiveSlot ? (
+                        <>
+                          个人 Gmail 出现异常、受 12 个月限制或填错邮箱等个人原因：能换其他合规 Gmail 解决的收支持费{" "}
+                          <strong>38 元/次（上游 $5/次）</strong>；若因更换过多导致主号触发 Google 邀请上限而无法再换绑，属个人邮箱原因无法质保或退款。
+                        </>
+                      ) : (
+                        <>
+                          账号受 12 个月限制、没退旧组、没关付款资料或填错邮箱等个人原因，按{" "}
+                          <strong>49.9 元</strong>换邮箱或扣 <strong>49.9 元</strong>退余款处理。
+                        </>
+                      )}
                     </li>
                   </ol>
                 </div>
@@ -1256,7 +1288,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     disabled={submittingRedeem}
                     primaryLabel="收邀请的邮箱（填你自己的 Gmail）"
                     helperText="邀请将发往你下面填写的这个邮箱（不是店家提供的成品号），提交前请逐字核对拼写。"
-                    warningText="别填错邮箱！提交就占名额，换邮箱需补 49.9 元手续费。"
+                    warningText={
+                      isAntigravityExclusiveSlot
+                        ? "请填稳定且未受限的自用 Gmail！个人邮箱异常换绑需收 38 元/次（上游 $5），主号达邀请上限后将无法继续换绑。"
+                        : "别填错邮箱！提交就占名额，换邮箱需补 49.9 元手续费。"
+                    }
                   />
 
                   <div className="presubmit-card" aria-live="polite">
@@ -1422,9 +1458,23 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         <ImageIcon size={13} aria-hidden="true" />
                         <span>点击查看关闭完成示例图</span>
                       </button>{" "}
-                      提示「12 个月内家庭组限制」：需补{" "}
-                      <strong>49.9 元</strong>换邮箱，或扣 <strong>49.9 元</strong>退款。
+                      {isAntigravityExclusiveSlot ? (
+                        <>
+                          提示「12 个月内家庭组限制」或个人邮箱异常：可按{" "}
+                          <strong>38 元/次（上游 $5）</strong>换绑其他合规 Gmail；若主号因频繁换绑触发 Google 邀请上限则无法质保或退款。
+                        </>
+                      ) : (
+                        <>
+                          提示「12 个月内家庭组限制」：需补{" "}
+                          <strong>49.9 元</strong>换邮箱，或扣 <strong>49.9 元</strong>退款。
+                        </>
+                      )}
                     </li>
+                    {isAntigravityExclusiveSlot ? (
+                      <li>
+                        <strong>温馨提示</strong>：加入后请仅在 <strong>Antigravity（反重力）</strong>中使用，切勿开启 VEO3 / Google Flow 视频生成，避免被系统移出家庭组导致失去质保。
+                      </li>
+                    ) : null}
                   </ol>
                 </div>
 
