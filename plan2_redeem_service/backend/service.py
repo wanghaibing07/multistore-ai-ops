@@ -533,8 +533,6 @@ class Mailer:
 
 
 class Service:
-    POLL_FAILURE_THRESHOLD = 3
-
     def __init__(
         self,
         ledger: Ledger,
@@ -1336,30 +1334,29 @@ class Service:
         return self.public_row(self.ledger.get_code(code))
 
     def _handle_poll_failure(self, code: str, error_message: str = "upstream error") -> dict[str, Any]:
-        failures = self._consecutive_poll_failures(code) + 1
-        if failures < self.POLL_FAILURE_THRESHOLD:
+        current = self.ledger.get_code(code)
+        updates = {
+            "last_error_code": "UPSTREAM_ERROR",
+            "last_error_message": error_message,
+            "last_polled_at": now_iso(),
+        }
+        already_in_poll_error = bool(current and current.get("last_error_code") == "UPSTREAM_ERROR")
+        if already_in_poll_error:
+            self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+        else:
             self.ledger.transition(
                 code,
                 "waiting_fulfillment",
                 "poll_upstream_error",
-                {
-                    "last_error_code": "UPSTREAM_ERROR",
-                    "last_error_message": error_message,
-                    "last_polled_at": now_iso(),
-                },
+                updates,
                 ("waiting_fulfillment",),
             )
-            logger.warning("shared fulfillment poll failed code=%s consecutive_failures=%s detail=%s", code, failures, error_message)
-        else:
-            self.ledger.transition(
-                code,
-                "needs_manual_review",
-                "upstream_error",
-                {"last_error_code": "UPSTREAM_ERROR", "last_error_message": error_message, "last_polled_at": now_iso()},
-                ("waiting_fulfillment",),
-            )
-            logger.warning("shared fulfillment poll escalated to manual review code=%s consecutive_failures=%s detail=%s", code, failures, error_message)
-            self.alert(code, "UPSTREAM_ERROR")
+        logger.warning(
+            "fulfillment poll failed; keeping waiting_fulfillment code=%s repeated=%s detail=%s",
+            code,
+            already_in_poll_error,
+            error_message,
+        )
         return self.public_row(self.ledger.get_code(code))
 
     @staticmethod
@@ -1385,15 +1382,6 @@ class Service:
         if reason == "UPSTREAM_ERROR":
             return "上游商品列表中未找到对应商品"
         return reason
-
-    def _consecutive_poll_failures(self, code: str) -> int:
-        count = 0
-        for event in reversed(self.ledger.audit(code)):
-            if event["reason"] == "poll_upstream_error":
-                count += 1
-                continue
-            break
-        return count
 
     def _warranty_lock(self, code: str) -> threading.Lock:
         with self._warranty_locks_guard:

@@ -279,35 +279,54 @@ def test_over_24h_alert_and_no_6h_alert(components):
     assert any("异常" in mail["subject"] for mail in mailer.sent)
 
 
-def test_poll_transient_upstream_failures_wait_then_manual_review(components):
+def test_poll_upstream_failures_stay_waiting_without_manual_review(components):
     app, _, canboso, _, mailer = components
     with client(app) as c:
         code = issue(c)
         redeemed = c.post(f"/api/v1/public/codes/{code}/redeem", json={"buyer_email": "a@gmail.com", "buyer_email_confirm": "a@gmail.com", "preflight_confirmed": True})
         assert redeemed.json()["status"] == "waiting_fulfillment"
+        order_code = app.state.ledger.get_code(code)["upstream_order_code"]
 
         original_get_order = canboso.get_order
-        remaining_failures = 3
+        failure_queue = [
+            UpstreamTimeout("temporary network failure"),
+            UpstreamError(503, "Service Unavailable"),
+            UpstreamError(503, "Service Unavailable"),
+            UpstreamError(503, "Service Unavailable"),
+            UpstreamError(503, "Service Unavailable"),
+        ]
 
-        def flaky_get_order(order_code):
-            nonlocal remaining_failures
-            if remaining_failures:
-                remaining_failures -= 1
-                raise UpstreamTimeout("temporary network failure")
-            return original_get_order(order_code)
+        def flaky_get_order(target_order_code):
+            if failure_queue:
+                raise failure_queue.pop(0)
+            return original_get_order(target_order_code)
 
         canboso.get_order = flaky_get_order
-        for _ in range(2):
+        for _ in range(5):
             result = app.state.service.poll(code)
             assert result["status"] == "waiting_fulfillment"
+
+        row = app.state.ledger.get_code(code)
+        assert row["status"] == "waiting_fulfillment"
+        assert row["last_error_code"] == "UPSTREAM_ERROR"
+        assert "HTTP 503" in (row["last_error_message"] or "")
+        poll_err_events = [ev for ev in app.state.ledger.audit(code) if ev["reason"] == "poll_upstream_error"]
+        assert len(poll_err_events) == 1
         assert not any("异常" in mail["subject"] for mail in mailer.sent)
 
-        result = app.state.service.poll(code)
-        assert result["status"] == "needs_manual_review"
-        assert sum("异常" in mail["subject"] for mail in mailer.sent) == 1
+        overview = c.get("/api/v1/admin/overview", headers=ADMIN).json()
+        assert overview["counts"]["needs_manual_review"] == 0
+        assert overview["counts"]["manual_attention"] == 0
+
+        canboso.orders[order_code]["status"] = "completed"
+        recovered = app.state.service.poll(code)
+        assert recovered["status"] == "completed"
+        final_row = app.state.ledger.get_code(code)
+        assert final_row["last_error_code"] is None
+        assert final_row["last_error_message"] is None
 
 
-def test_successful_poll_resets_transient_failure_count(components):
+def test_successful_poll_clears_poll_error_and_relogs_new_outage(components):
     app, _, canboso, _, _ = components
     with client(app) as c:
         code = issue(c)
@@ -325,10 +344,16 @@ def test_successful_poll_resets_transient_failure_count(components):
         canboso.get_order = flaky_get_order
         assert app.state.service.poll(code)["status"] == "waiting_fulfillment"
         assert app.state.service.poll(code)["status"] == "waiting_fulfillment"
+        assert app.state.ledger.get_code(code)["last_error_code"] == "UPSTREAM_ERROR"
+
         assert app.state.service.poll(code)["status"] == "waiting_fulfillment"
+        assert app.state.ledger.get_code(code)["last_error_code"] is None
 
         remaining_failures = 1
         assert app.state.service.poll(code)["status"] == "waiting_fulfillment"
+        assert app.state.ledger.get_code(code)["last_error_code"] == "UPSTREAM_ERROR"
+        poll_err_events = [ev for ev in app.state.ledger.audit(code) if ev["reason"] == "poll_upstream_error"]
+        assert len(poll_err_events) == 2
 
 
 def test_exclusive_delivery_warranty_and_screenshot_auth(components):
