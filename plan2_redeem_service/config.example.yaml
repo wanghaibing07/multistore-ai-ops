@@ -2,6 +2,7 @@ execution_mode: dry_run
 db_path: ./data/redeem.sqlite3
 storage_dir: ./data/private
 public_base_url: https://redeem.example.com
+support_wechat: ""
 public_shop_url: ""
 public_support_wechat: ""
 exclusive_promo_price_cny: 699

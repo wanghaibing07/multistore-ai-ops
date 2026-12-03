@@ -330,6 +330,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   );
   const [paymentExampleOpen, setPaymentExampleOpen] = useState(false);
   const paymentExampleDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [paymentConfirmOpen, setPaymentConfirmOpen] = useState(false);
+  const paymentConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const previousStatusRef = useRef<CodeStatus | null>(prefetchedForCode?.status ?? null);
 
   const fetchRecord = useCallback(
@@ -375,6 +377,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   useEffect(() => {
     setPaymentExampleOpen(false);
+    setPaymentConfirmOpen(false);
     setGenericSlotChecks({});
   }, [code]);
 
@@ -410,6 +413,66 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   const handlePaymentDialogBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
     const dialog = paymentExampleDialogRef.current;
+    if (!dialog || event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const clickedOutside =
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom;
+    if (clickedOutside) {
+      dialog.close();
+    }
+  };
+
+  const paymentConfirmBusy = submittingRedeem;
+
+  useEffect(() => {
+    const dialog = paymentConfirmDialogRef.current;
+    if (!dialog) return;
+    if (paymentConfirmOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [paymentConfirmOpen]);
+
+  useEffect(() => {
+    const dialog = paymentConfirmDialogRef.current;
+    if (!dialog) return;
+    const handleCancel = (event: Event) => {
+      if (paymentConfirmBusy) {
+        event.preventDefault();
+      }
+    };
+    const handleClose = () => {
+      setPaymentConfirmOpen(false);
+    };
+    dialog.addEventListener("cancel", handleCancel);
+    dialog.addEventListener("close", handleClose);
+    return () => {
+      dialog.removeEventListener("cancel", handleCancel);
+      dialog.removeEventListener("close", handleClose);
+    };
+  }, [paymentConfirmBusy]);
+
+  useEffect(() => {
+    if (!paymentConfirmOpen || paymentConfirmBusy) return;
+    if (record?.status !== "unused") {
+      setPaymentConfirmOpen(false);
+    }
+  }, [paymentConfirmBusy, paymentConfirmOpen, record?.status]);
+
+  const handleClosePaymentConfirm = () => {
+    if (paymentConfirmBusy) return;
+    paymentConfirmDialogRef.current?.close();
+  };
+
+  const handlePaymentConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
+    if (paymentConfirmBusy) return;
+    const dialog = paymentConfirmDialogRef.current;
     if (!dialog || event.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();
     const clickedOutside =
@@ -540,6 +603,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   const is16688 = record?.channel === "16688";
   const sharedRecipientLabel = is16688 ? "收邀请的邮箱（部分隐藏）" : "收邀请的邮箱";
+  const supportWechat = (record?.support_wechat || "").trim();
   const buyerStatusMeta = record
     ? getBuyerStatusMeta(record, exclusiveAwaiting, exclusivePhase)
     : null;
@@ -596,7 +660,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       });
       setRecord(updated);
       if (updated.status === "needs_manual_review") {
-        pushToast("已转人工处理，收藏本页随时看进度", "info");
+        const nextWechat = (updated.support_wechat || "").trim();
+        pushToast(
+          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          "info"
+        );
       } else {
         pushToast(
           genericSlotConfig?.submitSuccessToast || "提交成功，已经开始排队拉人",
@@ -617,10 +685,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     }
   };
 
-  const handleExclusiveRedeem = async (event: FormEvent) => {
-    event.preventDefault();
+  const executeExclusiveRedeem = async () => {
+    if (submittingRedeem) return;
     setRedeemError(null);
     if (!preflightReady) {
+      setPaymentConfirmOpen(false);
       setRedeemError("请先勾选上面的三项提货前确认。");
       return;
     }
@@ -629,15 +698,21 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       const updated = await redeemPublicCode(code, {
         preflight_confirmed: true,
       });
+      setPaymentConfirmOpen(false);
       setRecord(updated);
       if (updated.status === "needs_manual_review") {
-        pushToast("已转人工处理，收藏本页随时看进度", "info");
+        const nextWechat = (updated.support_wechat || "").trim();
+        pushToast(
+          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          "info"
+        );
       } else if (updated.status === "waiting_fulfillment") {
         pushToast("已进入排队取号，一般 3-7 小时分配独立会员邮箱", "info");
       } else {
         pushToast("商店套餐邮箱领好了，按下面步骤建组就行", "success");
       }
     } catch (err) {
+      setPaymentConfirmOpen(false);
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
         await fetchRecord(false);
       } else {
@@ -648,6 +723,21 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     } finally {
       setSubmittingRedeem(false);
     }
+  };
+
+  const handleExclusiveRedeem = (event: FormEvent) => {
+    event.preventDefault();
+    setRedeemError(null);
+    if (!preflightReady) {
+      setRedeemError("请先勾选上面的三项提货前确认。");
+      return;
+    }
+    setPaymentConfirmOpen(true);
+  };
+
+  const handleConfirmPaymentSubmit = () => {
+    if (!paymentConfirmOpen) return;
+    void executeExclusiveRedeem();
   };
 
   const handleDirectAccountRedeem = async (event: FormEvent) => {
@@ -670,7 +760,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         updated.delivery_format
       );
       if (updated.status === "needs_manual_review") {
-        pushToast("已转人工处理，收藏本页随时看进度", "info");
+        const nextWechat = (updated.support_wechat || "").trim();
+        pushToast(
+          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          "info"
+        );
       } else if (updated.status === "waiting_fulfillment") {
         pushToast(
           updatedProfile.directConfig?.submitWaitingToast || "已受理订单，正在等待自动发货",
@@ -769,6 +863,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   const handleWarrantySubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submittingWarranty) return;
     setWarrantyError(null);
     if (warrantyUsesStoreEmail) {
       setWarrantyError("你填成了商店套餐邮箱，这里要填你自己建家庭组用的常用邮箱。");
@@ -856,7 +951,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const hasMobileGmailDock = Boolean(
     record && isGoogleUltraSlot && record.status === "completed" && isBuyerGmail
   );
-  const chibiBubbleText = isExclusive
+  const chibiBubbleText =
+    record?.status === "needs_manual_review"
+      ? supportWechat
+        ? `已转人工处理，加微信 ${supportWechat} 让我帮你跟进`
+        : "订单正在人工处理，带兑换码联系客服即可"
+      : isExclusive
     ? exclusiveAwaiting
       ? "一般 3-7 小时进组，关掉本页也不掉队"
       : exclusiveActivated
@@ -871,6 +971,29 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       ? profile.chibiWaitingBubble
       : profile.chibiUnusedBubble
     : "没看到邀请邮件记得翻垃圾箱";
+  const renderSubmitError = (message: string) => (
+    <div className="callout callout-danger" role="alert">
+      <CastoriceIcon name="alert" size={18} className="callout-icon" />
+      <div className="stack-sm">
+        <div>{message}</div>
+        {supportWechat ? (
+          <div className="support-wechat-inline">
+            <span>
+              需要人工处理请加微信 <strong className="mono">{supportWechat}</strong> 让我帮你处理
+            </span>
+            <CopyButton
+              text={supportWechat}
+              label="复制微信号"
+              copiedLabel="✓ 已复制微信号"
+              toastMessage={`已复制微信号 ${supportWechat}，去微信添加即可`}
+              variant="secondary"
+              size="sm"
+            />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
   const exclusiveWarrantyNotice = (
     <div className="inset-panel stack-sm">
       <strong style={{ fontSize: 13.5 }}>使用与售后须知</strong>
@@ -1079,10 +1202,31 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <strong>客服人工处理中</strong>
                     <div style={{ marginTop: 4 }}>
                       {record.buyer_notice ||
-                        "已通知客服跟进，收藏本页等自动更新。"}
+                        (supportWechat
+                          ? `订单提交遇到异常，需要人工处理。请加微信 ${supportWechat}，发送兑换码让我帮你处理。`
+                          : "已通知客服跟进，收藏本页等自动更新。")}
                     </div>
                   </div>
                 </div>
+                {supportWechat ? (
+                  <div className="support-wechat-card">
+                    <div className="support-wechat-copy">
+                      <span className="support-wechat-label">添加客服微信 · 人工处理</span>
+                      <div className="support-wechat-value mono">{supportWechat}</div>
+                      <div className="support-wechat-tip">
+                        请加微信并发送下方排查凭证或兑换码，我会第一时间帮你处理。
+                      </div>
+                    </div>
+                    <CopyButton
+                      text={supportWechat}
+                      label="复制微信号"
+                      copiedLabel="✓ 已复制微信号"
+                      toastMessage={`已复制微信号 ${supportWechat}，去微信添加即可`}
+                      variant="primary"
+                      size="sm"
+                    />
+                  </div>
+                ) : null}
                 {isGoogleUltraSlot || isExclusive ? (
                   <div className="callout callout-danger">
                     <CastoriceIcon name="alert" size={18} className="callout-icon" />
@@ -1317,12 +1461,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     </ul>
                   </div>
 
-                  {redeemError ? (
-                    <div className="callout callout-danger" role="alert">
-                      <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                      <div>{redeemError}</div>
-                    </div>
-                  ) : null}
+                  {redeemError ? renderSubmitError(redeemError) : null}
 
                   <button
                     type="submit"
@@ -1577,12 +1716,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     </ul>
                   </div>
 
-                  {redeemError ? (
-                    <div className="callout callout-danger" role="alert">
-                      <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                      <div>{redeemError}</div>
-                    </div>
-                  ) : null}
+                  {redeemError ? renderSubmitError(redeemError) : null}
 
                   <button
                     type="submit"
@@ -1863,12 +1997,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
                 {exclusiveWarrantyNotice}
 
-                {redeemError ? (
-                  <div className="callout callout-danger" role="alert">
-                    <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                    <div>{redeemError}</div>
-                  </div>
-                ) : null}
+                {redeemError ? renderSubmitError(redeemError) : null}
 
                 <form onSubmit={handleExclusiveRedeem}>
                   <button
@@ -2243,12 +2372,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       />
                     </div>
 
-                    {warrantyError ? (
-                      <div className="callout callout-danger" role="alert">
-                        <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                        <div>{warrantyError}</div>
-                      </div>
-                    ) : null}
+                    {warrantyError ? renderSubmitError(warrantyError) : null}
 
                     <button
                       type="submit"
@@ -2413,12 +2537,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       />
                     </div>
 
-                    {warrantyError ? (
-                      <div className="callout callout-danger" role="alert">
-                        <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                        <div>{warrantyError}</div>
-                      </div>
-                    ) : null}
+                    {warrantyError ? renderSubmitError(warrantyError) : null}
 
                     <div className="row">
                       {editingWarranty ? (
@@ -2513,12 +2632,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   </div>
                 </label>
 
-                {redeemError ? (
-                  <div className="callout callout-danger" role="alert">
-                    <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                    <div>{redeemError}</div>
-                  </div>
-                ) : null}
+                {redeemError ? renderSubmitError(redeemError) : null}
 
                 <form onSubmit={handleDirectAccountRedeem}>
                   <button
@@ -2833,6 +2947,108 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               onClick={() => paymentExampleDialogRef.current?.close()}
             >
               我知道了
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={paymentConfirmDialogRef}
+        className="native-dialog payment-confirm-dialog"
+        aria-labelledby="payment-confirm-dialog-title"
+        aria-describedby="payment-confirm-dialog-desc"
+        onClick={handlePaymentConfirmBackdropClick}
+      >
+        <div className="payment-confirm-accent-bar" aria-hidden="true" />
+        <div className="dialog-body payment-confirm-body">
+          <div className="dialog-header payment-confirm-header">
+            <div className="payment-confirm-title-wrap">
+              <span className="payment-confirm-badge-icon" aria-hidden="true">
+                <CastoriceIcon name="alert" size={22} />
+              </span>
+              <div className="payment-confirm-heading-group">
+                <span className="payment-confirm-eyebrow">整组独享 · 领号前核对</span>
+                <h3 id="payment-confirm-dialog-title" className="card-title payment-confirm-title">
+                  确认已关闭 Google 付款资料
+                </h3>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon payment-confirm-close"
+              aria-label="关闭确认弹窗"
+              disabled={paymentConfirmBusy}
+              onClick={handleClosePaymentConfirm}
+            >
+              <CastoriceIcon name="close" size={18} />
+            </button>
+          </div>
+
+          <p id="payment-confirm-dialog-desc" className="payment-confirm-desc">
+            领号前请确认建组主邮箱已关闭付款资料，未关闭会导致会员邮箱无法进组。
+          </p>
+
+          <div className="payment-confirm-visual">
+            <div className="payment-confirm-visual-head">
+              <div className="payment-confirm-visual-label">
+                <span className="payment-confirm-status-pill">关闭完成示例</span>
+                <span>看到「添加支付方式」即关闭完成</span>
+              </div>
+              <a
+                href="https://payments.google.com/gp/w/home/settings"
+                target="_blank"
+                rel="noreferrer"
+                className="payment-confirm-ext-link"
+              >
+                <span>去关闭付款资料</span>
+                <CastoriceIcon name="external" size={12} />
+              </a>
+            </div>
+            <div className="payment-confirm-image-stage">
+              {paymentConfirmOpen ? (
+                <img
+                  src={paymentClosedExampleUrl}
+                  alt="Google 付款资料关闭完成后显示的添加支付方式页面示例"
+                  width={532}
+                  height={477}
+                  decoding="sync"
+                  className="payment-confirm-img"
+                />
+              ) : null}
+            </div>
+          </div>
+
+          <div className="payment-confirm-tip">
+            设置页拉到最底部点「关闭付款资料」即可（不会删除账号数据）；若页面仍显示国家/地址或账单信息，请先关闭后再领号。
+          </div>
+
+          <div className="dialog-actions payment-confirm-actions">
+            <button
+              type="button"
+              className="btn btn-secondary payment-confirm-cancel"
+              disabled={paymentConfirmBusy}
+              onClick={handleClosePaymentConfirm}
+            >
+              返回检查
+            </button>
+            <button
+              type="button"
+              className={`btn btn-primary payment-confirm-submit ${paymentConfirmBusy ? "is-loading" : ""}`}
+              disabled={paymentConfirmBusy}
+              aria-busy={paymentConfirmBusy}
+              onClick={handleConfirmPaymentSubmit}
+            >
+              {paymentConfirmBusy ? (
+                <>
+                  <CastoriceIcon name="refresh" size={16} spin />
+                  <span>正在领商店邮箱...</span>
+                </>
+              ) : (
+                <>
+                  <CastoriceIcon name="check" size={17} />
+                  <span>已确认关闭，领会员邮箱</span>
+                </>
+              )}
             </button>
           </div>
         </div>

@@ -117,10 +117,12 @@
   },
   "buyer_notice": null,
   "support_hint": "如有疑问，请携带订单号与兑换码联系店铺客服处理。",
+  "support_wechat": "",
   "created_at": "2026-11-23T06:00:00+08:00",
   "updated_at": "2026-11-23T06:00:00+08:00"
 }
 ```
+- `support_wechat` 由 `PLAN2_SUPPORT_WECHAT` 配置驱动（默认空串）；配置后，买家页提货提交报错以及 `needs_manual_review`（含 `buyer_notice`）会直接引导买家添加该客服微信并提供一键复制，与内部运营 `promo.public_support_wechat` 隔离。
 - 只读透传元数据：`PublicCodeResponse` 额外透传 `fulfillment_flow`（`google_ultra_slot | generic_slot | exclusive_admin | direct_account`）与 `delivery_format`（`slot_invite | store_email | email_pass | invite_link | adobe_3field | api_relay | voucher`），完全向后兼容原有全部字段；`fulfillment.eta_text` 优先取 SKU 元数据中的 `eta_text`（`google_ultra_slot` 与 `exclusive_admin` 保留读取后台动态 SLA 配置的覆盖行为）。
 - 独享整组已出货时，`delivery` 与 `warranty` 结构：
 ```json
@@ -395,7 +397,7 @@
 - `POST /api/v1/admin/codes/{code}/poll`：立即查一次 Canboso 订单状态。上游终止的订单转待人工，保留订单号和采购记录，退款以钱包入账为准。
 - `POST /api/v1/admin/codes/{code}/revoke`：请求 `{ "reason": "买家退款", "force": false }`，作废兑换码并返回最新 `AdminCodeDetail`。已完成的单返回 `409 CANNOT_REVOKE_COMPLETED`；若已存在活跃（未取消）上游单且 `force=false`，默认返回 `409 UPSTREAM_ORDER_ACTIVE` 防误废，核实上游退款或确认需本地强制作废时传 `"force": true`。
 - `POST /api/v1/admin/codes/{code}/reset-unused`：请求 `{ "note": "" }`（`note` 最长 200 字符），仅允许将尚未生成上游单号的预检失败单（如余额不足、缺货、超限价）退回 `unused` 状态，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 CONCURRENT_IN_PROGRESS`、`409 UPSTREAM_ORDER_EXISTS`、`409 RESET_NOT_AVAILABLE`。
-- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（可选更换收件邮箱，格式非法返回 `422 INVALID_EMAIL`）。对尚无上游单号的订单默认复用已落库 `Idempotency-Key`；16688 共享车位在 OpenAPI 暂停降级时须核实并传入一致的 `merchant_verified_recipient_email`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
+- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254，已废弃仅保留兼容，不再强制校验）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（可选更换收件邮箱，格式非法返回 `422 INVALID_EMAIL`）。对尚无上游单号的订单默认复用已落库 `Idempotency-Key`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
 - `POST /api/v1/admin/codes/{code}/upstream-refund`：请求 `{ "upstream_refund_usd": 13.47, "note": "" }`（`upstream_refund_usd >= 0`，`note` 最长 300 字符），为已有关联上游采购单号的记录登记上游实退金额（USD）以核算净损耗，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 NO_UPSTREAM_ORDER`。
 - `POST /api/v1/admin/codes/{code}/warranty-ack`：请求 `{ "note": "已发Canboso管理员" }`，将独享保修状态标记为 `registered_upstream`，返回最新 `AdminCodeDetail`。
 - `POST /api/v1/admin/codes/{code}/exclusive-activated`：请求 `{ "activated": true, "note": "" }`（`note` 最长 200 字符），仅适用于独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`），维护 `fulfillment.exclusive_activated_at` 进组生效标记，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 WARRANTY_NOT_APPLICABLE`、`409 WARRANTY_NOT_ALLOWED`。

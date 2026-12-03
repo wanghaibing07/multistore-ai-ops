@@ -137,6 +137,7 @@ class PublicCodeResponse(BaseModel):
     fulfillment: dict[str, Any]
     buyer_notice: Optional[str]
     support_hint: str
+    support_wechat: str = ""
     created_at: str
     updated_at: str
 

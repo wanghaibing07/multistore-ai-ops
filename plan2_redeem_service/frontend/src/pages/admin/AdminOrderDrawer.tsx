@@ -151,7 +151,6 @@ export function AdminOrderDrawer({
   const [newBuyerEmail, setNewBuyerEmail] = useState("");
   const [retryNote, setRetryNote] = useState("");
   const [merchantVerifiedOrderNo, setMerchantVerifiedOrderNo] = useState("");
-  const [merchantVerifiedRecipientEmail, setMerchantVerifiedRecipientEmail] = useState("");
   const [retryConfirmOpen, setRetryConfirmOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [resetNote, setResetNote] = useState("");
@@ -198,7 +197,6 @@ export function AdminOrderDrawer({
     setNewBuyerEmail("");
     setRetryNote("");
     setMerchantVerifiedOrderNo("");
-    setMerchantVerifiedRecipientEmail("");
     setRetryConfirmOpen(false);
     setResetNote("");
     setResetConfirmOpen(false);
@@ -407,14 +405,13 @@ export function AdminOrderDrawer({
   };
 
   const handleRetryConfirm = async () => {
-    if (retrying || !canRetry || !retryRecipientReady || detail?.code !== code) return;
+    if (retrying || !canRetry || !newBuyerEmailReady || detail?.code !== code) return;
     setRetrying(true);
     try {
       const updated = await retryAdminCode(token, code, {
         override_price_limit: overridePriceLimit,
         note: retryNote.trim() || undefined,
         merchant_verified_order_no: merchantVerifiedOrderNo.trim() || undefined,
-        merchant_verified_recipient_email: needsRecipientConfirmation ? verifiedRecipient : undefined,
         force_new_order: effectiveForceNewOrder || undefined,
         new_buyer_email:
           canEditNewBuyerEmail && newBuyerEmailValidation?.valid
@@ -428,7 +425,6 @@ export function AdminOrderDrawer({
       setNewBuyerEmail("");
       setRetryNote("");
       setMerchantVerifiedOrderNo("");
-      setMerchantVerifiedRecipientEmail("");
       onMutated();
       if (updated.upstream_order_code) {
         pushToast("已取得上游订单号", "success");
@@ -436,11 +432,6 @@ export function AdminOrderDrawer({
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
-        return;
-      }
-      if (caught instanceof ApiError && caught.errorCode === "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED") {
-        setRetryConfirmOpen(false);
-        pushToast(caught.message, "error");
         return;
       }
       void loadDetail();
@@ -583,10 +574,6 @@ export function AdminOrderDrawer({
   const newBuyerEmailValidation =
     canEditNewBuyerEmail && trimmedNewBuyerEmail ? validateGmailInput(trimmedNewBuyerEmail) : null;
   const newBuyerEmailReady = !newBuyerEmailValidation || newBuyerEmailValidation.valid;
-  const needsRecipientConfirmation = detail?.channel === "16688" && detail.product_type === "slot";
-  const verifiedRecipient = merchantVerifiedRecipientEmail.trim();
-  const retryRecipientReady =
-    newBuyerEmailReady && (!needsRecipientConfirmation || Boolean(verifiedRecipient));
   const showActiveUpstreamGuard = Boolean(
     detail &&
       detail.status === "needs_manual_review" &&
@@ -1304,7 +1291,7 @@ export function AdminOrderDrawer({
                         className="inset-panel stack-sm"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          if (retryRecipientReady) setRetryConfirmOpen(true);
+                          if (newBuyerEmailReady) setRetryConfirmOpen(true);
                         }}
                       >
                         <strong style={{ fontSize: 13.5 }}>
@@ -1386,32 +1373,6 @@ export function AdminOrderDrawer({
                             <small>请先在 16688 商家后台确认该订单已付款、兑换码和商品相符，且没有退款或投诉。</small>
                           </label>
                         )}
-                        {needsRecipientConfirmation && (
-                          <div className="field-group">
-                            <label className="field-label" htmlFor={`${titleId}-retry-recipient`}>
-                              人工核对的收邀请邮箱（必填）
-                            </label>
-                            <input
-                              id={`${titleId}-retry-recipient`}
-                              name="merchant_verified_recipient_email"
-                              type="email"
-                              className="input mono"
-                              autoComplete="off"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              maxLength={254}
-                              required
-                              aria-describedby={`${titleId}-retry-recipient-hint`}
-                              value={merchantVerifiedRecipientEmail}
-                              onChange={(event) => setMerchantVerifiedRecipientEmail(event.target.value)}
-                            />
-                            <small id={`${titleId}-retry-recipient-hint`} className="field-hint">
-                              {canEditNewBuyerEmail && trimmedNewBuyerEmail
-                                ? "请填入与上方「新买家邮箱」完全一致的收邀请邮箱完成人工二次核对。"
-                                : "请先向买家核对实际收邀请的完整邮箱，再手动填入，须与本次目标收件邮箱一致。"}
-                            </small>
-                          </div>
-                        )}
                         <label className={`check-card ${overridePriceLimit ? "is-checked" : ""}`}>
                           <input
                             type="checkbox"
@@ -1435,7 +1396,7 @@ export function AdminOrderDrawer({
                         <button
                           type="submit"
                           className="btn btn-warm btn-block"
-                          disabled={!retryRecipientReady || retrying}
+                          disabled={!newBuyerEmailReady || retrying}
                         >
                           <CastoriceIcon name="retry" size={17} />
                           <span>
@@ -1635,9 +1596,6 @@ export function AdminOrderDrawer({
         )}
         {merchantVerifiedOrderNo.trim() && (
           <p>确认你已在 16688 商家后台核验订单 <strong className="mono">{merchantVerifiedOrderNo.trim()}</strong>。</p>
-        )}
-        {needsRecipientConfirmation && (
-          <p>确认你已向买家核对收邀请邮箱 <strong className="mono">{verifiedRecipient}</strong>。</p>
         )}
       </ConfirmDialog>
 

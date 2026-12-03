@@ -399,7 +399,7 @@ def test_16688_admin_retry_reports_price_guard_after_verified_redemption(compone
         row = app.state.ledger.get_code(code)
         assert row["idempotency_key"] and row["request_payload_json"]
         retry = c.post(f"/api/v1/admin/codes/{code}/retry", headers=ADMIN, json={
-            "note": "再次检查", "merchant_verified_recipient_email": "a@gmail.com",
+            "note": "再次检查",
         })
         assert retry.status_code == 503 and retry.json()["error_code"] == "PRICE_LIMIT_EXCEEDED"
         assert "admin_retry_failed:PRICE_LIMIT_EXCEEDED" in [event["reason"] for event in app.state.ledger.audit(code)]
@@ -653,18 +653,15 @@ def test_16688_paused_admin_retry_can_bind_merchant_verified_order_and_reuse_key
         assert ledger.transition(code, "needs_manual_review", "16688_unavailable", allowed=("purchasing",))
         monkeypatch.setattr(channel, "verify_order", raise_16688_paused)
         endpoint = f"/api/v1/admin/codes/{code}/retry"
-        recipient = {"merchant_verified_recipient_email": email}
-        assert c.post(endpoint, headers=ADMIN, json={}).json()["error_code"] == "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED"
-        assert c.post(endpoint, headers=ADMIN, json={"merchant_verified_recipient_email": "other@example.com"}).status_code == 422
-        assert c.post(endpoint, headers=ADMIN, json=recipient).json()["error_code"] == "CHANNEL16688_OPENAPI_PAUSED"
+        assert c.post(endpoint, headers=ADMIN, json={}).json()["error_code"] == "CHANNEL16688_OPENAPI_PAUSED"
         assert len(mailer.sent) == 1
         assert not canboso.orders
         original = ledger.get_code(code)
         assert ledger.bind_code_external_order(code, "merchant-123") == "bound"
-        assert c.post(endpoint, headers=ADMIN, json={**recipient, "merchant_verified_order_no": "wrong-123"}).status_code == 409
+        assert c.post(endpoint, headers=ADMIN, json={"merchant_verified_order_no": "wrong-123"}).status_code == 409
 
         monkeypatch.setattr(channel, "verify_order", lambda *_: {"ok": False, "error": "ORDER_NOT_ELIGIBLE"})
-        payload = {**recipient, "merchant_verified_order_no": "merchant-123"}
+        payload = {"merchant_verified_order_no": "merchant-123"}
         assert c.post(endpoint, headers=ADMIN, json=payload).status_code == 409
         assert not canboso.orders
 
@@ -3477,4 +3474,29 @@ def test_ldxp_channel_end_to_end_and_isolation(components, monkeypatch):
         recon_tb = c.get("/api/v1/admin/reconciliation-export", headers=ADMIN, params={"channel": "taobao"})
         assert recon_tb.status_code == 200
         assert recon_tb.json()["count"] == 0
+
+
+def test_public_support_wechat_surfaces_in_manual_review_and_degrades_when_empty(components):
+    app, _, canboso, _, _ = components
+    with client(app) as c:
+        code_empty, = issue_16688_batch(c)
+        canboso.products["6ac26aaeec73a42d6430a837"]["price"]["amount"] = 99
+        resp_empty = c.post(
+            f"/api/v1/public/codes/{code_empty}/redeem",
+            json={"buyer_email": "empty.wx@gmail.com", "preflight_confirmed": True},
+        )
+        assert resp_empty.status_code == 200
+        body_empty = resp_empty.json()
+        assert body_empty["status"] == "needs_manual_review"
+        assert body_empty["support_wechat"] == ""
+        assert body_empty["buyer_notice"] == "订单正在人工处理，请带兑换码联系客服。"
+
+        app.state.settings.support_wechat = "  support_demo_wx  "
+        view_configured = c.get(f"/api/v1/public/codes/{code_empty}")
+        assert view_configured.status_code == 200
+        body_configured = view_configured.json()
+        assert body_configured["status"] == "needs_manual_review"
+        assert body_configured["support_wechat"] == "support_demo_wx"
+        assert "support_demo_wx" in body_configured["buyer_notice"]
+        assert "人工处理" in body_configured["buyer_notice"]
 

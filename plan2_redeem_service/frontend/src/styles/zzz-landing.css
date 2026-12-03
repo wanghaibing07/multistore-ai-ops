@@ -807,6 +807,239 @@
   border-radius: 8px;
 }
 
+@keyframes payment-confirm-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.buyer-page dialog.native-dialog.payment-confirm-dialog {
+  width: min(540px, calc(100vw - 28px));
+  border-radius: 20px;
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(250, 245, 255, 0.97) 58%,
+    rgba(255, 244, 251, 0.97) 100%
+  );
+  border: 1px solid rgba(168, 85, 247, 0.28);
+  box-shadow:
+    0 28px 64px rgba(36, 18, 68, 0.30),
+    0 6px 20px rgba(147, 51, 234, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  color: #1e182b;
+  overflow: hidden;
+}
+
+.buyer-page dialog.native-dialog.payment-confirm-dialog[open] {
+  animation: payment-confirm-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.buyer-page dialog.native-dialog.payment-confirm-dialog::backdrop {
+  background: rgba(20, 14, 34, 0.58);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+}
+
+.buyer-page .payment-confirm-accent-bar {
+  height: 4px;
+  width: 100%;
+  background: linear-gradient(96deg, #a855f7 0%, #c946df 52%, #ec4899 100%);
+}
+
+.buyer-page .payment-confirm-body {
+  padding: 20px 22px 22px;
+  gap: 14px;
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+}
+
+.buyer-page .payment-confirm-header {
+  align-items: center;
+}
+
+.buyer-page .payment-confirm-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.buyer-page .payment-confirm-badge-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(
+    145deg,
+    rgba(243, 232, 255, 0.96) 0%,
+    rgba(252, 231, 243, 0.94) 100%
+  );
+  border: 1px solid rgba(168, 85, 247, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.buyer-page .payment-confirm-heading-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.buyer-page .payment-confirm-eyebrow {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #9333ea;
+}
+
+.buyer-page .payment-confirm-title {
+  font-size: 17px;
+  line-height: 1.3;
+  color: #1e182b;
+}
+
+.buyer-page .payment-confirm-close {
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(138, 102, 196, 0.24);
+  background: rgba(255, 255, 255, 0.90);
+  border-radius: 10px;
+}
+
+.buyer-page .payment-confirm-close:hover:not(:disabled) {
+  background: rgba(243, 232, 255, 0.92);
+  border-color: rgba(168, 85, 247, 0.36);
+}
+
+.buyer-page .payment-confirm-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: #3a3150;
+}
+
+.buyer-page .payment-confirm-visual {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(248, 244, 255, 0.82);
+  border: 1px solid rgba(138, 102, 196, 0.20);
+}
+
+.buyer-page .payment-confirm-visual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.buyer-page .payment-confirm-visual-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #3a3150;
+}
+
+.buyer-page .payment-confirm-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--up-bg);
+  border: 1px solid var(--up-border);
+  color: var(--up);
+}
+
+.buyer-page .payment-confirm-ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7e22ce;
+  text-decoration: none;
+  background: rgba(168, 85, 247, 0.10);
+  border: 1px solid rgba(147, 51, 234, 0.24);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+}
+
+.buyer-page .payment-confirm-ext-link:hover {
+  background: rgba(168, 85, 247, 0.18);
+  border-color: rgba(147, 51, 234, 0.42);
+  color: #6b21a8;
+}
+
+.buyer-page .payment-confirm-image-stage {
+  border-radius: 10px;
+  border: 1px solid rgba(110, 82, 156, 0.16);
+  background: #ffffff;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.buyer-page .payment-confirm-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 295px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.buyer-page .payment-confirm-tip {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(255, 249, 224, 0.88);
+  border: 1px solid rgba(217, 119, 6, 0.24);
+  color: #78350f;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.buyer-page .payment-confirm-actions {
+  padding-top: 2px;
+  gap: 10px;
+}
+
+.buyer-page .payment-confirm-cancel {
+  background: rgba(255, 255, 255, 0.90);
+  border: 1px solid rgba(138, 102, 196, 0.28);
+  color: #3a3150;
+}
+
+.buyer-page .payment-confirm-cancel:hover:not(:disabled) {
+  background: rgba(248, 244, 255, 0.98);
+  border-color: rgba(168, 85, 247, 0.44);
+  color: #1e182b;
+}
+
+.buyer-page .payment-confirm-submit {
+  min-height: 40px;
+  padding-inline: 18px;
+}
+
 .buyer-page .btn-primary {
   background: linear-gradient(108deg, #a855f7 0%, #c946df 50%, #ec4899 100%);
   color: #ffffff;
@@ -1660,6 +1893,90 @@ html[data-vt-fallback] .redeem-card-morph {
     padding: 16px;
     gap: 12px;
   }
+
+  .buyer-page .payment-confirm-body {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .buyer-page .payment-confirm-title {
+    font-size: 15.5px;
+  }
+
+  .buyer-page .payment-confirm-img {
+    max-height: 210px;
+  }
+
+  .buyer-page .payment-confirm-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .buyer-page .payment-confirm-actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+.buyer-page .support-wechat-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(167, 139, 250, 0.14), rgba(244, 184, 214, 0.14));
+  border: 1px solid rgba(167, 139, 250, 0.34);
+}
+
+.buyer-page .support-wechat-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.buyer-page .support-wechat-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-2);
+  letter-spacing: 0.02em;
+}
+
+.buyer-page .support-wechat-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink-1);
+  word-break: break-all;
+}
+
+.buyer-page .support-wechat-tip {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
+.buyer-page .support-wechat-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(190, 24, 93, 0.22);
+  font-size: 13px;
+}
+
+@media (max-width: 560px) {
+  .buyer-page .support-wechat-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .buyer-page .support-wechat-card .btn {
+    width: 100%;
+    justify-content: center;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1688,7 +2005,8 @@ html[data-vt-fallback] .redeem-card-morph {
   .chibi-sticker.is-spring-in,
   .chibi-sticker.is-wiggling .chibi-sticker-img,
   .badge-shimmer::after,
-  .zzz-submit-btn.is-bursting::after {
+  .zzz-submit-btn.is-bursting::after,
+  .buyer-page dialog.native-dialog.payment-confirm-dialog[open] {
     animation: none !important;
   }
 

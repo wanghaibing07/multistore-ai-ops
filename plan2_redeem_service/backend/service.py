@@ -1012,10 +1012,6 @@ class Service:
                 target_email = str(orig_payload.get("customer_email") or row.get("buyer_email") or "").strip().lower() or None
                 if force_new_order and not is_valid_email(target_email or ""):
                     return self.admin_detail(row), "INVALID_EMAIL"
-        if row["channel"] == "16688" and sku["product_type"] == "slot":
-            recipient = merchant_verified_recipient_email.strip().lower()
-            if not recipient or recipient != target_email:
-                return self.admin_detail(row), "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED"
         try:
             ok, reason, cost = self.upstream_preflight(sku, override)
             error_message = self._preflight_error_message(reason, sku, cost)
@@ -2558,7 +2554,15 @@ class Service:
         if sku["product_type"] == "slot":
             delivery = None
         elapsed = self._elapsed_minutes(row)
-        notice = "订单正在人工处理，请带兑换码联系客服。" if row["status"] == "needs_manual_review" else None
+        support_wechat = (self.settings.support_wechat or "").strip()
+        if row["status"] == "needs_manual_review":
+            notice = (
+                f"订单提交遇到异常，需要人工处理。请加微信 {support_wechat}，发送兑换码让我帮你处理。"
+                if support_wechat
+                else "订单正在人工处理，请带兑换码联系客服。"
+            )
+        else:
+            notice = None
         display_email = (
             normalize_display_email(row.get("buyer_email"))
             or (warranty.get("admin_email_masked") if warranty else None)
@@ -2572,7 +2576,11 @@ class Service:
             delivery = None
             warranty = None
             elapsed = None
-            notice = "这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要帮助时请带 16688 订单号联系客服。"
+            notice = (
+                f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要人工处理请加微信 {support_wechat} 并附上 16688 订单号。"
+                if support_wechat
+                else "这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要帮助时请带 16688 订单号联系客服。"
+            )
         elif row["channel"] == "16688" and sku["product_type"] == "slot" and display_email:
             local, domain = display_email.rsplit("@", 1)
             display_email = f"{local[:1]}***@{domain}"
@@ -2642,6 +2650,7 @@ class Service:
             },
             "buyer_notice": notice,
             "support_hint": self.settings.support_contact_hint,
+            "support_wechat": support_wechat,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
