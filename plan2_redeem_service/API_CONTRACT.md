@@ -14,12 +14,13 @@
 
 ## 2. 业务常量与枚举
 
-### 2.1 SKU 定义 (`sku_key`，共 23 个)
+### 2.1 SKU 定义 (`sku_key`，共 24 个)
 
 | `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
 |---|---|---|---|---|---|---|---:|---:|---:|---|
 | `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot` | `google_ultra_slot` | `slot_invite` | `6ac26aaeec73a42d6430a837` | — | `$13.47` | `$16.00` | `true` |
 | `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `google_ultra_slot` | `slot_invite` | `6aa13981fcf511ee841365b2` | — | `$17.02` | `$20.00` | `true` |
+| `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `slot` | `google_ultra_slot` | `slot_invite` | `6b1103e116018071fe89a263` | — | `$49.38` | `$55.00` | `false` |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6ae03419c0080f9e15f695a8` | — | `$67.50` | `$72.00` | `false` |
 | `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `account` | `exclusive_admin` | `store_email` | `6acc3a4a9c22979a68b4be08` | — | `$134.21` | `$142.00` | `false` |
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | `false` |
@@ -43,7 +44,7 @@
 | `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51740675d4138eb8764a5` | — | `$10.25` | `$12.20` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
-  1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random`）：Google 家庭组共享车位拉人链路，买家填收邀请邮箱并确认后进入 `waiting_fulfillment`；仅该类 SKU 的 `retention_upgrade_eligible=true`，可进入老客拼车升独享名单。
+  1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
   2. `generic_slot`（`gpt_business_slot_1m` / `adobe_cc_slot_1m`）：非 Google 的通用邮箱邀请席位链路，接受任意合法域名邮箱（不限 `@gmail.com`），提交后进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
   3. `exclusive_admin`（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）：Google Ultra 独享整组（发商店邮箱 + 保修登记 + 可选进组生效标记）。
   4. `direct_account`（其余 17 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步配号如 `gpt_pro_100` 先进入 `waiting_fulfillment` 轮询）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
@@ -433,7 +434,7 @@
   - `aopic=2`（付款推送含明细）/ `aopic=2097152`（简化付款推送，自动调用 `TradeInfo` 反查）：仅处理 `Status=WAIT_SELLER_SEND_GOODS`；严格按已启用 SKU 映射匹配（优先级 `outer_sku_id > sku_id > num_iid+sku_props_contains > outer_iid > sku_props_contains > num_iid`，未命中商品安全忽略，单子单数量超过 50 暂停并告警）。按 `delivery_key = "{tid}:{oid}:{seq}"` 原子幂等签发兑换码，合并同单所有命中子单执行 `CreateOrderResult` -> `LogisticsDummySend` -> 可选 `SendTbAppCard` / `WwMsg/Send`。若订单已存在原生卡密库绑定记录或外部绑定码，自动跳过重复发码（`already_bound_external`）。自动发货成功**不发邮件**，失败或部分失败才告警。
   - `aopic=256`（申请退款）/ `aopic=65536`（退款成功）：按 `Oid` 精确匹配（避免多子单混合订单跨子单误伤）；`unused` 码自动作废且不发邮件，已使用/履约中/已完成码（或未开启自动作废时）不作废并发送人工核对告警邮件。
   - `aopic=32768`（撤销退款/退款关闭）：仅当开启 `PLAN2_AGISO_AUTO_RESTORE_ON_REFUND_CLOSE`、该子单未发生 `aopic=65536` 退款成功、兑换码从未提交提货/无上游单号、且最近一次作废确由同订单/同退款单 `aopic=256` 自动触发（`last_error_code=REFUNDED`）时，安全恢复为 `unused` 并恢复 `agiso_deliveries` 状态；其余人工作废或异常情况不自动恢复并发送人工核对告警邮件。
-  - `aopic=2048`（阿奇索卡密池自动发货成功）：`PLAN2_CODE_RE` 由全部 23 个 SKU 的 `code_prefix`（含 `CNVA`/`GPTB`/`ADBA`/`ADBS`/`CL10`/`CL50`/`CL1H`/`CL2H`/`EL13`/`EL30`/`EL1M`）与历史兼容前缀动态编译生成，从已发卡密中提取兑换码并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；自动发货指引文案严格按各 SKU 的 `agiso_guide_key` 独立分流（防止 `generic_slot` 或新直发品类混入 Google 家庭组/ChatGPT/Gmail 串台词，ElevenLabs 文案明确标注通过 Vibi.Pro 兑换激活）。发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
+  - `aopic=2048`（阿奇索卡密池自动发货成功）：`PLAN2_CODE_RE` 由全部 24 个 SKU 的 `code_prefix`（含 `U20F`/`CNVA`/`GPTB`/`ADBA`/`ADBS`/`CL10`/`CL50`/`CL1H`/`CL2H`/`EL13`/`EL30`/`EL1M`）与历史兼容前缀动态编译生成，从已发卡密中提取兑换码并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；自动发货指引文案严格按各 SKU 的 `agiso_guide_key` 独立分流（含 `ultra_exclusive_slot` 专用模板 `google_ultra_antigravity_slot`，防止 `generic_slot` 或新直发品类混入 Google 家庭组/ChatGPT/Gmail 串台词，ElevenLabs 文案明确标注通过 Vibi.Pro 兑换激活，且所有买家可见模板严禁出现“上游”“$5”或供应商名称）。发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
 
 ### 6.2 阿奇索集成状态（管理员鉴权）
 `GET /api/v1/admin/agiso/status`
@@ -617,12 +618,12 @@
   - `promo`: 仅内部运营使用的配置 `{ "public_shop_url", "public_support_wechat", "exclusive_promo_price_cny", "referral_reward_cny", "renewal_discount_cny" }`（由 `PLAN2_PUBLIC_SHOP_URL`、`PLAN2_PUBLIC_SUPPORT_WECHAT`、`PLAN2_EXCLUSIVE_PROMO_PRICE_CNY`、`PLAN2_REFERRAL_REWARD_CNY`、`PLAN2_RENEWAL_DISCOUNT_CNY` 驱动；店铺链接仅接受 `http://`/`https://`，否则置空；置空 `public_shop_url` 或 `public_support_wechat` 时，话术与提醒邮件自动省略对应行）。
   - `summary`: `{ "exclusive_completed_count", "exclusive_due_soon_count", "shared_upgrade_count", "reminders_sent_count" }`
   - `exclusive_renewals`: 已完成的独享整组（`ultra_exclusive_admin` 按 `completed_at + 30 天`、`ultra_exclusive_admin_2m` 按 `completed_at + 60 天`）列表，按最早到期升序排列，含 `code`、`buyer_email`、`buyer_email_masked`、`channel`、`goods_no`、`completed_at`、`expires_at`、`days_remaining`、`due_soon`（`<= 5` 天）、`reminder_sent`（`notification_keys` 键 `retention:renewal:{code}`）与可直接复制的 `copy_text`。
-  - `shared_upgrade_targets`: 严格按 SKU 元数据 `retention_upgrade_eligible == true` 筛选（仅 `ultra_shared_slot` / `ultra_shared_slot_random`，绝不包含 `gpt_business_slot_1m` / `adobe_cc_slot_1m` 等 `generic_slot` SKU），按小写 `buyer_email` 去重，自动排除已有已完成独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）订单的邮箱，按最近 `completed_at` 降序排列，含 `latest_code`、`buyer_email`、`buyer_email_masked`、`order_count`、`channel`、`last_completed_at`、`reminder_sent`（键 `retention:upgrade:{latest_code}`）与 `copy_text`。
+  - `shared_upgrade_targets`: 严格按 SKU 元数据 `retention_upgrade_eligible == true` 筛选（仅 `ultra_shared_slot` / `ultra_shared_slot_random`，绝不包含 `ultra_exclusive_slot` 或 `gpt_business_slot_1m` / `adobe_cc_slot_1m` 等 `generic_slot` SKU），按小写 `buyer_email` 去重，自动排除已有已完成独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）订单的邮箱，按最近 `completed_at` 降序排列，含 `latest_code`、`buyer_email`、`buyer_email_masked`、`order_count`、`channel`、`last_completed_at`、`reminder_sent`（键 `retention:upgrade:{latest_code}`）与 `copy_text`。
 
 ### 8.2 手动确认发送单条老客提醒邮件
 `POST /api/v1/admin/retention/send-reminder`
 - 请求体：`{ "code": "U20E-XXXX-YYYY", "kind": "renewal" | "upgrade", "force": false }`
 - 仅人工显式触发，绝不自动群发；通过 `notification_keys`（`retention:{kind}:{code}`）幂等去重（`force=true` 可强制重发）。
-- 类型强校验：`kind="upgrade"` 仅允许 `retention_upgrade_eligible == true` 的已完成订单，`kind="renewal"` 仅允许 `exclusive_admin` 已完成订单；其余 SKU（含 `generic_slot` 与 `direct_account`）一律返回 `409 RETENTION_KIND_MISMATCH`。
+- 类型强校验：`kind="upgrade"` 仅允许 `retention_upgrade_eligible == true` 的已完成订单，`kind="renewal"` 仅允许 `exclusive_admin` 已完成订单；其余 SKU（含 `ultra_exclusive_slot`、`generic_slot` 与 `direct_account`）一律返回 `409 RETENTION_KIND_MISMATCH`。
 - `dry_run` 模式下模拟记录到 `Mailer.sent` 而不连接真实 SMTP（返回 `status="simulated"`, `simulated=true`）；`live` 模式下未配置 SMTP 返回 `503 SMTP_NOT_CONFIGURED`，发信异常返回 `503 SMTP_ERROR`（不抛 500）。
 - 已发送且未传 `force=true` 返回 `200 OK`（`status="already_sent"`, `already_sent=true`）；成功发送后记录 `audit_events`。

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from backend.agiso import (
     ADOBE_ACCOUNT_DELIVERY_GUIDE,
     ADOBE_SLOT_DELIVERY_GUIDE,
+    AGISO_GUIDE_TEMPLATES,
     CANVA_INVITE_DELIVERY_GUIDE,
     CAPCUT_DIRECT_DELIVERY_GUIDE,
     CLAUDE_API_VIP2_DELIVERY_GUIDE,
@@ -724,10 +725,23 @@ def test_ultra_exclusive_slot_catalog_isolation_and_flow(components):
         sku_key="ultra_exclusive_slot",
     )
     assert SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE in guide_msg
-    for token in ("Antigravity", "VEO3 / Google Flow", "38 元/次", "$5", "24 小时内修复"):
+    for token in (
+        "100% 独享完整 Family x20 Ultra 额度",
+        "仅限 Antigravity（反重力）使用",
+        "严禁使用 VEO3 / Google Flow",
+        "质保 30 天",
+        "24 小时内修复",
+        "无法修复则退款",
+        "38 元/次",
+        "主号邀请次数上限",
+    ):
         assert token in guide_msg
-    for bad in ("49.9 元", "0 积分", "虚拟发货"):
+    for bad in ("49.9 元", "0 积分", "虚拟发货", "上游", "$5", "Canboso", "canboso"):
         assert bad not in guide_msg
+    for guide_key, tpl in AGISO_GUIDE_TEMPLATES.items():
+        combined_guide = f"{tpl['link_label']}\n{tpl['section_title']}\n{tpl['guide']}"
+        for secret_word in ("上游", "$5", "Canboso", "canboso"):
+            assert secret_word not in combined_guide, f"{guide_key} leaked {secret_word}"
 
     with TestClient(app) as client:
         code = _issue(client, "ultra_exclusive_slot", channel="ldxp")

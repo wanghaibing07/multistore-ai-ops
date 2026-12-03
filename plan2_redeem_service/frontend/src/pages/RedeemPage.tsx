@@ -1209,10 +1209,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       {isAntigravityExclusiveSlot ? (
                         <>
                           <strong>已知晓 Antigravity 专用规则、换绑费用与退换说明</strong>：
-                          本席位 <strong>100% 独享整组 Ultra x20 配额（不共享）</strong>，但
-                          <strong>仅限 Antigravity（反重力）使用，请勿启动 VEO3 / Google Flow 视频生成</strong>
-                          （系统检测到启动将被移出家庭组且无质保不退款）；提交后一般 3-7 小时发邀请（最晚 24 小时），个人 Gmail 异常或受限需换绑其他合规邮箱时支持费{" "}
-                          <strong>38 元/次（按上游 $5 换绑成本）</strong>，若主号触发邀请上限无法再换绑则无法质保或退款。
+                          本席位 <strong>100% 独享完整 Family x20 Ultra 额度（不与其他买家共享额度）</strong>，但
+                          <strong>仅限 Antigravity（反重力）使用，严禁使用 VEO3 / Google Flow</strong>
+                          （一旦系统检测到违规使用将直接移除席位且不予质保或退款）；提交后一般 3-7 小时发邀请（最晚 24 小时），个人 Gmail 自身异常可换绑其他符合条件的 Gmail 时收取换绑服务费{" "}
+                          <strong>38 元/次</strong>，若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于自身账号原因不予质保或退款。
                         </>
                       ) : isRandomCreditSlot ? (
                         <>
@@ -1239,8 +1239,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <li>
                       {isAntigravityExclusiveSlot ? (
                         <>
-                          <strong>100% 独享整组配额 · 30 天质保</strong>：独享整组 x20 Ultra 满血配额（不与他人共享）；因店铺/上游原因丢失会员，自报错起{" "}
-                          <strong>24 小时内修复</strong>，超 24 小时无法修复则退款。
+                          <strong>100% 独享完整额度 · 30 天质保</strong>：100% 独享完整 Family x20 Ultra 额度（不与其他买家共享额度）；如因店铺原因导致 Ultra 席位丢失，报障后{" "}
+                          <strong>24 小时内修复</strong>，超过 24 小时无法修复则退款。
                         </>
                       ) : (
                         <>
@@ -1251,8 +1251,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <li>
                       {isAntigravityExclusiveSlot ? (
                         <>
-                          <strong>仅限 Antigravity（反重力）专用</strong>：请勿打开或使用{" "}
-                          <strong>VEO3 / Google Flow</strong> 视频生成功能；若系统检测到启动将被移出家庭组，且无法享受质保与退款。
+                          <strong>仅限 Antigravity（反重力）使用</strong>：严禁使用{" "}
+                          <strong>VEO3 / Google Flow</strong>；一旦系统检测到违规使用将直接移除席位，且不予质保或退款。
                         </>
                       ) : isRandomCreditSlot ? (
                         <>
@@ -1268,8 +1268,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <li>
                       {isAntigravityExclusiveSlot ? (
                         <>
-                          个人 Gmail 出现异常、受 12 个月限制或填错邮箱等个人原因：能换其他合规 Gmail 解决的收支持费{" "}
-                          <strong>38 元/次（上游 $5/次）</strong>；若因更换过多导致主号触发 Google 邀请上限而无法再换绑，属个人邮箱原因无法质保或退款。
+                          买家 Gmail 自身异常、受 12 个月限制或填错邮箱等自身账号原因：可换绑其他符合条件的 Gmail 时，收取换绑服务费{" "}
+                          <strong>38 元/次</strong>；若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于买家自身账号原因，不予质保或退款。
                         </>
                       ) : (
                         <>
@@ -1290,7 +1290,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     helperText="邀请将发往你下面填写的这个邮箱（不是店家提供的成品号），提交前请逐字核对拼写。"
                     warningText={
                       isAntigravityExclusiveSlot
-                        ? "请填稳定且未受限的自用 Gmail！个人邮箱异常换绑需收 38 元/次（上游 $5），主号达邀请上限后将无法继续换绑。"
+                        ? "请填稳定且未受限的自用 Gmail！个人邮箱自身异常换绑需收取换绑服务费 38 元/次，若因频繁换绑触发主号邀请次数上限将无法继续换绑。"
                         : "别填错邮箱！提交就占名额，换邮箱需补 49.9 元手续费。"
                     }
                   />
@@ -1460,8 +1460,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       </button>{" "}
                       {isAntigravityExclusiveSlot ? (
                         <>
-                          提示「12 个月内家庭组限制」或个人邮箱异常：可按{" "}
-                          <strong>38 元/次（上游 $5）</strong>换绑其他合规 Gmail；若主号因频繁换绑触发 Google 邀请上限则无法质保或退款。
+                          提示「12 个月内家庭组限制」或个人邮箱自身异常：可换绑其他符合条件的 Gmail 时收取换绑服务费{" "}
+                          <strong>38 元/次</strong>；若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于买家自身账号原因，不予质保或退款。
                         </>
                       ) : (
                         <>
@@ -1472,7 +1472,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     </li>
                     {isAntigravityExclusiveSlot ? (
                       <li>
-                        <strong>温馨提示</strong>：加入后请仅在 <strong>Antigravity（反重力）</strong>中使用，切勿开启 VEO3 / Google Flow 视频生成，避免被系统移出家庭组导致失去质保。
+                        <strong>温馨提示</strong>：加入后仅限在 <strong>Antigravity（反重力）</strong>中使用，严禁使用 VEO3 / Google Flow，一旦系统检测到违规使用将直接移除席位且不予质保或退款。
                       </li>
                     ) : null}
                   </ol>

@@ -120,10 +120,10 @@ SLOT_RANDOM_DELIVERY_GUIDE = (
 
 SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE = (
     "【先看这里】\n"
-    "付款后即可点上方提货链接提交你自己的 Gmail，排队接收 Google 家庭组邀请（独享整组 Ultra x20 100% 满血配额，不与他人共享家庭配额）。\n"
+    "付款后即可点上方提货链接提交你自己的 Gmail，排队接收 Google 家庭组邀请（100% 独享完整 Family x20 Ultra 额度，不与其他买家共享额度）。\n"
     "\n"
     "【填邮箱前先查这 3 件事（都要满足）】\n"
-    "1. 先关掉 Google 付款资料：https://payments.google.com/gp/w/home/settings （避免接受邀请时提示地区不符）\n"
+    "1. 先关掉 Google 付款资料：https://payments.google.com/gp/w/home/settings （确保满足地区与付款资料要求，避免接受邀请时提示地区不符）\n"
     "2. 先退出原来的 Google 家庭组：https://g.co/yourfamily\n"
     "3. 这个 Gmail 最近 12 个月里没加过、没退过、也没被重拉过任何 Google 家庭组（Google 规定每 12 个月只能换 1 次家庭组）。\n"
     "\n"
@@ -131,9 +131,9 @@ SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE = (
     "提交 Gmail 后开始排队发邀请，一般 3-7 小时内发出，最晚 24 小时，没超过 24 小时不用催；随时点提货链接都能看进度，收到 Google 邮件点“接受邀请”即可生效。\n"
     "\n"
     "【使用边界与 30 天质保说明】\n"
-    "1. 本席位 100% 独享整组 Ultra x20 配额，仅限 Antigravity（反重力）使用；请勿启动或使用 VEO3 / Google Flow 视频生成，若上游检测到使用 VEO3 / Flow 将被移出家庭组且不予质保和退款。\n"
-    "2. 质保 30 天（1 个月）Ultra 会员：因店铺/上游原因导致会员丢失，自报错起 24 小时内修复；超过 24 小时无法修复则按约退款。\n"
-    "3. 若因个人 Gmail 异常/受限需要处理：能通过更换其他合规 Gmail 解决的，支持费 38 元/次（按上游 $5 换绑成本）；若因多次更换导致主号触发 Google 家庭组邀请限制而无法继续换绑，因原因出自个人邮箱，无法提供质保或退款。"
+    "1. 本席位 100% 独享完整 Family x20 Ultra 额度（不与其他买家共享额度），仅限 Antigravity（反重力）使用；严禁使用 VEO3 / Google Flow，一旦系统检测到违规使用将直接移除席位，且不予质保或退款。\n"
+    "2. 质保 30 天（1 个月）Ultra 会员：如因店铺原因导致 Ultra 席位丢失，报障后 24 小时内修复；超过 24 小时无法修复则退款。\n"
+    "3. 若因买家自身 Gmail 异常/受限需要处理：可换绑其他符合条件的 Gmail 时，收取换绑服务费 38 元/次；若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于买家自身账号原因，不予质保或退款。"
 )
 
 EXCLUSIVE_DELIVERY_GUIDE = (

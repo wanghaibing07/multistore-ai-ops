@@ -2,16 +2,17 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md)
 
-本文档是 `plan2_redeem_service` 全部 **23 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
+本文档是 `plan2_redeem_service` 全部 **24 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
 
-## 1. Plan 2 在售 23 SKU 矩阵
+## 1. Plan 2 在售 24 SKU 矩阵
 
-以下 23 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
+以下 24 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 
 | `sku_key` | 兑换码前缀 | 展示名称 | 履约链路 (`fulfillment_flow`) | 交付格式 (`delivery_format`) | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 (`eta_text`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
 | `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `google_ultra_slot` | `slot_invite` | `slot` | `6ac26aaeec73a42d6430a837` | 后台配置 | `$13.47` | `$16.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `google_ultra_slot` | `slot_invite` | `slot` | `6aa13981fcf511ee841365b2` | 后台配置 | `$17.02` | `$20.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
+| `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `google_ultra_slot` | `slot_invite` | `slot` | `6b1103e116018071fe89a263` | 后台配置 | `$49.38` | `$55.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin` | `store_email` | `account` | `6ae03419c0080f9e15f695a8` | 后台配置 | `$67.50` | `$72.00` | 秒发会员邮箱；提交管理员邮箱登记质保后一般 3-7 小时内完成确认，最晚 24 小时 |
 | `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `exclusive_admin` | `store_email` | `account` | `6acc3a4a9c22979a68b4be08` | 后台配置 | `$134.21` | `$142.00` | 秒发会员邮箱；提交管理员邮箱登记 60 天质保后一般 3-7 小时内完成确认，最晚 24 小时 |
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | 现货秒发，一般数秒内自动显示账号密码 |
@@ -36,7 +37,9 @@
 
 ### 四类履约链路与多格式交付边界
 
-- **`google_ultra_slot`（Google 家庭组共享车位，2 款）**：买家输入收邀请邮箱并确认后原子扣款；上游受理进入 `waiting_fulfillment`（后台每 20 分钟自动轮询，买家页可手动刷新）；超时 24 小时或上游终止转 `needs_manual_review`。**仅该类 SKU 的 `retention_upgrade_eligible=true`**，可纳入老客拼车升独享名单。
+- **`google_ultra_slot`（Google 家庭组席位，3 款：2 款共享车位 + 1 款 Antigravity 专用全额独享席位）**：买家输入自用 Gmail 并确认后原子扣款；上游受理进入 `waiting_fulfillment`（后台每 20 分钟自动轮询，买家页可手动刷新）；超时 24 小时或上游终止转 `needs_manual_review`。
+  - 共享车位（`ultra_shared_slot` / `ultra_shared_slot_random`）：`retention_upgrade_eligible=true`，可纳入老客拼车升独享名单；
+  - Antigravity 专用全额独享席位（`ultra_exclusive_slot`，前缀 `U20F`，`agiso_guide_key=google_ultra_antigravity_slot`）：`retention_upgrade_eligible=false`（不纳入老客拼车升独享名单，也不进入独享管理员续费名单）；买家端与发货文案须明确 **100% 独享完整 Family x20 Ultra 额度（不与其他买家共享额度）**、**仅限 Antigravity（反重力）使用、严禁使用 VEO3 / Google Flow（一旦系统检测到违规使用将直接移除席位且不予质保或退款）**、**质保 30 天（店铺原因丢失报障后 24 小时内修复，超过 24 小时无法修复则退款）**，以及**买家自身 Gmail 异常可换绑其他符合条件的 Gmail 时收取换绑服务费 38 元/次；若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于买家自身账号原因不予质保或退款**，且严禁在买家可见文案中出现“上游”“$5”等内部口径。
 - **`generic_slot`（通用邮箱邀请席位，2 款：`gpt_business_slot_1m`、`adobe_cc_slot_1m`）**：接受任意合法域名邮箱（不限 `@gmail.com`），提交后原子扣款进入 `waiting_fulfillment` 轮询直至 `completed`。`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 升独享名单或发送 Google 升级邮件；阿奇索发货文案按独立 `agiso_guide_key` 渲染，严禁出现 Google 家庭组、49.9 元、12 个月规则等串台词。
 - **`exclusive_admin`（Google Ultra 独享整组，含 1 个月与 2 个月版）**：买家确认提交后按需采购并下发商店套餐邮箱，进入 `delivered_pending_warranty`；买家在自建家庭组后免截图回填组长邮箱，流转至 `completed` 并触发 Telegram 保修报备；商家确认买家已生效后可通过后台 `exclusive-activated` 标记激活状态（到期提醒分别按 30 天 / 60 天周期计算）。
 - **`direct_account`（直发成品/链接/API/兑换券，17 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` 进入 `waiting_fulfillment` 轮询；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
@@ -73,7 +76,7 @@
 买家端（`/` 与 `/r/:code`）面向真实消费者，必须严格区分**给买家看的操作指引**和**商家内部留证/风控逻辑**：
 
 - **只讲人话和下一步动作**：告诉买家“现在处于哪一步、大概等多久、接下来要做什么”，不在首屏堆砌防御性或对抗性措辞（禁止出现“防呆”“防扯皮”“违者不保”“后果自负”等商家视角用语）。
-- **严禁泄露内部实现与上游信息**：买家端界面、错误提示与通知文案中绝不暴露上游供应商名称、内部 `product_id`、余额不足、限价熔断、OpenAPI 降级等内部状态码；统一转为清晰友好的引导（如“订单正在人工处理，请带兑换码联系客服”）。
+- **严禁泄露内部实现与上游信息**：买家端界面、自动发货指引、错误提示与通知文案中绝不暴露“上游”字样、上游美元采购/换绑成本（如“$5”）、供应商名称（如 Canboso）、内部 `product_id`、余额不足、限价熔断、OpenAPI 降级等内部状态码；统一转为清晰友好的引导（如“订单正在人工处理，请带兑换码联系客服”）。
 - **诚实展示异步进度**：仍在排队拉人、人工配号或待保修确认的订单，必须使用明确的等待态文案与视觉状态，禁止用容易误导的绿色“已完成”角标掩盖未交付状态。
 - **直登成品号新手友好**：成品号交付后优先展示清晰的账号/密码/辅助信息分区（逐行纵向排版，配合一键复制），附简洁官方登录入口与首登注意事项，不堆砌冗长说明。
 - **隐私与引流克制**：买家端不默认展示未配置的个人微信或外部促销卡片；只有显式配置合法 `http://`/`https://` 店铺链接时才按需用于老客运营话术。

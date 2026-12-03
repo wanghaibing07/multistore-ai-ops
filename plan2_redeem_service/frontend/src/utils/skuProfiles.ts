@@ -293,7 +293,7 @@ function makeClaudeVip2Profile(skuKey: "claude_api_10m" | "claude_api_50m", quot
     courierNodes: ["核对兑换码", "自动发码", "提取 API 凭据"],
     courierValidatingCaption: "正在核对兑换码，马上发放 API 凭据…",
     courierPurchasingCaption: "正在自动提取 API 兑换码与密钥，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待 API 凭据返回，完成后本页自动展示",
+    courierWaitingCaption: "系统已受理订单，正在等待 API 凭据返回，完成后本页自动展示",
     courierWaitingPill: "等待发放中",
     waitingTips: [
       "正在自动提取 Claude API 兑换凭据，请稍候片刻",
@@ -396,7 +396,7 @@ function makeClaudeVip3Profile(skuKey: "claude_api_100m" | "claude_api_200m", qu
     courierNodes: ["核对兑换码", "自动发码", "提取 CDK 凭据"],
     courierValidatingCaption: "正在核对兑换码，马上发放 CDK 凭据…",
     courierPurchasingCaption: "正在自动提取 VIP3 CDK / API 密钥，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待 CDK 返回，完成后本页自动展示",
+    courierWaitingCaption: "系统已受理订单，正在等待 CDK 返回，完成后本页自动展示",
     courierWaitingPill: "等待发放中",
     waitingTips: [
       "正在自动提取 VIP3 Claude API 凭据，请稍候片刻",
@@ -507,7 +507,7 @@ function makeElevenLabsProfile(
     courierNodes: ["核对兑换码", "自动发码", "提取激活码"],
     courierValidatingCaption: "正在核对兑换码，马上发放 Vibi.Pro 激活码…",
     courierPurchasingCaption: "正在自动提取 Vibi.Pro 积分激活码，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待激活码返回，完成后本页自动展示",
+    courierWaitingCaption: "系统已受理订单，正在等待激活码返回，完成后本页自动展示",
     courierWaitingPill: "等待发码中",
     waitingTips: [
       "正在自动提取 Vibi.Pro 积分激活码，请稍候片刻",
@@ -776,7 +776,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取成品账号信息，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 ChatGPT Plus 账号密码，请稍候片刻",
@@ -815,7 +815,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取成品账号信息，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 ChatGPT Plus 账号密码，请稍候片刻",
@@ -893,7 +893,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 账号信息，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 Gmail 账号信息，请稍候片刻",
@@ -938,7 +938,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 独立新号，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 Gmail 独立新号（邮箱|密码），请稍候片刻",
@@ -987,7 +987,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 账号信息，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 Gmail 账号信息，请稍候片刻",
@@ -1032,7 +1032,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 老号信息，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 Gmail 老号信息，请稍候片刻",
@@ -1077,7 +1077,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 CapCut Pro 成品账号，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 CapCut Pro 账号密码，请稍候片刻",
@@ -1173,7 +1173,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "秒发链接", "提取加入链接"],
     courierValidatingCaption: "正在核对兑换码，马上生成 Canva 加入链接…",
     courierPurchasingCaption: "正在自动提取一次性团队加入链接，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待加入链接返回，完成后本页自动展示",
+    courierWaitingCaption: "系统已受理订单，正在等待加入链接返回，完成后本页自动展示",
     courierWaitingPill: "等待发链接",
     waitingTips: [
       "正在自动提取 Canva Pro 团队加入链接，请稍候片刻",
@@ -1376,7 +1376,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierNodes: ["核对兑换码", "自动出号", "提取 3 段凭据"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Adobe 3 段凭据，一般数秒内完成…",
-    courierWaitingCaption: "上游已受理订单，正在等待 Adobe 凭据交付，完成后本页自动展示",
+    courierWaitingCaption: "系统已受理订单，正在等待 Adobe 凭据交付，完成后本页自动展示",
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 Adobe Creative Cloud 3 段凭据，请稍候片刻",
