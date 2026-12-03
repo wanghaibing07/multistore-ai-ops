@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { PublicCodeResponse } from "../types/api";
-import { formatDateTime, formatElapsedMinutes, isDirectAccountSku, isExclusiveUltraSku } from "../utils/format";
+import { formatDateTime, formatElapsedMinutes, isExclusiveUltraSku } from "../utils/format";
+import { getSkuProfile } from "../utils/skuProfiles";
 import "../styles/waiting-stage.css";
 
 export const EXCLUSIVE_WAIT_MAX_MINUTES = 36 * 60;
@@ -111,8 +112,13 @@ function resolveWaitingStageMode(
   record: PublicCodeResponse,
   exclusiveDismissed: boolean
 ): WaitingStageMode {
-  const isExclusive = isExclusiveUltraSku(record.sku_key);
-  const isDirectAccount = isDirectAccountSku(record.sku_key, record.product_type);
+  const profile = getSkuProfile(
+    record.sku_key,
+    record.product_type,
+    record.fulfillment_flow,
+    record.delivery_format
+  );
+  const flow = profile.fulfillmentFlow;
   if (
     record.status === "unused" ||
     record.status === "revoked" ||
@@ -121,7 +127,7 @@ function resolveWaitingStageMode(
     return "none";
   }
 
-  if (isDirectAccount) {
+  if (flow === "direct_account") {
     if (
       record.status === "validating" ||
       record.status === "purchasing" ||
@@ -132,7 +138,7 @@ function resolveWaitingStageMode(
     return "none";
   }
 
-  if (!isExclusive) {
+  if (flow === "google_ultra_slot" || flow === "generic_slot") {
     if (record.status === "waiting_fulfillment") {
       return "tea";
     }
@@ -205,17 +211,20 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
   spriteAlt: string;
   isExclusiveCheckSprite: boolean;
 } {
-  const isExclusive = isExclusiveUltraSku(record.sku_key);
-  const isDirectAccount = isDirectAccountSku(record.sku_key, record.product_type);
-  if (isDirectAccount) {
-    const isPro100 = record.sku_key === "gpt_pro_100";
-    const middleNode = isPro100 ? "24h人工配号" : "自动出号";
+  const profile = getSkuProfile(
+    record.sku_key,
+    record.product_type,
+    record.fulfillment_flow,
+    record.delivery_format
+  );
+  const flow = profile.fulfillmentFlow;
+  if (flow === "direct_account") {
     if (record.status === "validating") {
       return {
-        nodes: ["核对兑换码", middleNode, "提取账密"],
+        nodes: profile.courierNodes,
         activeNode: 0,
         progressPct: 20,
-        caption: "正在核对兑换码，马上安排出号…",
+        caption: profile.courierValidatingCaption,
         statusPill: null,
         spriteSrc: COURIER_RUN_ASSET,
         spriteAlt: "Q 版瑕蝶捧信火速派送",
@@ -224,38 +233,34 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
     }
     if (record.status === "waiting_fulfillment") {
       return {
-        nodes: ["核对兑换码", middleNode, "提取账密"],
+        nodes: profile.courierNodes,
         activeNode: 1,
         progressPct: 58,
-        caption: isPro100
-          ? "已进入 24 小时人工配号队列，配好后本页自动显示完整账密，关掉页面也不掉队"
-          : "上游已受理订单，正在等待账号交付，完成后本页自动展示账密",
-        statusPill: isPro100 ? "24h 配号中" : "等待出号中",
+        caption: profile.courierWaitingCaption,
+        statusPill: profile.courierWaitingPill,
         spriteSrc: EXCLUSIVE_CHECK_ASSET,
         spriteAlt: "Q 版瑕蝶核对出号进度",
         isExclusiveCheckSprite: true,
       };
     }
     return {
-      nodes: ["核对兑换码", middleNode, "提取账密"],
+      nodes: profile.courierNodes,
       activeNode: 1,
       progressPct: 54,
-      caption: isPro100
-        ? "正在提交配号订单，请稍候片刻…"
-        : "正在自动提取成品账号信息，一般数秒内完成…",
+      caption: profile.courierPurchasingCaption,
       statusPill: null,
       spriteSrc: COURIER_RUN_ASSET,
       spriteAlt: "Q 版瑕蝶捧信火速派送",
       isExclusiveCheckSprite: false,
     };
   }
-  if (!isExclusive) {
+  if (flow === "google_ultra_slot" || flow === "generic_slot") {
     const activeNode: 0 | 1 = record.status === "validating" ? 0 : 1;
     return {
-      nodes: ["核对兑换码", "提交排队", "等待发邀请"],
+      nodes: profile.courierNodes,
       activeNode,
       progressPct: activeNode === 0 ? 22 : 56,
-      caption: "正在核对兑换码并安排排队，马上就好",
+      caption: activeNode === 0 ? profile.courierValidatingCaption : profile.courierPurchasingCaption,
       statusPill: null,
       spriteSrc: COURIER_RUN_ASSET,
       spriteAlt: "Q 版瑕蝶捧信火速派送",
@@ -431,6 +436,13 @@ export function CastoriceWaitingStage({
   const pollCycleSeconds = Math.max(5, Math.round(autoPollIntervalMs / 1000));
   const hasExternalCountdown =
     typeof countdownSeconds === "number" && Number.isFinite(countdownSeconds);
+  const profile = getSkuProfile(
+    record.sku_key,
+    record.product_type,
+    record.fulfillment_flow,
+    record.delivery_format
+  );
+  const teaTips = profile.waitingTips.length > 0 ? profile.waitingTips : TEA_REASSURANCE_TIPS;
   const currentMode = resolveWaitingStageMode(record, exclusiveDismissed);
   const autoPollingActive =
     currentMode === "exclusive_wait" ||
@@ -441,6 +453,7 @@ export function CastoriceWaitingStage({
   const [secondsLeft, setSecondsLeft] = useState<number>(pollCycleSeconds);
   const [extraElapsedMin, setExtraElapsedMin] = useState<number>(0);
   const [tipIndex, setTipIndex] = useState<number>(0);
+  const safeTipIndex = teaTips.length > 0 ? tipIndex % teaTips.length : 0;
   const [companionCount, setCompanionCount] = useState<number>(0);
   const [speechLine, setSpeechLine] = useState<string | null>(null);
   const [bouncing, setBouncing] = useState<boolean>(false);
@@ -552,11 +565,12 @@ export function CastoriceWaitingStage({
 
   useEffect(() => {
     if (currentMode !== "tea") return;
+    const tipCount = Math.max(1, teaTips.length);
     const tipTimer = window.setInterval(() => {
-      setTipIndex((prevTip) => (prevTip + 1) % TEA_REASSURANCE_TIPS.length);
+      setTipIndex((prevTip) => (prevTip + 1) % tipCount);
     }, 6000);
     return () => window.clearInterval(tipTimer);
-  }, [currentMode]);
+  }, [currentMode, teaTips.length]);
 
   useEffect(() => {
     return () => {
@@ -578,7 +592,12 @@ export function CastoriceWaitingStage({
   const handlePokeCastorice = () => {
     setCompanionCount((prevCount) => prevCount + 1);
 
-    const linePool = currentMode === "exclusive_wait" ? EXCLUSIVE_POKE_LINES : POKE_HEALING_LINES;
+    const linePool =
+      currentMode === "exclusive_wait"
+        ? EXCLUSIVE_POKE_LINES
+        : profile.pokeLines.length > 0
+        ? profile.pokeLines
+        : POKE_HEALING_LINES;
     let nextLineIdx = Math.floor(Math.random() * linePool.length);
     if (linePool.length > 1 && nextLineIdx === lastSpeechIdxRef.current) {
       nextLineIdx = (nextLineIdx + 1) % linePool.length;
@@ -644,8 +663,6 @@ export function CastoriceWaitingStage({
   };
 
   if (isBlooming) {
-    const isExclusiveDone = isExclusiveUltraSku(record.sku_key);
-    const isDirectAccountDone = isDirectAccountSku(record.sku_key, record.product_type);
     return (
       <section
         className="cws-stage is-blooming"
@@ -674,20 +691,8 @@ export function CastoriceWaitingStage({
           <div className="cws-bloom-badge" aria-hidden="true">
             <MilestoneCheckSvg />
           </div>
-          <div className="cws-bloom-title">
-            {isDirectAccountDone
-              ? "账号已就绪！"
-              : isExclusiveDone
-              ? "独享家庭组已生效！"
-              : "家庭组邀请已发出！"}
-          </div>
-          <div className="cws-bloom-sub">
-            {isDirectAccountDone
-              ? "已出号，正在为你展开完整登录信息…"
-              : isExclusiveDone
-              ? "会员邮箱已成功入组，现在可以正常使用会员了"
-              : "已送到，马上为你打开查收操作说明…"}
-          </div>
+          <div className="cws-bloom-title">{profile.bloomTitle}</div>
+          <div className="cws-bloom-sub">{profile.bloomSub}</div>
         </div>
       </section>
     );
@@ -1022,18 +1027,18 @@ export function CastoriceWaitingStage({
               <div className="cws-pulse-fill" style={{ width: `${cycleProgressPct}%` }} />
             </div>
             <div className="cws-tip-box">
-              <p key={tipIndex} className="cws-tip-text" data-testid="cws-rotating-tip">
-                {TEA_REASSURANCE_TIPS[tipIndex]}
+              <p key={safeTipIndex} className="cws-tip-text" data-testid="cws-rotating-tip">
+                {teaTips[safeTipIndex]}
               </p>
               <div className="cws-tip-dots" role="tablist" aria-label="排队定心提示切换">
-                {TEA_REASSURANCE_TIPS.map((tipText, dotIdx) => (
+                {teaTips.map((tipText, dotIdx) => (
                   <button
                     key={tipText}
                     type="button"
                     role="tab"
-                    aria-selected={dotIdx === tipIndex}
+                    aria-selected={dotIdx === safeTipIndex}
                     aria-label={`查看第 ${dotIdx + 1} 条提示`}
-                    className={`cws-tip-dot ${dotIdx === tipIndex ? "is-active" : ""}`}
+                    className={`cws-tip-dot ${dotIdx === safeTipIndex ? "is-active" : ""}`}
                     onClick={() => setTipIndex(dotIdx)}
                   />
                 ))}

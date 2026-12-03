@@ -31,13 +31,17 @@ import {
   isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import { getSkuProfile, isHttpUrl } from "../../utils/skuProfiles";
 import { validateGmailInput } from "../../utils/validation";
 
 function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
   const isExclusive = isExclusiveUltraSku(detail.sku_key);
   const isDirectAccount = isDirectAccountSku(detail.sku_key, detail.product_type);
+  const profile = getSkuProfile(detail.sku_key, detail.product_type, detail.fulfillment_flow);
   const statusLabel = getOrderDisplayStatusMeta({
     sku_key: detail.sku_key,
+    product_type: detail.product_type,
+    fulfillment_flow: detail.fulfillment_flow,
     status: detail.status,
     warranty_status: detail.warranty_status,
     external_order_id: detail.external_order_id,
@@ -57,7 +61,7 @@ function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
     `商品规格：${detail.sku_title || getSkuShortLabel(detail.sku_key)}`,
     `当前状态：${statusLabel}`,
     ...(isDirectAccount
-      ? [`交付账号：${storeEmail || "尚未出号"}`]
+      ? [`${profile.adminDeliveryLabel}：${storeEmail || "尚未出货"}`]
       : [`买家邮箱：${buyerEmail}`]),
   ];
   if (isExclusive && storeEmail) {
@@ -545,6 +549,9 @@ export function AdminOrderDrawer({
   const isDirectAccount = Boolean(
     detail && isDirectAccountSku(detail.sku_key, detail.product_type)
   );
+  const skuProfile = detail
+    ? getSkuProfile(detail.sku_key, detail.product_type, detail.fulfillment_flow)
+    : null;
   const exclusiveBuyerEmail =
     detail?.warranty?.admin_email || detail?.buyer_email || detail?.buyer_email_masked || null;
   const exclusiveBuyerCopyText = detail?.warranty?.admin_email || detail?.buyer_email || null;
@@ -629,6 +636,8 @@ export function AdminOrderDrawer({
                   </span>
                   <OrderDisplayStatusBadge
                     skuKey={detail.sku_key}
+                    productType={detail.product_type}
+                    fulfillmentFlow={detail.fulfillment_flow}
                     status={detail.status}
                     warrantyStatus={detail.warranty_status}
                     externalOrderId={detail.external_order_id}
@@ -760,19 +769,19 @@ export function AdminOrderDrawer({
                       </>
                     ) : isDirectAccount ? (
                       <div className="kv-item">
-                        <span className="kv-label">交付账号</span>
+                        <span className="kv-label">{skuProfile?.adminDeliveryLabel || "交付信息"}</span>
                         <div className="row-between" style={{ gap: 6 }}>
                           <span
                             className={`kv-value ${exclusiveStoreEmail ? "mono" : "muted"}`}
                             style={exclusiveStoreEmail ? undefined : { color: "var(--ink-3)" }}
                           >
-                            {exclusiveStoreEmail || "尚未出号"}
+                            {exclusiveStoreEmail || "尚未出货"}
                           </span>
                           {exclusiveStoreEmail && (
                             <CopyButton
                               text={exclusiveStoreEmail}
                               label="复制"
-                              toastMessage="已复制交付账号"
+                              toastMessage={`已复制${skuProfile?.adminDeliveryLabel || "交付信息"}`}
                               variant="ghost"
                             />
                           )}
@@ -902,11 +911,33 @@ export function AdminOrderDrawer({
                       <div className="credential-box">
                         {credentials.length > 0 ? (
                           credentials.map((credential, idx) => (
-                            <div key={`${credential.label}-${idx}`} className="row-between" style={{ gap: 8 }}>
+                            <div
+                              key={`${credential.label}-${idx}`}
+                              className="row-between"
+                              style={{ gap: 8, alignItems: "center" }}
+                            >
                               <span className="credential-label">{credential.label}</span>
-                              <span className="credential-value" style={{ fontSize: 13.5, wordBreak: "break-all" }}>
-                                {credential.value}
-                              </span>
+                              <div
+                                className="row"
+                                style={{ gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}
+                              >
+                                <span
+                                  className="credential-value"
+                                  style={{ fontSize: 13.5, wordBreak: "break-all" }}
+                                >
+                                  {credential.value}
+                                </span>
+                                {isHttpUrl(credential.value) && (
+                                  <a
+                                    href={credential.value.trim()}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn btn-secondary btn-sm"
+                                  >
+                                    打开链接
+                                  </a>
+                                )}
+                              </div>
                             </div>
                           ))
                         ) : (
@@ -1315,7 +1346,11 @@ export function AdminOrderDrawer({
                               autoCapitalize="none"
                               spellCheck={false}
                               maxLength={254}
-                              placeholder={detail.buyer_email || "name@gmail.com"}
+                              placeholder={
+                                detail.buyer_email ||
+                                skuProfile?.slotConfig?.emailPlaceholder ||
+                                "name@example.com"
+                              }
                               value={newBuyerEmail}
                               onChange={(event) => setNewBuyerEmail(event.target.value)}
                             />

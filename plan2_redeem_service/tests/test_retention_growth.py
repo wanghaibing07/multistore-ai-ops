@@ -383,3 +383,63 @@ def test_public_endpoints_never_leak_valid_promo_and_empty_config_degrades_clean
             assert send_resp.status_code == 200
             assert "微信" not in mailer_empty.sent[-1]["body"]
             assert "http" not in mailer_empty.sent[-1]["body"]
+
+
+def test_generic_slot_skus_never_enter_retention_or_receive_upgrade_email(tmp_path):
+    app, _, mailer = _make_app(tmp_path / "generic_slot_retention")
+    canboso = app.state.service.canboso
+    with TestClient(app) as client:
+        gptb_code = _issue_code(client, "gpt_business_slot_1m", channel="taobao", goods_no=None)
+        adbs_code = _issue_code(client, "adobe_cc_slot_1m", channel="taobao", goods_no=None)
+        ultra_code = _issue_code(client, "ultra_shared_slot", channel="taobao", goods_no=None)
+
+        for code_val, non_gmail in (
+            (gptb_code, "engineer@acme-corp.org"),
+            (adbs_code, "designer@creative-studio.io"),
+        ):
+            redeem_resp = client.post(
+                f"/api/v1/public/codes/{code_val}/redeem",
+                json={
+                    "buyer_email": non_gmail,
+                    "buyer_email_confirm": non_gmail,
+                    "preflight_confirmed": True,
+                },
+            )
+            assert redeem_resp.status_code == 200, redeem_resp.text
+            body = redeem_resp.json()
+            assert body["status"] == "waiting_fulfillment"
+            assert body["fulfillment_flow"] == "generic_slot"
+            assert body["delivery_format"] == "slot_invite"
+            assert body["buyer_email_masked"] == non_gmail
+
+            order_code = app.state.ledger.get_code(code_val)["upstream_order_code"]
+            canboso.orders[order_code]["status"] = "completed"
+            canboso.orders[order_code]["deliveredAt"] = datetime.now(timezone.utc).isoformat()
+            poll_resp = client.post(f"/api/v1/admin/codes/{code_val}/poll", headers=ADMIN)
+            assert poll_resp.status_code == 200, poll_resp.text
+            assert poll_resp.json()["status"] == "completed"
+
+        now_str = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        _mark_code(app, ultra_code, status="completed", buyer_email="ultra.only@gmail.com", completed_at=now_str)
+
+        cand_resp = client.get("/api/v1/admin/retention/candidates", headers=ADMIN)
+        assert cand_resp.status_code == 200, cand_resp.text
+        payload = cand_resp.json()
+        shared_codes = {item["latest_code"] for item in payload["shared_upgrade_targets"]}
+        shared_emails = {item["buyer_email"] for item in payload["shared_upgrade_targets"]}
+        assert shared_codes == {ultra_code}
+        assert shared_emails == {"ultra.only@gmail.com"}
+        assert gptb_code not in shared_codes
+        assert adbs_code not in shared_codes
+        assert payload["exclusive_renewals"] == []
+
+        for code_val in (gptb_code, adbs_code):
+            for kind in ("upgrade", "renewal"):
+                resp = client.post(
+                    "/api/v1/admin/retention/send-reminder",
+                    headers=ADMIN,
+                    json={"code": code_val, "kind": kind},
+                )
+                assert resp.status_code == 409, resp.text
+                assert resp.json()["error_code"] == "RETENTION_KIND_MISMATCH"
+        assert mailer.sent == []

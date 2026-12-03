@@ -6,14 +6,58 @@ import json
 import logging
 import re
 import time
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import httpx
 
 
 logger = logging.getLogger(__name__)
 
-PLAN2_CODE_RE = re.compile(r"(?<![A-Za-z0-9-])(?:U20[SERM]|GPT[AGP]|GML[YRMO]|CC30)-[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])")
+LEGACY_CODE_PREFIXES = frozenset(
+    {
+        "U20S",
+        "U20R",
+        "U20E",
+        "U20M",
+        "GPTA",
+        "GPTG",
+        "GPTP",
+        "GMLY",
+        "GMLR",
+        "GMLM",
+        "GMLO",
+        "CC30",
+    }
+)
+ACTIVE_CODE_PREFIXES = frozenset(
+    {
+        "CNVA",
+        "GPTB",
+        "ADBA",
+        "ADBS",
+        "CL10",
+        "CL50",
+        "CL1H",
+        "CL2H",
+        "EL13",
+        "EL30",
+        "EL1M",
+    }
+)
+
+
+def compile_plan2_code_re(prefixes: Iterable[str]) -> re.Pattern[str]:
+    normalized = sorted(
+        {str(prefix).strip().upper() for prefix in prefixes if str(prefix or "").strip()},
+        key=lambda value: (-len(value), value),
+    )
+    if not normalized:
+        raise ValueError("PLAN2_CODE_PREFIXES_EMPTY")
+    joined = "|".join(re.escape(prefix) for prefix in normalized)
+    return re.compile(rf"(?<![A-Za-z0-9-])(?:{joined})-[A-Z0-9]{{4}}-[A-Z0-9]{{4}}(?![A-Za-z0-9-])")
+
+
+PLAN2_CODE_RE = compile_plan2_code_re(LEGACY_CODE_PREFIXES | ACTIVE_CODE_PREFIXES)
 EXCLUSIVE_ADMIN_SKU_KEYS = frozenset({"ultra_exclusive_admin", "ultra_exclusive_admin_2m"})
 
 
@@ -123,8 +167,267 @@ DIRECT_ACCOUNT_DELIVERY_GUIDE = (
     "1. 点开提货链接，确认页面须知后点“立即提货”。现货款数秒内显示完整账号密码，24 小时人工配号款请收藏本页随时回看进度。\n"
     "2. ChatGPT 成品号请按页面提示使用「账号邮箱 + 密码 + 2FA 验证码」登录（选 Continue with password，勿点 Continue with Google），切勿取消订阅或违规反代。\n"
     "3. Gmail 成品号支持 24 小时首登质保（首登成功即质保结束），请使用干净独立 IP 在 24 小时内首登，稳定使用 24 小时～7 天后再修改密码并绑定自己的辅助邮箱与两步验证。\n"
-    "4. CapCut Pro 成品号请先将 App 更新至最新版本再登录，最多 1-2 台设备使用，仅质保 30 天 Pro 订阅权限，请勿修改账号邮箱或资料。"
+    "4. CapCut Pro 成品号请先将 App 更新至最新版本再登录，仅限 1 台手机 + 1 台电脑登录，仅质保 30 天 Pro 订阅权限，请勿修改账号邮箱或资料。"
 )
+
+GPT_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取 ChatGPT 账号信息。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”。现货款数秒内显示完整账号密码，24 小时人工配号款请收藏本页随时回看进度。\n"
+    "2. 请按页面提示使用「账号邮箱 + 密码 + 2FA 验证码」登录（选 Continue with password，勿点 Continue with Google）。\n"
+    "3. 请勿取消订阅、修改计费信息或用于违规反代/高频风控调用，违规使用导致封号不在质保范围内。"
+)
+
+GMAIL_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取 Gmail 账号信息。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示邮箱与密码。\n"
+    "2. Gmail 成品号支持 24 小时首登质保（首登成功即质保结束），请使用干净独立 IP 在 24 小时内完成首登。\n"
+    "3. 建议稳定使用 24 小时～7 天后再修改密码，并绑定自己的辅助邮箱与两步验证，避免刚登录就触发 Google 风控。"
+)
+
+CAPCUT_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取 CapCut Pro 账号信息。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内显示账号邮箱与登录密码。\n"
+    "2. 请先将 CapCut 更新至最新版本再登录，最多限 1 台手机 + 1 台电脑同时使用，切勿多人共用或频繁换设备。\n"
+    "3. 质保 30 天 Pro 订阅权限，请勿修改账号邮箱或安全资料；如非个人违规导致掉会员请联系客服处理。"
+)
+
+CANVA_INVITE_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 Canva Pro 团队加入链接。\n"
+    "\n"
+    "【开通与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示一次性加入链接。\n"
+    "2. 建议先在浏览器登录你自己的 Canva 账号，再打开领取到的加入链接，一键加入 Canva Pro 团队即可开通。\n"
+    "3. 每条链接为一次性使用，请勿分享给他人；开通后享 1 个月全保，非个人违规掉队请联系客服补发。"
+)
+
+GPT_BUSINESS_SLOT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接提交你自己的邮箱即可，不用在旺旺发邮箱。\n"
+    "\n"
+    "【开通与时效说明】\n"
+    "1. 点开提货链接，填写你本人可正常收件的常用邮箱并提交（支持任意正常邮箱，不限特定邮箱域名）。\n"
+    "2. 提交后进入排队，最晚 24 小时内向你的邮箱发送官方 ChatGPT Business 独享 Workspace 邀请邮件，查收邮件点击接受邀请即可开通。\n"
+    "3. 如 24 小时内发现填错邮箱，可联系客服协助修改或办理退款；开通后享 1 个月全保。"
+)
+
+ADOBE_ACCOUNT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 Adobe Creative Cloud 成品号。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示「账号邮箱」「邮箱密码」「Adobe 登录密码」。\n"
+    "2. 正版个人号含 Creative Cloud 全套应用与 100GB 云空间，最多限 2 台设备登录使用。\n"
+    "3. 请勿修改账号邮箱或安全设置；享 30 天全保，非个人原因异常请带兑换码联系客服。"
+)
+
+ADOBE_SLOT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接提交你自己的 Adobe 账号邮箱即可，不用在旺旺发邮箱。\n"
+    "\n"
+    "【开通与时效说明】\n"
+    "1. 点开提货链接，填写你要开通的 Adobe 账号邮箱并提交（确保该邮箱可正常收件）。\n"
+    "2. 提交后进入排队，最晚 24 小时内发送官方 Adobe Creative Cloud 团队邀请邮件，含全套应用与 AI 积分、支持续费。\n"
+    "3. 享 30 天全保，如遇团队状态变动还可通过 reseller.ado-besoft.com/status 自助查询与切队。"
+)
+
+CLAUDE_API_VIP2_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 Claude API (VIP2) 额度凭证。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示 API 兑换码 / 密钥信息。\n"
+    "2. 本款为 VIP2 中转额度（接口站：api.nghimmo.com），可前往 https://api.nghimmo.com/redeem 完成充值/兑换，支持 Claude Opus / Sonnet / Haiku 全系模型。\n"
+    "3. 享 30 天全保，请妥善保管兑换码与 API Key 勿泄露；如遇非个人原因失效将按剩余额度比例售后处理。"
+)
+
+CLAUDE_API_VIP3_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 Claude API (VIP3) 额度凭证。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示 CDK / API 密钥信息。\n"
+    "2. 本款为 VIP3 中转额度，请前往 https://redeem.teamsoclo.site 将 CDK 兑换为 API Key，调用接口 Base URL 为 https://gpt.teamsoclo.site/ ，支持 Claude Opus / Sonnet / Haiku 全系模型。\n"
+    "3. 享 30 天全保，请妥善保管兑换码与 API Key 勿泄露；如遇非个人原因异常请带兑换码联系客服。"
+)
+
+VIBI_ELEVENLABS_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 ElevenLabs 语音积分激活码。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示 Vibi.Pro 激活码。\n"
+    "2. 请注意：本商品是在官方合作平台 Vibi.Pro（https://vibi.pro）兑换使用，直连 ElevenLabs 与 MiniMax 语音模型，并非 ElevenLabs 官网直充。\n"
+    "3. 兑换后的语音积分永久不过期；激活码属于一次性消耗凭证，激活后不支持退换，兑换前请确认在 Vibi.Pro 使用。"
+)
+
+_AGISO_GUIDE_ALIASES = {
+    "adobe_direct": "adobe_account",
+    "elevenlabs_vibi": "vibi_elevenlabs",
+}
+
+AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
+    "google_ultra_slot": {
+        "link_label": "点链接自助填 Gmail 提货（不用在旺旺发邮箱）：",
+        "section_title": "【共享车位·提货与使用须知】",
+        "guide": SLOT_DELIVERY_GUIDE,
+    },
+    "google_ultra_slot_random": {
+        "link_label": "点链接自助填 Gmail 提货（不用在旺旺发邮箱）：",
+        "section_title": "【共享车位（随机积分）·提货与使用须知】",
+        "guide": SLOT_RANDOM_DELIVERY_GUIDE,
+    },
+    "ultra_exclusive": {
+        "link_label": "点链接自助秒领会员邮箱：",
+        "section_title": "【独享整组·开通与质保须知】",
+        "guide": EXCLUSIVE_DELIVERY_GUIDE,
+    },
+    "ultra_exclusive_2m": {
+        "link_label": "点链接自助秒领会员邮箱：",
+        "section_title": "【独享整组（2个月）·开通与质保须知】",
+        "guide": EXCLUSIVE_2M_DELIVERY_GUIDE,
+    },
+    "gpt_direct": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【ChatGPT 成品号·自助提货与使用须知】",
+        "guide": GPT_DIRECT_DELIVERY_GUIDE,
+    },
+    "gmail_direct": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【Gmail 成品号·自助提货与使用须知】",
+        "guide": GMAIL_DIRECT_DELIVERY_GUIDE,
+    },
+    "capcut_direct": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【CapCut Pro 成品号·自助提货与使用须知】",
+        "guide": CAPCUT_DIRECT_DELIVERY_GUIDE,
+    },
+    "canva_invite": {
+        "link_label": "点链接自助领取 Canva Pro 加入链接：",
+        "section_title": "【Canva Pro 邀请链接·提货与使用须知】",
+        "guide": CANVA_INVITE_DELIVERY_GUIDE,
+    },
+    "gpt_business_slot": {
+        "link_label": "点链接自助填邮箱提货（不用在旺旺发邮箱）：",
+        "section_title": "【ChatGPT Business 独享席位·提货与使用须知】",
+        "guide": GPT_BUSINESS_SLOT_DELIVERY_GUIDE,
+    },
+    "adobe_account": {
+        "link_label": "点链接自助提取 Adobe 登录信息：",
+        "section_title": "【Adobe CC 全套成品号·提货与使用须知】",
+        "guide": ADOBE_ACCOUNT_DELIVERY_GUIDE,
+    },
+    "adobe_slot": {
+        "link_label": "点链接自助填 Adobe 邮箱提货（不用在旺旺发邮箱）：",
+        "section_title": "【Adobe CC 全套席位·提货与使用须知】",
+        "guide": ADOBE_SLOT_DELIVERY_GUIDE,
+    },
+    "claude_api_vip2": {
+        "link_label": "点链接自助提取 Claude API 额度信息：",
+        "section_title": "【Claude API (VIP2)·提货与使用须知】",
+        "guide": CLAUDE_API_VIP2_DELIVERY_GUIDE,
+    },
+    "claude_api_vip3": {
+        "link_label": "点链接自助提取 Claude API 额度信息：",
+        "section_title": "【Claude API (VIP3)·提货与使用须知】",
+        "guide": CLAUDE_API_VIP3_DELIVERY_GUIDE,
+    },
+    "vibi_elevenlabs": {
+        "link_label": "点链接自助提取 Vibi.Pro 激活码：",
+        "section_title": "【ElevenLabs 语音积分（Vibi.Pro 兑换）·提货与使用须知】",
+        "guide": VIBI_ELEVENLABS_DELIVERY_GUIDE,
+    },
+    "direct_account": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【成品号·自助提货与使用须知】",
+        "guide": DIRECT_ACCOUNT_DELIVERY_GUIDE,
+    },
+}
+
+_DEFAULT_SKU_GUIDES: dict[str, str] = {
+    "ultra_shared_slot": "google_ultra_slot",
+    "ultra_shared_slot_random": "google_ultra_slot_random",
+    "ultra_exclusive_admin": "ultra_exclusive",
+    "ultra_exclusive_admin_2m": "ultra_exclusive_2m",
+    "gpt_plus_apple": "gpt_direct",
+    "gpt_plus_ggpay": "gpt_direct",
+    "gpt_pro_100": "gpt_direct",
+    "gmail_ytb_trial": "gmail_direct",
+    "gmail_new_recovery": "gmail_direct",
+    "gmail_multi_trial": "gmail_direct",
+    "gmail_old_ytb_trial": "gmail_direct",
+    "capcut_pro_30d": "capcut_direct",
+    "canva_pro_1m": "canva_invite",
+    "gpt_business_slot_1m": "gpt_business_slot",
+    "adobe_cc_account_1m": "adobe_account",
+    "adobe_cc_slot_1m": "adobe_slot",
+    "claude_api_10m": "claude_api_vip2",
+    "claude_api_50m": "claude_api_vip2",
+    "claude_api_100m": "claude_api_vip3",
+    "claude_api_200m": "claude_api_vip3",
+    "elevenlabs_131k": "vibi_elevenlabs",
+    "elevenlabs_300k": "vibi_elevenlabs",
+    "elevenlabs_1m": "vibi_elevenlabs",
+}
+_REGISTERED_SKU_GUIDES: dict[str, str] = dict(_DEFAULT_SKU_GUIDES)
+
+
+def canonicalize_agiso_guide_key(guide_key: Optional[str]) -> Optional[str]:
+    cleaned = str(guide_key or "").strip()
+    if not cleaned:
+        return None
+    canonical = _AGISO_GUIDE_ALIASES.get(cleaned, cleaned)
+    return canonical if canonical in AGISO_GUIDE_TEMPLATES else None
+
+
+def sync_sku_registry(skus: dict[str, dict[str, Any]]) -> re.Pattern[str]:
+    global PLAN2_CODE_RE
+    prefixes = set(LEGACY_CODE_PREFIXES) | set(ACTIVE_CODE_PREFIXES)
+    for sku_key, meta in skus.items():
+        prefix = str(meta.get("code_prefix") or "").strip().upper()
+        if prefix:
+            prefixes.add(prefix)
+        canonical_guide = canonicalize_agiso_guide_key(meta.get("agiso_guide_key"))
+        if canonical_guide:
+            _REGISTERED_SKU_GUIDES[sku_key] = canonical_guide
+    PLAN2_CODE_RE = compile_plan2_code_re(prefixes)
+    return PLAN2_CODE_RE
+
+
+def resolve_agiso_guide_key(
+    sku_key: Optional[str] = None,
+    product_type: Optional[str] = None,
+    agiso_guide_key: Optional[str] = None,
+    sku_meta: Optional[dict[str, Any]] = None,
+) -> str:
+    for candidate in (
+        agiso_guide_key,
+        (sku_meta or {}).get("agiso_guide_key"),
+        _REGISTERED_SKU_GUIDES.get(sku_key or ""),
+    ):
+        canonical = canonicalize_agiso_guide_key(candidate)
+        if canonical:
+            return canonical
+    if sku_key == "ultra_shared_slot_random":
+        return "google_ultra_slot_random"
+    if sku_key == "ultra_exclusive_admin_2m":
+        return "ultra_exclusive_2m"
+    if sku_key == "ultra_exclusive_admin":
+        return "ultra_exclusive"
+    if product_type == "slot":
+        return "google_ultra_slot"
+    if sku_key and not is_exclusive_admin_sku(sku_key):
+        return "direct_account"
+    return "ultra_exclusive"
 
 
 def format_delivery_message(
@@ -133,31 +436,20 @@ def format_delivery_message(
     code: str,
     redeem_url: str,
     sku_key: Optional[str] = None,
+    agiso_guide_key: Optional[str] = None,
 ) -> str:
-    if product_type == "slot":
-        guide = SLOT_RANDOM_DELIVERY_GUIDE if sku_key == "ultra_shared_slot_random" else SLOT_DELIVERY_GUIDE
-        return (
-            f"感谢下单 {sku_title}！\n"
-            f"点链接自助填 Gmail 提货（不用在旺旺发邮箱）：{redeem_url}\n"
-            f"兑换码：{code}\n"
-            "\n"
-            f"{guide}"
-        )
-    if sku_key and not is_exclusive_admin_sku(sku_key):
-        return (
-            f"感谢下单 {sku_title}！\n"
-            f"点链接自助提取账号信息：{redeem_url}\n"
-            f"兑换码：{code}\n"
-            "\n"
-            f"{DIRECT_ACCOUNT_DELIVERY_GUIDE}"
-        )
-    exclusive_guide = EXCLUSIVE_2M_DELIVERY_GUIDE if sku_key == "ultra_exclusive_admin_2m" else EXCLUSIVE_DELIVERY_GUIDE
+    resolved_key = resolve_agiso_guide_key(
+        sku_key=sku_key,
+        product_type=product_type,
+        agiso_guide_key=agiso_guide_key,
+    )
+    template = AGISO_GUIDE_TEMPLATES[resolved_key]
     return (
         f"感谢下单 {sku_title}！\n"
-        f"点链接自助秒领会员邮箱：{redeem_url}\n"
+        f"{template['link_label']}{redeem_url}\n"
         f"兑换码：{code}\n"
         "\n"
-        f"{exclusive_guide}"
+        f"{template['guide']}"
     )
 
 
@@ -178,62 +470,33 @@ def format_trade_delivery_message(
             item["code"],
             url,
             sku_key=item["sku_key"],
+            agiso_guide_key=sku.get("agiso_guide_key"),
         )
     blocks: list[str] = []
+    ordered_guide_keys: list[str] = []
     for index, item in enumerate(deliveries, start=1):
         sku = skus[item["sku_key"]]
         url = build_redeem_url(public_base_url, item["code"])
-        if sku["product_type"] == "slot":
-            link_label = "点链接自助填 Gmail 提货（不用在旺旺发邮箱）："
-        elif is_exclusive_admin_sku(item["sku_key"]):
-            link_label = "点链接自助秒领会员邮箱："
-        else:
-            link_label = "点链接自助提取账号信息："
+        guide_key = resolve_agiso_guide_key(
+            sku_key=item["sku_key"],
+            product_type=sku.get("product_type"),
+            sku_meta=sku,
+        )
+        if guide_key not in ordered_guide_keys:
+            ordered_guide_keys.append(guide_key)
+        template = AGISO_GUIDE_TEMPLATES[guide_key]
         blocks.append(
             f"【第 {index} 份】{sku['title']}\n"
-            f"{link_label}{url}\n"
+            f"{template['link_label']}{url}\n"
             f"兑换码：{item['code']}"
         )
-    has_slot_zero = any(
-        item["sku_key"] != "ultra_shared_slot_random" and skus[item["sku_key"]]["product_type"] == "slot"
-        for item in deliveries
-    )
-    has_slot_random = any(item["sku_key"] == "ultra_shared_slot_random" for item in deliveries)
-    has_exclusive_1m = any(item["sku_key"] == "ultra_exclusive_admin" for item in deliveries)
-    has_exclusive_2m = any(item["sku_key"] == "ultra_exclusive_admin_2m" for item in deliveries)
-    has_direct_account = any(
-        skus[item["sku_key"]]["product_type"] != "slot" and not is_exclusive_admin_sku(item["sku_key"])
-        for item in deliveries
-    )
     guides: list[str] = []
-    guide_kinds = (
-        int(has_slot_zero)
-        + int(has_slot_random)
-        + int(has_exclusive_1m)
-        + int(has_exclusive_2m)
-        + int(has_direct_account)
-    )
-    if guide_kinds > 1:
-        if has_slot_zero:
-            guides.append(f"【共享车位·提货与使用须知】\n{SLOT_DELIVERY_GUIDE}")
-        if has_slot_random:
-            guides.append(f"【共享车位（随机积分）·提货与使用须知】\n{SLOT_RANDOM_DELIVERY_GUIDE}")
-        if has_exclusive_1m:
-            guides.append(f"【独享整组·开通与质保须知】\n{EXCLUSIVE_DELIVERY_GUIDE}")
-        if has_exclusive_2m:
-            guides.append(f"【独享整组（2个月）·开通与质保须知】\n{EXCLUSIVE_2M_DELIVERY_GUIDE}")
-        if has_direct_account:
-            guides.append(f"【成品号·自助提货与使用须知】\n{DIRECT_ACCOUNT_DELIVERY_GUIDE}")
-    elif has_slot_zero:
-        guides.append(SLOT_DELIVERY_GUIDE)
-    elif has_slot_random:
-        guides.append(SLOT_RANDOM_DELIVERY_GUIDE)
-    elif has_exclusive_1m:
-        guides.append(EXCLUSIVE_DELIVERY_GUIDE)
-    elif has_exclusive_2m:
-        guides.append(EXCLUSIVE_2M_DELIVERY_GUIDE)
-    elif has_direct_account:
-        guides.append(DIRECT_ACCOUNT_DELIVERY_GUIDE)
+    if len(ordered_guide_keys) > 1:
+        for guide_key in ordered_guide_keys:
+            template = AGISO_GUIDE_TEMPLATES[guide_key]
+            guides.append(f"{template['section_title']}\n{template['guide']}")
+    elif ordered_guide_keys:
+        guides.append(AGISO_GUIDE_TEMPLATES[ordered_guide_keys[0]]["guide"])
     header = f"感谢下单！本次共为您发出 {len(deliveries)} 份提货码："
     text = "\n\n".join([header, *blocks, *guides])
     return text[:4950]

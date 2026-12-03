@@ -19,7 +19,7 @@ export function GmailDoubleInput({
   email,
   onEmailChange,
   primaryLabel = "你的邮箱",
-  warningText = "提交就占名额，填错或受限换号需补 49.9 元，提交前请核对。",
+  warningText = "请仔细核对邮箱拼写，提交后系统将按所填邮箱自动发起开通。",
   helperText,
   placeholder = "",
   disabled = false,

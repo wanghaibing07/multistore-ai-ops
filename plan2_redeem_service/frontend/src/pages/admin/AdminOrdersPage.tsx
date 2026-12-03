@@ -20,6 +20,7 @@ import {
   isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import { getSkuProfile } from "../../utils/skuProfiles";
 import { isImeComposing } from "../../utils/ime";
 
 interface AdminOrdersPageProps {
@@ -50,7 +51,7 @@ const STATUS_TABS: Array<{
   },
   {
     value: "waiting_fulfillment",
-    label: "排队拉人中",
+    label: "排队处理中",
     countKey: "waiting_fulfillment",
   },
   {
@@ -155,17 +156,31 @@ function renderOrderEmails(item: AdminCodeSummary) {
   }
 
   if (isDirectAccountSku(item.sku_key, item.product_type)) {
+    const profile = getSkuProfile(item.sku_key, item.product_type, item.fulfillment_flow);
     if (!storeEmail) {
       return (
         <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>
-          {isInStock ? "在库存未发出" : item.status === "waiting_fulfillment" ? "等待配号出货" : "还没提货"}
+          {isInStock ? "在库存未发出" : item.status === "waiting_fulfillment" ? "等待上游出货" : "还没提货"}
         </span>
       );
     }
     return (
       <div className="email-line">
-        <span className="email-role-tag email-role-tag-store">成品</span>
-        <span className="mono">{storeEmail}</span>
+        <span className="email-role-tag email-role-tag-store">{profile.adminOrderTagLabel}</span>
+        <span
+          className="mono"
+          title={storeEmail}
+          style={{
+            maxWidth: 240,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            display: "inline-block",
+            verticalAlign: "bottom",
+          }}
+        >
+          {storeEmail}
+        </span>
       </div>
     );
   }
@@ -684,6 +699,8 @@ export function AdminOrdersPage({
                       <div className="stack-sm" style={{ gap: 4, alignItems: "flex-start" }}>
                         <OrderDisplayStatusBadge
                           skuKey={item.sku_key}
+                          productType={item.product_type}
+                          fulfillmentFlow={item.fulfillment_flow}
                           status={item.status}
                           warrantyStatus={item.warranty_status}
                           externalOrderId={item.external_order_id}
@@ -747,6 +764,8 @@ export function AdminOrdersPage({
                   </strong>
                   <OrderDisplayStatusBadge
                     skuKey={item.sku_key}
+                    productType={item.product_type}
+                    fulfillmentFlow={item.fulfillment_flow}
                     status={item.status}
                     warrantyStatus={item.warranty_status}
                     externalOrderId={item.external_order_id}

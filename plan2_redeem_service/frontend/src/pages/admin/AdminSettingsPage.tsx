@@ -3,7 +3,8 @@ import { ApiError, sendAdminTestEmail, updateAdminSku } from "../../api/client";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { useToast } from "../../components/ToastProvider";
 import type { AdminOverviewResponse, AdminSkuStatus, SkuKey } from "../../types/api";
-import { formatUsd, getSkuShortLabel, isDirectAccountSku, isExclusiveUltraSku } from "../../utils/format";
+import { formatUsd, getSkuShortLabel, isExclusiveUltraSku } from "../../utils/format";
+import { getSkuProfile } from "../../utils/skuProfiles";
 
 interface AdminSettingsPageProps {
   token: string;
@@ -114,7 +115,8 @@ export function AdminSettingsPage({
           };
           const saving = savingSku === sku.sku_key;
           const isExclusive = isExclusiveUltraSku(sku.sku_key);
-          const isDirect = isDirectAccountSku(sku.sku_key);
+          const profile = getSkuProfile(sku.sku_key, sku.product_type, sku.fulfillment_flow);
+          const isDirect = profile.fulfillmentFlow === "direct_account";
           return (
             <form
               key={sku.sku_key}
@@ -149,15 +151,7 @@ export function AdminSettingsPage({
                 </div>
                 <div className="kv-item">
                   <span className="kv-label">发货方式</span>
-                  <span className="kv-value">
-                    {isExclusive
-                      ? "秒发商店套餐邮箱"
-                      : isDirect
-                        ? sku.sku_key === "gpt_pro_100"
-                          ? "24h 人工现配成品号"
-                          : "现货秒发成品号"
-                        : "排队拉进家庭组"}
-                  </span>
+                  <span className="kv-value">{profile.adminDeliveryModeTitle}</span>
                 </div>
               </div>
 
@@ -232,7 +226,7 @@ export function AdminSettingsPage({
             <div>
               <h2 className="card-title">商家邮件通知测试</h2>
               <p className="card-subtitle">
-                只在余额偏低、超价停单、上游出错、超 24 小时没拉人，或者独享买家提交保修时发邮件提醒，平常不打扰。
+                只在余额偏低、超价停单、上游出错、超 24 小时未完成交付，或者独享买家提交保修时发邮件提醒，平常不打扰。
               </p>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import type { CodeStatus, SkuKey, WarrantyStatus } from "../types/api";
+import type { CodeStatus, FulfillmentFlow, ProductType, SkuKey, WarrantyStatus } from "../types/api";
 import {
   getCodeStatusMeta,
   getOrderDisplayStatusMeta,
@@ -39,12 +39,16 @@ export function WarrantyStatusBadge({ status }: { status: WarrantyStatus | null 
 
 export function OrderDisplayStatusBadge({
   skuKey,
+  productType,
+  fulfillmentFlow,
   status,
   warrantyStatus,
   externalOrderId,
   isDispatched,
 }: {
   skuKey: SkuKey;
+  productType?: ProductType | null;
+  fulfillmentFlow?: FulfillmentFlow | null;
   status: CodeStatus;
   warrantyStatus?: WarrantyStatus | null;
   externalOrderId?: string | null;
@@ -52,6 +56,8 @@ export function OrderDisplayStatusBadge({
 }) {
   const meta = getOrderDisplayStatusMeta({
     sku_key: skuKey,
+    product_type: productType,
+    fulfillment_flow: fulfillmentFlow,
     status,
     warranty_status: warrantyStatus,
     external_order_id: externalOrderId,

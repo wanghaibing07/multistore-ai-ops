@@ -27,19 +27,27 @@ import { CopyButton } from "../components/CopyButton";
 import { GmailDoubleInput } from "../components/GmailDoubleInput";
 import { ToneBadge } from "../components/StatusBadge";
 import { useToast } from "../components/ToastProvider";
-import type { CodeStatus, ProductType, PublicCodeResponse, SkuKey, WarrantyStatus } from "../types/api";
+import type {
+  CodeStatus,
+  FulfillmentFlow,
+  PublicCodeResponse,
+  WarrantyStatus,
+} from "../types/api";
 import {
   formatDateTime,
   formatElapsedMinutes,
   getChannelLabel,
   getSkuShortLabel,
-  isCapCutSku,
-  isChatGptSku,
-  isDirectAccountSku,
   isExclusiveUltra2mSku,
-  isExclusiveUltraSku,
   type Tone,
 } from "../utils/format";
+import {
+  getSkuProfile,
+  isHttpUrl,
+  resolveFulfillmentFlow,
+  type DirectAccountUiConfig,
+  type RichTextLine,
+} from "../utils/skuProfiles";
 import { validateGmailInput } from "../utils/validation";
 import { runRedeemViewTransition } from "../utils/viewTransition";
 import paymentClosedExampleUrl from "../assets/guides/google-payments-closed-example.png?inline";
@@ -47,6 +55,55 @@ import paymentClosedExampleUrl from "../assets/guides/google-payments-closed-exa
 const AUTO_POLL_INTERVAL_MS = 30_000;
 const MANUAL_REVIEW_POLL_INTERVAL_MS = 60_000;
 const EXCLUSIVE_WAIT_POLL_INTERVAL_MS = 60_000;
+
+const FALLBACK_DIRECT_CONFIG: DirectAccountUiConfig = {
+  unusedTitle: "确认须知并立即提货",
+  unusedSubtitle: "勾选下方须知后点击提货按钮，系统将自动为你获取交付内容。",
+  noticeItems: [
+    {
+      lead: "自助提货说明：",
+      text: "确认提货后系统将自动获取对应交付凭据，请妥善保存页面展示的内容。",
+    },
+  ],
+  checkboxText: "已阅读并确认以上提货与售后说明。",
+  submitLabel: "确认须知，立即提货",
+  submittingLabel: "正在提货...",
+  submitCompletedToast: "提货内容已出货，请妥善保存",
+  submitWaitingToast: "已受理订单，正在等待自动发货",
+  waitingTitle: "已受理订单，正在为你获取交付内容",
+  waitingFallbackEta: "完成后本页将自动展示最新内容，可收藏本页随时查看。",
+  waitingNote: "可随时点击右侧按钮手动刷新状态。",
+  completedBannerTitle: "交付内容已就绪，请妥善保存",
+  credentialsHeading: "交付凭据明细",
+  copyAllToast: "已复制全部交付内容",
+  credentialHint: "提示：请直接点击每行右侧按钮复制或打开，避免手动输入出错。",
+  primaryCtas: [],
+  guideTitle: "使用与售后指引",
+  guideSteps: [
+    {
+      lead: "保存凭据：",
+      text: "随时可使用原兑换码重新打开本页查看已交付内容；如有疑问请复制下方排查凭证联系客服。",
+    },
+  ],
+};
+
+function RichTextLineView({ item }: { item: RichTextLine }) {
+  return (
+    <>
+      {item.lead ? <strong>{item.lead}</strong> : null}
+      {item.text}
+      {item.linkLabel && item.linkUrl ? (
+        <>
+          {item.text && !/\s$/.test(item.text) ? " " : null}
+          <a href={item.linkUrl} target="_blank" rel="noopener noreferrer">
+            {item.linkLabel} <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
+          </a>
+        </>
+      ) : null}
+      {item.tail || null}
+    </>
+  );
+}
 
 interface RedeemRouteState {
   prefetchedRecord?: PublicCodeResponse;
@@ -57,13 +114,12 @@ function staggerStyle(index: number): CSSProperties {
 }
 
 function resolveStepIndex(
-  skuKey: SkuKey,
-  productType: ProductType,
+  flow: FulfillmentFlow,
   status: CodeStatus,
   warrantySubmitted: boolean,
   exclusiveAwaiting: boolean
 ): number {
-  if (productType === "slot" || isDirectAccountSku(skuKey, productType)) {
+  if (flow === "google_ultra_slot" || flow === "generic_slot" || flow === "direct_account") {
     if (status === "completed") return 2;
     if (status === "waiting_fulfillment" || status === "purchasing" || status === "validating") return 1;
     return 0;
@@ -123,21 +179,28 @@ function getBuyerStatusMeta(
   exclusiveAwaiting: boolean,
   exclusivePhase: "golden" | "peak" | "overdue"
 ): { label: string; tone: Tone; pulse?: boolean } {
-  if (isDirectAccountSku(record.sku_key, record.product_type)) {
+  const profile = getSkuProfile(
+    record.sku_key,
+    record.product_type,
+    record.fulfillment_flow,
+    record.delivery_format
+  );
+  const flow = profile.fulfillmentFlow;
+  if (flow === "direct_account") {
     switch (record.status) {
       case "unused":
         return { label: "待提货", tone: "neutral" };
       case "validating":
       case "purchasing":
-        return { label: "正在出号", tone: "info", pulse: true };
+        return { label: profile.buyerProcessingStatusLabel, tone: "info", pulse: true };
       case "waiting_fulfillment":
         return {
-          label: record.sku_key === "gpt_pro_100" ? "24h 人工配号中" : "等待配号出货",
+          label: profile.buyerWaitingStatusLabel,
           tone: "warning",
           pulse: true,
         };
       case "completed":
-        return { label: "已出号", tone: "success" };
+        return { label: profile.buyerCompletedStatusLabel, tone: "success" };
       case "needs_manual_review":
         return { label: "人工处理中", tone: "warning" };
       case "revoked":
@@ -146,7 +209,7 @@ function getBuyerStatusMeta(
         return { label: "处理中", tone: "info" };
     }
   }
-  if (isExclusiveUltraSku(record.sku_key)) {
+  if (flow === "exclusive_admin") {
     if (record.status === "unused") {
       return { label: "待领会员邮箱", tone: "neutral" };
     }
@@ -187,13 +250,13 @@ function getBuyerStatusMeta(
     case "validating":
       return { label: "核对中", tone: "info", pulse: true };
     case "purchasing":
-      return { label: "正在下单", tone: "info", pulse: true };
+      return { label: profile.buyerProcessingStatusLabel, tone: "info", pulse: true };
     case "waiting_fulfillment":
-      return { label: "排队拉人中", tone: "warning", pulse: true };
+      return { label: profile.buyerWaitingStatusLabel, tone: "warning", pulse: true };
     case "delivered_pending_warranty":
       return { label: "已领邮箱 · 待登记交付排队", tone: "info" };
     case "completed":
-      return { label: "邀请已发出", tone: "success" };
+      return { label: profile.buyerCompletedStatusLabel, tone: "success" };
     case "needs_manual_review":
       return { label: "人工处理中", tone: "warning" };
     case "revoked":
@@ -245,6 +308,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [checkFamily, setCheckFamily] = useState(false);
   const [checkPayment, setCheckPayment] = useState(false);
   const [checkSlotRule, setCheckSlotRule] = useState(false);
+  const [genericSlotChecks, setGenericSlotChecks] = useState<Record<string, boolean>>({});
   const [checkExclusiveRule, setCheckExclusiveRule] = useState(false);
   const [checkDirectRule, setCheckDirectRule] = useState(false);
 
@@ -311,6 +375,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   useEffect(() => {
     setPaymentExampleOpen(false);
+    setGenericSlotChecks({});
   }, [code]);
 
   useEffect(() => {
@@ -378,16 +443,25 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     runRedeemViewTransition(() => navigate("/"), "back");
   };
 
-  const isSlot = record?.product_type === "slot";
-  const isExclusive = Boolean(record && isExclusiveUltraSku(record.sku_key));
+  const flow = record
+    ? resolveFulfillmentFlow(record.sku_key, record.product_type, record.fulfillment_flow)
+    : null;
+  const profile = record
+    ? getSkuProfile(
+        record.sku_key,
+        record.product_type,
+        record.fulfillment_flow,
+        record.delivery_format
+      )
+    : null;
+  const isGoogleUltraSlot = flow === "google_ultra_slot";
+  const isGenericSlot = flow === "generic_slot";
+  const isExclusive = flow === "exclusive_admin";
   const isExclusive2m = Boolean(record && isExclusiveUltra2mSku(record.sku_key));
-  const isDirectAccount = Boolean(
-    record && isDirectAccountSku(record.sku_key, record.product_type)
-  );
-  const isChatGptDirect = Boolean(record && isChatGptSku(record.sku_key));
-  const isCapCutDirect = Boolean(record && isCapCutSku(record.sku_key));
-  const isPro100Direct = record?.sku_key === "gpt_pro_100";
+  const isDirectAccount = flow === "direct_account";
   const isRandomCreditSlot = record?.sku_key === "ultra_shared_slot_random";
+  const genericSlotConfig = isGenericSlot ? profile?.slotConfig ?? null : null;
+  const directConfig = isDirectAccount ? profile?.directConfig ?? FALLBACK_DIRECT_CONFIG : null;
   const exclusiveAwaitingRaw = Boolean(record && isExclusiveAwaitingActivation(record, false));
   const exclusiveAwaiting = Boolean(
     record && isExclusiveAwaitingActivation(record, exclusiveWaitDismissed)
@@ -476,7 +550,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         `商品：${record.sku_title}`,
         `当前状态：${buyerStatusMeta ? buyerStatusMeta.label : record.status} (${record.status})`,
         ...(isDirectAccount
-          ? [`已交付账号：${record.delivery?.account_text || "尚未出号"}`]
+          ? [`已交付内容：${record.delivery?.account_text || "尚未出货"}`]
           : [
               `邮箱：${
                 record.buyer_email_masked || record.warranty?.admin_email_masked || "未填写"
@@ -493,13 +567,20 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     ? checkFamily && checkPayment && checkExclusiveRule
     : isDirectAccount
     ? checkDirectRule
+    : isGenericSlot
+    ? Boolean(
+        genericSlotConfig &&
+          genericSlotConfig.checks.every((checkItem) => Boolean(genericSlotChecks[checkItem.id]))
+      )
     : checkFamily && checkPayment && checkSlotRule;
 
   const handleSlotSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setRedeemError(null);
     if (!preflightReady) {
-      setRedeemError("请先勾选上面的三项提货前确认。");
+      setRedeemError(
+        isGenericSlot ? "请先勾选上方的提货前确认项。" : "请先勾选上面的三项提货前确认。"
+      );
       return;
     }
     if (!slotEmailCheck.valid) {
@@ -516,7 +597,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       if (updated.status === "needs_manual_review") {
         pushToast("已转人工处理，收藏本页随时看进度", "info");
       } else {
-        pushToast("提交成功，已经开始排队拉人", "success");
+        pushToast(
+          genericSlotConfig?.submitSuccessToast || "提交成功，已经开始排队拉人",
+          "success"
+        );
       }
     } catch (err) {
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
@@ -578,19 +662,26 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         preflight_confirmed: true,
       });
       setRecord(updated);
+      const updatedProfile = getSkuProfile(
+        updated.sku_key,
+        updated.product_type,
+        updated.fulfillment_flow,
+        updated.delivery_format
+      );
       if (updated.status === "needs_manual_review") {
         pushToast("已转人工处理，收藏本页随时看进度", "info");
       } else if (updated.status === "waiting_fulfillment") {
         pushToast(
-          updated.sku_key === "gpt_pro_100"
-            ? "已进入 24 小时人工配号队列，收藏本页随时回看"
-            : "已受理订单，正在等待自动出号",
+          updatedProfile.directConfig?.submitWaitingToast || "已受理订单，正在等待自动发货",
           "info"
         );
       } else if (updated.status === "completed") {
-        pushToast("账号信息已出货，请妥善保存登录凭据", "success");
+        pushToast(
+          updatedProfile.directConfig?.submitCompletedToast || "提货内容已出货，请妥善保存",
+          "success"
+        );
       } else {
-        pushToast("提货请求已提交，正在为你出号", "info");
+        pushToast("提货请求已提交，正在为你处理", "info");
       }
     } catch (err) {
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
@@ -622,20 +713,25 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             ? updated.cooldown_seconds
             : 15
         );
-        if (isDirectAccountSku(updated.sku_key, updated.product_type)) {
+        const updatedProfile = getSkuProfile(
+          updated.sku_key,
+          updated.product_type,
+          updated.fulfillment_flow,
+          updated.delivery_format
+        );
+        const updatedFlow = updatedProfile.fulfillmentFlow;
+        if (updatedFlow === "direct_account") {
           if (updated.status === "completed") {
-            pushToast("账号信息已出货，快在下方复制保存", "success");
+            pushToast(updatedProfile.manualRefreshCompletedToast, "success");
           } else if (updated.status === "waiting_fulfillment") {
             pushToast(
-              updated.sku_key === "gpt_pro_100"
-                ? "进度已同步，仍在 24 小时人工配号队列中"
-                : "进度已同步，仍在等待自动出号",
+              `进度已同步，当前状态：${updatedProfile.buyerWaitingStatusLabel}`,
               "info"
             );
           } else {
             pushToast("进度已刷新", "info");
           }
-        } else if (isExclusiveUltraSku(updated.sku_key)) {
+        } else if (updatedFlow === "exclusive_admin") {
           if (updated.fulfillment.exclusive_activated_at) {
             pushToast("独享家庭组已确认生效，现在可以拉家人一起用", "success");
           } else if (updated.status === "delivered_pending_warranty") {
@@ -646,7 +742,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             pushToast("进度已刷新", "info");
           }
         } else if (updated.status === "completed") {
-          pushToast("家庭组邀请发出来了，快去邮箱查收", "success");
+          pushToast(updatedProfile.manualRefreshCompletedToast, "success");
         } else {
           pushToast("进度已刷新", "info");
         }
@@ -716,20 +812,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     record?.warranty?.status === "registered_upstream" ||
     Boolean(record?.fulfillment?.exclusive_activated_at);
   const isFullyCompleted = Boolean(record && record.status === "completed" && !exclusiveAwaiting);
-  const activeStep = record
-    ? resolveStepIndex(
-        record.sku_key,
-        record.product_type,
-        record.status,
-        warrantySubmitted,
-        exclusiveAwaiting
-      )
+  const activeStep = record && flow
+    ? resolveStepIndex(flow, record.status, warrantySubmitted, exclusiveAwaiting)
     : 0;
-  const steps = isExclusive
-    ? ["领邮箱", "建组登记排队", "等待会员邮箱进组", "生效完成"]
-    : isDirectAccount
-    ? ["确认须知", isPro100Direct ? "24h 现配" : "现货秒发", "提取账密"]
-    : ["填邮箱", "排队拉人", "收邀请"];
+  const steps = profile ? profile.stepperSteps : ["填邮箱", "排队拉人", "收邀请"];
 
   const accountCredentials =
     record && isExclusive && record.delivery
@@ -763,25 +849,26 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     Boolean(record?.fulfillment.exclusive_activated_at)
   );
   const isBuyerGmail =
-    !record?.buyer_email_masked ||
-    /@(gmail|googlemail)\.com$/i.test(record.buyer_email_masked);
+    Boolean(
+      record?.buyer_email_masked && /@(gmail|googlemail)\.com$/i.test(record.buyer_email_masked)
+    ) || (isGoogleUltraSlot && !record?.buyer_email_masked);
   const hasMobileGmailDock = Boolean(
-    record && isSlot && record.status === "completed" && isBuyerGmail
+    record && isGoogleUltraSlot && record.status === "completed" && isBuyerGmail
   );
-  const chibiBubbleText = isDirectAccount
-    ? record?.status === "completed"
-      ? "账号已出货，请妥善保存登录信息"
-      : isPro100Direct && record?.status === "waiting_fulfillment"
-      ? "已排单配号，24 小时内自动显示在本页"
-      : isPro100Direct
-      ? "本款为 24h 现配非秒发，确认须知后提交排单"
-      : "现货秒发，确认须知点按钮几秒出号"
-    : isExclusive
+  const chibiBubbleText = isExclusive
     ? exclusiveAwaiting
       ? "一般 3-7 小时进组，关掉本页也不掉队"
       : exclusiveActivated
       ? "家庭组已生效，快去拉 4 位家人共享吧"
       : "发完家庭组邀请记得回来填你的常用主邮箱"
+    : profile
+    ? record?.status === "completed"
+      ? profile.chibiCompletedBubble
+      : record?.status === "waiting_fulfillment" ||
+        record?.status === "validating" ||
+        record?.status === "purchasing"
+      ? profile.chibiWaitingBubble
+      : profile.chibiUnusedBubble
     : "没看到邀请邮件记得翻垃圾箱";
   const exclusiveWarrantyNotice = (
     <div className="inset-panel stack-sm">
@@ -995,7 +1082,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     </div>
                   </div>
                 </div>
-                {!isDirectAccount ? (
+                {isGoogleUltraSlot || isExclusive ? (
                   <div className="callout callout-danger">
                     <CastoriceIcon name="alert" size={18} className="callout-icon" />
                     <div>
@@ -1053,9 +1140,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             ) : null}
 
             {/* ===============================================================
-                FLOW A: SHARED SLOT (ultra_shared_slot)
+                FLOW A1: GOOGLE ULTRA SHARED SLOT (google_ultra_slot)
                =============================================================== */}
-            {isSlot && record.status === "unused" ? (
+            {isGoogleUltraSlot && record.status === "unused" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div>
                   <h2 className="card-title">填开通会员的邮箱</h2>
@@ -1221,7 +1308,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             ) : null}
 
             {/* Shared Slot: Waiting / Processing */}
-            {isSlot &&
+            {isGoogleUltraSlot &&
             (record.status === "waiting_fulfillment" ||
               record.status === "validating" ||
               record.status === "purchasing") ? (
@@ -1286,7 +1373,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             ) : null}
 
             {/* Shared Slot: Completed */}
-            {isSlot && record.status === "completed" ? (
+            {isGoogleUltraSlot && record.status === "completed" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div className="callout callout-success">
                   <CastoriceIcon name="mail" size={20} className="callout-icon" />
@@ -1355,6 +1442,282 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     </a>
                   </div>
                 ) : null}
+              </section>
+            ) : null}
+
+            {/* ===============================================================
+                FLOW A2: GENERIC BRAND SLOT (ChatGPT Business / Adobe CC Slot)
+               =============================================================== */}
+            {isGenericSlot && genericSlotConfig && record.status === "unused" ? (
+              <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
+                <div>
+                  <h2 className="card-title">{genericSlotConfig.heading}</h2>
+                  <p className="card-subtitle">{genericSlotConfig.subtitle}</p>
+                </div>
+
+                <div className="stack-sm">
+                  {genericSlotConfig.checks.map((checkItem) => {
+                    const checked = Boolean(genericSlotChecks[checkItem.id]);
+                    return (
+                      <label
+                        key={checkItem.id}
+                        className={`check-card ${checked ? "is-checked" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={submittingRedeem}
+                          onChange={(event) =>
+                            setGenericSlotChecks((prev) => ({
+                              ...prev,
+                              [checkItem.id]: event.target.checked,
+                            }))
+                          }
+                        />
+                        <div className="check-card-body">
+                          <RichTextLineView item={checkItem} />
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {genericSlotConfig.rules.length > 0 ? (
+                  <div className="inset-panel stack-sm">
+                    <strong style={{ fontSize: 13.5 }}>提货与质保须知</strong>
+                    <ol className="guide-steps">
+                      {genericSlotConfig.rules.map((ruleItem, idx) => (
+                        <li key={idx}>
+                          <RichTextLineView item={ruleItem} />
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ) : null}
+
+                <form onSubmit={(event) => void handleSlotSubmit(event)} className="stack">
+                  <GmailDoubleInput
+                    email={buyerEmail}
+                    onEmailChange={setBuyerEmail}
+                    primaryLabel={genericSlotConfig.emailLabel}
+                    placeholder={genericSlotConfig.emailPlaceholder}
+                    helperText={genericSlotConfig.emailHelper}
+                    warningText={genericSlotConfig.emailWarning}
+                    disabled={submittingRedeem}
+                  />
+
+                  <div className="presubmit-box">
+                    <ul className="presubmit-list">
+                      <li className={`presubmit-item ${slotEmailCheck.valid ? "is-pass" : ""}`}>
+                        {slotEmailCheck.valid ? (
+                          <CastoriceIcon name="check" size={15} />
+                        ) : (
+                          <span className="presubmit-dot" aria-hidden="true" />
+                        )}
+                        <span>已填好并核对接收邀请的邮箱格式</span>
+                      </li>
+                      <li className={`presubmit-item ${preflightReady ? "is-pass" : ""}`}>
+                        {preflightReady ? (
+                          <CastoriceIcon name="check" size={15} />
+                        ) : (
+                          <span className="presubmit-dot" aria-hidden="true" />
+                        )}
+                        <span>已勾选上方全部提货前确认项</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  {redeemError ? (
+                    <div className="callout callout-danger" role="alert">
+                      <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                      <div>{redeemError}</div>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="submit"
+                    className={`btn btn-primary btn-lg btn-block ${submittingRedeem ? "is-loading" : ""}`}
+                    disabled={!preflightReady || !slotEmailCheck.valid || submittingRedeem}
+                    aria-busy={submittingRedeem}
+                  >
+                    {submittingRedeem ? (
+                      <>
+                        <CastoriceIcon name="refresh" size={17} spin />
+                        <span>{genericSlotConfig.submittingLabel}</span>
+                      </>
+                    ) : (
+                      <span>{genericSlotConfig.submitLabel}</span>
+                    )}
+                  </button>
+                </form>
+              </section>
+            ) : null}
+
+            {isGenericSlot &&
+            genericSlotConfig &&
+            (record.status === "waiting_fulfillment" ||
+              record.status === "validating" ||
+              record.status === "purchasing") ? (
+              <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
+                <div className="callout callout-info">
+                  <CastoriceIcon name="refresh" size={18} className="callout-icon" />
+                  <div>
+                    <strong>{genericSlotConfig.waitingTitle}</strong>
+                    <div style={{ marginTop: 4 }}>
+                      {record.fulfillment.eta_text || genericSlotConfig.waitingFallbackEta}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="kv-grid">
+                  <div className="kv-item">
+                    <div className="kv-label">{sharedRecipientLabel}</div>
+                    <div className="kv-value mono">{record.buyer_email_masked || "-"}</div>
+                  </div>
+                  <div className="kv-item">
+                    <div className="kv-label">已经等了</div>
+                    <div className="kv-value tabular">
+                      {formatElapsedMinutes(record.fulfillment.elapsed_minutes)}
+                    </div>
+                  </div>
+                  <div className="kv-item">
+                    <div className="kv-label">提交时间</div>
+                    <div className="kv-value tabular">
+                      {formatDateTime(record.fulfillment.submitted_at)}
+                    </div>
+                  </div>
+                  <div className="kv-item">
+                    <div className="kv-label">上次查进度</div>
+                    <div className="kv-value tabular">
+                      {formatDateTime(record.fulfillment.last_polled_at)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="auto-refresh-pill" aria-live="polite">
+                  <CastoriceIcon name="refresh" size={14} />
+                  <span>
+                    页面可见时每 30 秒自动查一次，下次自动刷新倒计时：
+                    <strong className="tabular"> {autoPollCountdown}s</strong>
+                  </span>
+                </div>
+
+                <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13, color: "var(--ink-3)" }}>
+                    {genericSlotConfig.waitingNote || record.support_hint}
+                  </span>
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <CopyButton
+                      text={supportTicketText}
+                      label="复制排查凭证"
+                      copiedLabel="✓ 已复制"
+                      toastMessage="已复制排查凭证"
+                      variant="secondary"
+                      size="sm"
+                    />
+                    <button
+                      type="button"
+                      className={`btn btn-secondary btn-sm ${refreshing ? "is-loading" : ""}`}
+                      disabled={refreshing || cooldownLeft > 0}
+                      aria-busy={refreshing}
+                      onClick={() => void handleManualRefresh()}
+                    >
+                      <CastoriceIcon name="refresh" size={15} spin={refreshing} />
+                      <span>
+                        {refreshing
+                          ? "正在查..."
+                          : cooldownLeft > 0
+                          ? `稍后再查 (${cooldownLeft}s)`
+                          : "手动查一下进度"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {isGenericSlot && genericSlotConfig && record.status === "completed" ? (
+              <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
+                <div className="callout callout-success">
+                  <CastoriceIcon name="mail" size={20} className="callout-icon" />
+                  <div>
+                    <strong>{genericSlotConfig.completedBannerTitle}</strong>
+                    <div style={{ marginTop: 4 }}>
+                      {genericSlotConfig.completedSubtitle}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="kv-grid">
+                  <div className="kv-item">
+                    <div className="kv-label">{sharedRecipientLabel}</div>
+                    <div className="kv-value mono kv-value-email">
+                      {record.buyer_email_masked || "-"}
+                    </div>
+                  </div>
+                  <div className="kv-item">
+                    <div className="kv-label">发邀请时间</div>
+                    <div className="kv-value tabular">
+                      {formatDateTime(record.fulfillment.completed_at)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="inset-panel stack-sm">
+                  <strong style={{ fontSize: 13.5 }}>{genericSlotConfig.completedHeading}</strong>
+                  <ol className="guide-steps">
+                    {genericSlotConfig.completedSteps.map((stepItem, idx) => (
+                      <li key={idx}>
+                        <RichTextLineView item={stepItem} />
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                {genericSlotConfig.completedCtas.length > 0 || isBuyerGmail ? (
+                  <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                    {genericSlotConfig.completedCtas.map((cta) => (
+                      <a
+                        key={cta.url}
+                        href={cta.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
+                      >
+                        <CastoriceIcon
+                          name={cta.variant === "primary" ? "check" : "emblem"}
+                          size={16}
+                        />
+                        <span>{cta.label}</span>
+                        <CastoriceIcon name="external" size={14} />
+                      </a>
+                    ))}
+                    {isBuyerGmail ? (
+                      <a
+                        href="https://mail.google.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-secondary"
+                      >
+                        <CastoriceIcon name="mail" size={16} />
+                        <span>打开 Gmail 查收邀请</span>
+                        <CastoriceIcon name="external" size={14} />
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{record.support_hint}</span>
+                  <CopyButton
+                    text={supportTicketText}
+                    label="复制排查凭证"
+                    copiedLabel="✓ 已复制"
+                    toastMessage="已复制排查凭证"
+                    variant="ghost"
+                    size="sm"
+                  />
+                </div>
               </section>
             ) : null}
 
@@ -2068,87 +2431,24 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             ) : null}
 
             {/* ===============================================================
-                FLOW C: DIRECT ACCOUNT (ChatGPT / Gmail)
+                FLOW C: DIRECT DELIVERY (Accounts / Invite Links / API Relay / Vouchers)
                =============================================================== */}
-            {isDirectAccount && record.status === "unused" ? (
+            {isDirectAccount && directConfig && record.status === "unused" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div>
-                  <h2 className="card-title">
-                    {isPro100Direct
-                      ? "确认须知并提交 24h 现配排单（非秒发）"
-                      : "确认须知并立即提货（现货秒发）"}
-                  </h2>
-                  <p className="card-subtitle">
-                    {isPro100Direct
-                      ? "本款为下单现配独立号（非现货秒出）：点下方按钮即可自动提交排单，24 小时内配好后直接显示在本页，无货 100% 全额退款，无需再私信催单。"
-                      : isChatGptDirect
-                      ? "现货秒发独立成品号（电脑网页 / iPhone / Android 全设备可用）：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱、密码与 2FA 安全密钥。"
-                      : isCapCutDirect
-                      ? "现货秒发 CapCut Pro 独立成品号（30 天个人版）：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱与密码，登录国际版 CapCut 即可使用。"
-                      : "现货秒发独立 Gmail 邮箱：勾选下方须知后点按钮，几秒内直接在本页输出完整邮箱与密码（部分批次附带辅助邮箱或 2FA，以页面实际显示为准）。"}
-                  </p>
+                  <h2 className="card-title">{directConfig.unusedTitle}</h2>
+                  <p className="card-subtitle">{directConfig.unusedSubtitle}</p>
                 </div>
 
                 <div className="inset-panel stack-sm">
                   <strong style={{ fontSize: 13.5 }}>提货与质保须知</strong>
-                  {isChatGptDirect ? (
-                    <ol className="guide-steps">
-                      <li>
-                        <strong>新手登录要点（电脑/手机通用）</strong>：打开{" "}
-                        <a href="https://chatgpt.com" target="_blank" rel="noreferrer">
-                          chatgpt.com
-                        </a>{" "}
-                        粘贴账号邮箱点 Continue；如弹出「Check your inbox / 邮箱验证码」，<strong>不要去查邮箱</strong>，直接点底部{" "}
-                        <strong>Continue with password</strong> 用密码登录（切勿点 Google / Apple 快捷登录）。若提示 2FA 动态安全码，打开{" "}
-                        <a href="https://2fa.live" target="_blank" rel="noreferrer">
-                          2fa.live
-                        </a>{" "}
-                        将密钥粘进上方输入框点 <strong>Submit</strong>，复制<strong>最后 6 位数字</strong>即可。成品号不含原邮箱收件权、不支持换绑邮箱。
+                  <ol className="guide-steps">
+                    {directConfig.noticeItems.map((noticeItem, idx) => (
+                      <li key={idx}>
+                        <RichTextLineView item={noticeItem} />
                       </li>
-                      <li>
-                        <strong>特别提醒（保护会员权益）</strong>：个人日常网页/App 正常对话放心使用。如遇{" "}
-                        <strong>Device Limit Reached（设备上限）</strong> 弹窗，<strong>千万别点 Cancel Subscription（取消订阅）</strong>（自行取消会导致会员立刻失效且不在质保范围），请保持页面立刻截屏找客服处理。请勿接入 9Router、反代/中转、号池、脚本并发或多人共享，也不建议自行移除或修改 2FA 以免锁号。
-                      </li>
-                      <li>
-                        <strong>交付与质保说明</strong>：
-                        {isPro100Direct
-                          ? "本款为下单现配（非秒发），提交排单后 24 小时内自动出号，无货 100% 全额退款，进入排单后不支持中途取消；交付起享 7 天双质保（保 7 天内非违规封号/掉订阅，满 7 天后无质保）；不包 Codex 登录与短信验证。"
-                          : "本款为现货秒发（iOS/GGPay 仅代表官方订阅扣费渠道，不限你的使用设备），交付起享 30 天双质保（30 天内非违规封号/掉订阅免费补换或按剩余天数退款）；不包 Codex 登录与短信验证；出号后非商品质量问题不支持退换。"}
-                      </li>
-                    </ol>
-                  ) : isCapCutDirect ? (
-                    <ol className="guide-steps">
-                      <li>
-                        <strong>登录前先更新 App</strong>：请先将手机或电脑上的国际版 CapCut（或打开官网{" "}
-                        <a href="https://www.capcut.com" target="_blank" rel="noreferrer">
-                          capcut.com
-                        </a>
-                        ）更新至最新版本再登录，避免旧版本引发登录异常或权限不同步。
-                      </li>
-                      <li>
-                        <strong>限 1-2 台个人设备自用</strong>：建议固定在个人常用设备登录（最多 1-2 台，如 1 台手机 + 1 台电脑）；请勿多人共享、频繁切换设备，也请勿修改账号邮箱、密码及个人资料。
-                      </li>
-                      <li>
-                        <strong>30 天 Pro 订阅质保说明</strong>：交付起享 30 天 Pro 会员订阅权限质保（非个人原因掉 Pro 免费处理）；仅质保 Pro 订阅权限本身，不保因多设备频繁登录、本地网络或旧版 App 引起的登录与功能报错；虚拟商品出货后非质量问题不支持退换。
-                      </li>
-                    </ol>
-                  ) : (
-                    <ol className="guide-steps">
-                      <li>
-                        <strong>现货秒发交付</strong>：确认后几秒内直接在本页显示完整 Gmail 邮箱与密码（部分批次附带辅助邮箱或 2FA，以实际显示为准）；请自备可正常访问 Google 官方的网络环境。
-                      </li>
-                      <li>
-                        <strong>安全验号与改密说明</strong>：请在 <strong>24 小时内</strong>用干净独立网络打开{" "}
-                        <a href="https://mail.google.com" target="_blank" rel="noreferrer">
-                          mail.google.com
-                        </a>{" "}
-                        登录验号；<strong>首登成功后建议先在固定设备稳用 24 小时～7 天再改密码和辅邮</strong>（新设备刚登就秒改资料，极易被谷歌误判为盗号触发风控锁号）。
-                      </li>
-                      <li>
-                        <strong>24 小时首登质保说明</strong>：收货 24 小时内首次登录遇密码错误、账号停用或强制跳手机验证，截屏找客服免费包换；<strong>首次登录成功即质保结束</strong>，超 24h 未首登或首登后因网络环境/秒改资料/群发滥用触发风控不在质保范围；含试用资格款仅含试用资格，不含已付费会员，不包特定第三方平台过审。
-                      </li>
-                    </ol>
-                  )}
+                    ))}
+                  </ol>
                 </div>
 
                 <label className={`check-card ${checkDirectRule ? "is-checked" : ""}`}>
@@ -2159,19 +2459,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     onChange={(event) => setCheckDirectRule(event.target.checked)}
                   />
                   <div className="check-card-body">
-                    {isChatGptDirect ? (
-                      <>
-                        <strong>已阅读并知晓登录方式与质保说明</strong>：使用 Continue with password + 2FA 登录，遇设备上限弹窗不点取消订阅，不接入 9Router/反代/共享、不换绑邮箱；虚拟商品提交/出货后非质量问题不支持退换。
-                      </>
-                    ) : isCapCutDirect ? (
-                      <>
-                        <strong>已阅读并知晓使用与质保说明</strong>：登录前先更新至最新版 CapCut，限 1-2 台设备自用，不修改账号邮箱与资料，仅质保 30 天 Pro 订阅权限；虚拟商品出货后非质量问题不支持退换。
-                      </>
-                    ) : (
-                      <>
-                        <strong>已阅读并知晓 24 小时首登质保说明</strong>：首登成功即质保结束，稳用 24 小时～7 天后再改密绑辅邮；虚拟商品出货后非质量问题不支持退换。
-                      </>
-                    )}
+                    <strong>{directConfig.checkboxText}</strong>
                   </div>
                 </label>
 
@@ -2192,12 +2480,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     {submittingRedeem ? (
                       <>
                         <CastoriceIcon name="refresh" size={17} spin />
-                        <span>{isPro100Direct ? "正在提交配号..." : "正在自动出号..."}</span>
+                        <span>{directConfig.submittingLabel}</span>
                       </>
                     ) : (
                       <>
                         <CastoriceIcon name="check" size={18} />
-                        <span>{isPro100Direct ? "确认须知，提交 24h 配号" : "确认须知，立即提货"}</span>
+                        <span>{directConfig.submitLabel}</span>
                       </>
                     )}
                   </button>
@@ -2206,6 +2494,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             ) : null}
 
             {isDirectAccount &&
+            directConfig &&
             (record.status === "validating" ||
               record.status === "purchasing" ||
               record.status === "waiting_fulfillment") ? (
@@ -2215,16 +2504,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <div>
                     <strong>
                       {record.status === "waiting_fulfillment"
-                        ? isPro100Direct
-                          ? "已进入 24 小时人工配号队列，配好后自动显示在本页"
-                          : "上游已受理订单，正在等待自动交付"
-                        : "正在为你自动提取账号信息"}
+                        ? directConfig.waitingTitle
+                        : profile?.buyerProcessingStatusLabel || "正在为你自动获取交付内容"}
                     </strong>
                     <div style={{ marginTop: 4 }}>
-                      {record.fulfillment.eta_text ||
-                        (isPro100Direct
-                          ? "下单后 24 小时内人工配号交付，请收藏本页随时回看"
-                          : "现货秒发，一般数秒内自动显示账号密码")}
+                      {record.fulfillment.eta_text || directConfig.waitingFallbackEta}
                     </div>
                   </div>
                 </div>
@@ -2233,7 +2517,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <div className="kv-item">
                     <div className="kv-label">当前状态</div>
                     <div className="kv-value">
-                      {buyerStatusMeta ? buyerStatusMeta.label : "等待出号"}
+                      {buyerStatusMeta ? buyerStatusMeta.label : "等待处理"}
                     </div>
                   </div>
                   <div className="kv-item">
@@ -2260,9 +2544,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
                 <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 13, color: "var(--ink-3)" }}>
-                    {isPro100Direct
-                      ? "可以放心关闭或收藏本页，配好后随时打开链接即可查看账密。"
-                      : "一般数秒内自动完成，也可点击右侧手动刷新。"}
+                    {directConfig.waitingNote}
                   </span>
                   <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                     <CopyButton
@@ -2294,12 +2576,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               </section>
             ) : null}
 
-            {isDirectAccount && record.status === "completed" ? (
+            {isDirectAccount && directConfig && record.status === "completed" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div className="callout callout-success">
                   <CastoriceIcon name="check" size={19} className="callout-icon" />
                   <div>
-                    <strong>账号已出货（完整明文），请妥善保存登录信息</strong>
+                    <strong>{directConfig.completedBannerTitle}</strong>
                     <div style={{ marginTop: 4 }}>
                       {record.fulfillment.completed_at
                         ? `出货时间：${formatDateTime(record.fulfillment.completed_at)}，随时可凭兑换码重新打开本页查看。`
@@ -2310,13 +2592,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
                 <div className="stack-sm">
                   <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <strong style={{ fontSize: 14.5 }}>登录凭据明细</strong>
+                    <strong style={{ fontSize: 14.5 }}>{directConfig.credentialsHeading}</strong>
                     {directRawText ? (
                       <CopyButton
                         text={directRawText}
                         label="复制完整一行"
                         copiedLabel="✓ 已复制全部"
-                        toastMessage="已复制完整账号信息"
+                        toastMessage={directConfig.copyAllToast}
                         variant="primary"
                         size="sm"
                       />
@@ -2340,14 +2622,27 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                               {cred.value}
                             </div>
                           </div>
-                          <CopyButton
-                            text={cred.value}
-                            label="复制"
-                            copiedLabel="✓ 已复制"
-                            toastMessage={`已复制${cred.label}`}
-                            variant="secondary"
-                            size="sm"
-                          />
+                          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                            {isHttpUrl(cred.value) ? (
+                              <a
+                                href={cred.value.trim()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn btn-secondary btn-sm"
+                              >
+                                <span>打开链接</span>
+                                <CastoriceIcon name="external" size={14} />
+                              </a>
+                            ) : null}
+                            <CopyButton
+                              text={cred.value}
+                              label="复制"
+                              copiedLabel="✓ 已复制"
+                              toastMessage={`已复制${cred.label}`}
+                              variant="secondary"
+                              size="sm"
+                            />
+                          </div>
                         </div>
                       ))
                     ) : (
@@ -2357,124 +2652,39 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     )}
                   </div>
 
-                  <div className="field-hint">
-                    提示：请直接点每行右侧「复制」按钮分别粘贴，避免手动输入多空格或漏字符
-                    {isChatGptDirect ? "（若邮箱里带有「+」号，它是完整邮箱地址的一部分，请勿删改）" : ""}。
-                  </div>
+                  <div className="field-hint">{directConfig.credentialHint}</div>
                 </div>
 
-                <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
-                  {isChatGptDirect ? (
-                    <>
+                {directConfig.primaryCtas.length > 0 ? (
+                  <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                    {directConfig.primaryCtas.map((cta) => (
                       <a
-                        href="https://chatgpt.com"
+                        key={cta.url}
+                        href={cta.url}
                         target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-primary"
+                        rel="noopener noreferrer"
+                        className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
                       >
-                        <CastoriceIcon name="check" size={16} />
-                        <span>打开 ChatGPT 官网登录</span>
+                        <CastoriceIcon
+                          name={cta.variant === "primary" ? "check" : "emblem"}
+                          size={16}
+                        />
+                        <span>{cta.label}</span>
                         <CastoriceIcon name="external" size={14} />
                       </a>
-                      <a
-                        href="https://2fa.live"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-secondary"
-                      >
-                        <CastoriceIcon name="emblem" size={16} />
-                        <span>打开 2FA 取码工具 (2fa.live)</span>
-                        <CastoriceIcon name="external" size={14} />
-                      </a>
-                    </>
-                  ) : isCapCutDirect ? (
-                    <a
-                      href="https://www.capcut.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-primary"
-                    >
-                      <CastoriceIcon name="check" size={16} />
-                      <span>打开 CapCut 国际版官网 (capcut.com)</span>
-                      <CastoriceIcon name="external" size={14} />
-                    </a>
-                  ) : (
-                    <a
-                      href="https://mail.google.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-primary"
-                    >
-                      <CastoriceIcon name="mail" size={16} />
-                      <span>去 Gmail 官方登录 (mail.google.com)</span>
-                      <CastoriceIcon name="external" size={14} />
-                    </a>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : null}
 
                 <div className="inset-panel stack-sm">
-                  <strong style={{ fontSize: 13.5 }}>
-                    {isChatGptDirect
-                      ? "新手登录步骤与质保提醒（1 分钟上手）"
-                      : isCapCutDirect
-                      ? "新手登录与 30 天质保指引"
-                      : "新手安全验号与改密指引"}
-                  </strong>
-                  {isChatGptDirect ? (
-                    <ol className="guide-steps">
-                      <li>
-                        点上方按钮打开{" "}
-                        <a href="https://chatgpt.com" target="_blank" rel="noreferrer">
-                          chatgpt.com
-                        </a>{" "}
-                        （电脑网页 / 手机均可登录），粘贴上方<strong>账号邮箱</strong>点 Continue；如出现「Check your inbox / 邮箱验证码」，<strong>不要去查邮箱</strong>，直接点底部{" "}
-                        <strong>Continue with password</strong> 再粘贴密码（<strong>切勿</strong>点 Google / Apple 快捷登录）。
+                  <strong style={{ fontSize: 13.5 }}>{directConfig.guideTitle}</strong>
+                  <ol className="guide-steps">
+                    {directConfig.guideSteps.map((stepItem, idx) => (
+                      <li key={idx}>
+                        <RichTextLineView item={stepItem} />
                       </li>
-                      <li>
-                        页面提示输入 2FA 动态安全码时，点上方按钮打开{" "}
-                        <a href="https://2fa.live" target="_blank" rel="noreferrer">
-                          2fa.live
-                        </a>{" "}
-                        → 把上方 <strong>2FA 密钥</strong>粘进顶部输入框 → 点 <strong>Submit</strong> → 复制输出框<strong>最后 6 位数字</strong>填入即可（每 30 秒自动刷新）。
-                      </li>
-                      <li>
-                        个人日常网页/App 正常对话放心用；如遇 <strong>Device Limit Reached（设备上限）</strong> 弹窗<strong>千万别点 Cancel Subscription</strong>，立刻截屏并点下方「复制排查凭证」联系客服处理。请勿换绑邮箱、移除 2FA 或接入 9Router/反代/多人共享；
-                        {isPro100Direct ? "交付起享 7 天双质保（满 7 天后无质保）" : "交付起享 30 天双质保"}。
-                      </li>
-                    </ol>
-                  ) : isCapCutDirect ? (
-                    <ol className="guide-steps">
-                      <li>
-                        登录前请先将手机/电脑上的<strong>国际版 CapCut</strong>更新至最新版本（也可点上方按钮访问{" "}
-                        <a href="https://www.capcut.com" target="_blank" rel="noreferrer">
-                          capcut.com
-                        </a>
-                        ），选择邮箱密码方式粘贴上方账号与密码登录即可看到 Pro 会员权限。
-                      </li>
-                      <li>
-                        请固定在 <strong>1-2 台个人常用设备</strong>内使用，不要多人共享或频繁切换设备，也请勿修改账号邮箱、密码和个人资料。
-                      </li>
-                      <li>
-                        <strong>30 天 Pro 订阅质保</strong>：30 天内非个人原因掉 Pro 订阅，请截屏并点下方「复制排查凭证」联系客服免费处理；因多设备频繁登录、改资料、本地网络或旧版 App 引起的登录与功能报错不在质保范围。
-                      </li>
-                    </ol>
-                  ) : (
-                    <ol className="guide-steps">
-                      <li>
-                        请在 <strong>24 小时内</strong>使用干净独立网络，点上方按钮登录{" "}
-                        <a href="https://mail.google.com" target="_blank" rel="noreferrer">
-                          mail.google.com
-                        </a>{" "}
-                        验号；若页面附带辅助邮箱且提示验证身份，请选择「确认您的辅助邮箱」填入。
-                      </li>
-                      <li>
-                        <strong>为什么要稳用 24 小时～7 天再改密码？</strong>刚在新设备登录就立刻改密码/改辅邮，极易被谷歌安全机制误判为盗号并触发风控锁号；先在固定设备稳用 24 小时～7 天后再改密码并绑定自己的辅助邮箱与两步验证最稳妥。
-                      </li>
-                      <li>
-                        <strong>24 小时首登质保</strong>：首登遇密码错误、停用或强制跳手机验证，请在 24 小时内截屏并点下方「复制排查凭证」联系客服免费包换；<strong>首次登录成功即质保结束</strong>。
-                      </li>
-                    </ol>
-                  )}
+                    ))}
+                  </ol>
                 </div>
 
                 <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>

@@ -1,25 +1,29 @@
-import type { AuditEventItem, Channel, CodeStatus, ProductType, SkuKey, WarrantyStatus } from "../types/api";
+import type {
+  AuditEventItem,
+  Channel,
+  CodeStatus,
+  FulfillmentFlow,
+  ProductType,
+  SkuKey,
+  WarrantyStatus,
+} from "../types/api";
+import {
+  ALL_SKU_KEYS,
+  SKU_PROFILES,
+  getSkuProfile,
+  isKnownSkuKey,
+  resolveFulfillmentFlow,
+} from "./skuProfiles";
 
 export type Tone = "neutral" | "info" | "warning" | "success" | "danger";
 
-export const ALL_SKU_OPTIONS: Array<{ value: SkuKey; label: string; shortLabel: string }> = [
-  { value: "ultra_shared_slot", label: "Google Ultra x20 共享车位", shortLabel: "共享车位" },
-  {
-    value: "ultra_shared_slot_random",
-    label: "Google Ultra x20 共享车位（随机积分）",
-    shortLabel: "共享车位（随机积分）",
-  },
-  { value: "ultra_exclusive_admin", label: "Google Ultra x20 独享整组（管理员版）", shortLabel: "独享整组" },
-  { value: "ultra_exclusive_admin_2m", label: "Google Ultra x20 独享整组（2个月管理员版）", shortLabel: "独享整组（2个月）" },
-  { value: "gpt_plus_apple", label: "ChatGPT Plus 成品号（iOS直充·30天双保）", shortLabel: "GPT Plus（iOS）" },
-  { value: "gpt_plus_ggpay", label: "ChatGPT Plus 成品号（GGPay直充·30天双保）", shortLabel: "GPT Plus（GGPay）" },
-  { value: "gpt_pro_100", label: "ChatGPT Pro 100 成品号（24h配号·7天双保）", shortLabel: "GPT Pro 100" },
-  { value: "gmail_ytb_trial", label: "Gmail 稳定号（含YTB试用·24h首登保）", shortLabel: "Gmail（含YTB试用）" },
-  { value: "gmail_new_recovery", label: "Gmail 独立新号（全设备可登·24h首登保）", shortLabel: "Gmail（独立新号）" },
-  { value: "gmail_multi_trial", label: "Gmail 稳定号（多订阅试用·24h首登保）", shortLabel: "Gmail（多试用）" },
-  { value: "gmail_old_ytb_trial", label: "Gmail 老号 201X-202X（含YTB试用·24h首登保）", shortLabel: "Gmail（老号YTB）" },
-  { value: "capcut_pro_30d", label: "CapCut Pro 成品号（30天全保·个人版）", shortLabel: "CapCut Pro 30天" },
-];
+export const ALL_SKU_OPTIONS: Array<{ value: SkuKey; label: string; shortLabel: string }> = ALL_SKU_KEYS.map(
+  (skuKey) => ({
+    value: skuKey,
+    label: SKU_PROFILES[skuKey].title,
+    shortLabel: SKU_PROFILES[skuKey].shortLabel,
+  })
+);
 
 export function isExclusiveUltraSku(skuKey: SkuKey | string | null | undefined): boolean {
   return skuKey === "ultra_exclusive_admin" || skuKey === "ultra_exclusive_admin_2m";
@@ -29,8 +33,33 @@ export function isExclusiveUltra2mSku(skuKey: SkuKey | string | null | undefined
   return skuKey === "ultra_exclusive_admin_2m";
 }
 
+export function isGoogleUltraSlotSku(
+  skuKey: SkuKey | string | null | undefined,
+  productType?: ProductType | null,
+  fulfillmentFlow?: FulfillmentFlow | null
+): boolean {
+  return resolveFulfillmentFlow(skuKey, productType, fulfillmentFlow) === "google_ultra_slot";
+}
+
+export function isGenericSlotSku(
+  skuKey: SkuKey | string | null | undefined,
+  productType?: ProductType | null,
+  fulfillmentFlow?: FulfillmentFlow | null
+): boolean {
+  return resolveFulfillmentFlow(skuKey, productType, fulfillmentFlow) === "generic_slot";
+}
+
+export function isSlotSku(
+  skuKey: SkuKey | string | null | undefined,
+  productType?: ProductType | null,
+  fulfillmentFlow?: FulfillmentFlow | null
+): boolean {
+  const flow = resolveFulfillmentFlow(skuKey, productType, fulfillmentFlow);
+  return flow === "google_ultra_slot" || flow === "generic_slot";
+}
+
 export function isChatGptSku(skuKey: SkuKey | string | null | undefined): boolean {
-  return typeof skuKey === "string" && skuKey.startsWith("gpt_");
+  return skuKey === "gpt_plus_apple" || skuKey === "gpt_plus_ggpay" || skuKey === "gpt_pro_100";
 }
 
 export function isGmailSku(skuKey: SkuKey | string | null | undefined): boolean {
@@ -43,12 +72,11 @@ export function isCapCutSku(skuKey: SkuKey | string | null | undefined): boolean
 
 export function isDirectAccountSku(
   skuKey: SkuKey | string | null | undefined,
-  productType?: ProductType | null
+  productType?: ProductType | null,
+  fulfillmentFlow?: FulfillmentFlow | null
 ): boolean {
   if (!skuKey) return false;
-  if (isExclusiveUltraSku(skuKey)) return false;
-  if (skuKey.startsWith("gpt_") || skuKey.startsWith("gmail_") || skuKey.startsWith("capcut_")) return true;
-  return productType === "account";
+  return resolveFulfillmentFlow(skuKey, productType, fulfillmentFlow) === "direct_account";
 }
 
 export interface StatusMeta {
@@ -65,7 +93,7 @@ export function getCodeStatusMeta(status: CodeStatus): StatusMeta {
     case "purchasing":
       return { label: "正在下单", tone: "info" };
     case "waiting_fulfillment":
-      return { label: "排队拉人中", tone: "warning" };
+      return { label: "排队处理中", tone: "warning" };
     case "delivered_pending_warranty":
       return { label: "已发商店邮箱 · 待交保修", tone: "info" };
     case "completed":
@@ -92,6 +120,8 @@ export function getWarrantyStatusMeta(status: WarrantyStatus | null): StatusMeta
 
 export function getOrderDisplayStatusMeta(item: {
   sku_key: SkuKey;
+  product_type?: ProductType | null;
+  fulfillment_flow?: FulfillmentFlow | null;
   status: CodeStatus;
   warranty_status?: WarrantyStatus | null;
   external_order_id?: string | null;
@@ -124,16 +154,20 @@ export function getOrderDisplayStatusMeta(item: {
       return { label: "已完成", tone: "success" };
     }
   }
-  if (isDirectAccountSku(item.sku_key)) {
+  const profile = getSkuProfile(item.sku_key, item.product_type, item.fulfillment_flow);
+  if (profile.fulfillmentFlow === "direct_account") {
     if (item.status === "validating" || item.status === "purchasing") {
-      return { label: "正在出号", tone: "info" };
+      return { label: profile.buyerProcessingStatusLabel, tone: "info" };
     }
     if (item.status === "waiting_fulfillment") {
-      return { label: "等待配号出货", tone: "warning" };
+      return { label: profile.adminWaitingStatusLabel, tone: "warning" };
     }
     if (item.status === "completed") {
-      return { label: "已出号完成", tone: "success" };
+      return { label: profile.adminCompletedStatusLabel, tone: "success" };
     }
+  }
+  if (item.status === "waiting_fulfillment") {
+    return { label: profile.adminWaitingStatusLabel, tone: "warning" };
   }
   return getCodeStatusMeta(item.status);
 }
@@ -167,7 +201,7 @@ const STATUS_LABELS: Record<string, string> = {
   dispatched_unused: "已发出待提货",
   validating: "核对中",
   purchasing: "正在下单",
-  waiting_fulfillment: "排队拉人中",
+  waiting_fulfillment: "排队处理中",
   delivered_pending_warranty: "已发商店邮箱 · 待交保修",
   pending_warranty_ack: "买家已交保修 · 待你报备",
   manual_attention: "需人工处理",
@@ -274,23 +308,23 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
         detail: "正在排队出号，一般 3-7 小时最晚 24 小时",
       };
     case "shared_order_accepted":
-      return { title: "上游已接单", detail: "开始排队拉买家进家庭组（一般 3-7 小时，最晚 24 小时）" };
+      return { title: "上游已接单", detail: "已进入排队开通流程（通常数小时内完成，最晚 24 小时）" };
     case "shared_poll":
-      return { title: "刷新过一次进度", detail: "上游还在排队拉人中，继续等就行" };
+      return { title: "刷新过一次进度", detail: "上游仍在排队处理中，系统会继续自动跟踪" };
     case "exclusive_poll":
       return { title: "刷新过一次进度", detail: "上游还在排队分配独立会员邮箱中，继续等就行" };
     case "shared_fulfillment_completed":
-      return { title: "拉人完成", detail: "上游确认已发出家庭组邀请，这单完成了" };
+      return { title: "邀请已发出", detail: "上游确认已发送开通邀请，订单已完成" };
     case "direct_account_delivered":
-      return { title: "成品号已出货", detail: "上游已交付完整登录信息，订单自动完成" };
+      return { title: "凭据已出货", detail: "上游已交付完整提货内容，订单自动完成" };
     case "direct_account_order_accepted":
-      return { title: "上游已接单配号", detail: "上游已收款受理，正在等待配号交付" };
+      return { title: "上游已接单处理", detail: "上游已受理订单，正在等待自动发货" };
     case "direct_account_poll":
-      return { title: "刷新过一次配号进度", detail: "上游还在配号中，系统会继续自动轮询" };
+      return { title: "刷新过一次出货进度", detail: "上游仍在出货处理中，系统会继续自动轮询" };
     case "UPSTREAM_EMPTY_DELIVERY":
     case "direct_account_empty_delivery":
     case "admin_poll_empty_delivery":
-      return { title: "上游返回空交付", detail: "上游标记完成但未返回账密信息，已暂停待人工核对" };
+      return { title: "上游返回空交付", detail: "上游标记完成但未返回交付内容，已暂停待人工核对" };
     case "warranty_submitted":
       return { title: "买家交了保修", detail: "已收到买家家庭组主邮箱" };
     case "warranty_auto_forwarded":
@@ -362,7 +396,7 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
       return { title: "查进度暂时失败", detail: "本次查上游出错，稍后会自动再查" };
     case "fulfillment_over_24h":
     case "FULFILLMENT_TIMEOUT":
-      return { title: "超 24 小时未完成", detail: "排队超 24 小时还没拉人，已转人工跟进" };
+      return { title: "超 24 小时未完成", detail: "排队超 24 小时仍未完成，已转人工跟进" };
     case "admin_retry":
       return { title: "商家手动重试", detail: "重新向上游发起下单" };
     case "retention_reminder_renewal":
@@ -456,34 +490,7 @@ export function getChannelLabel(channel: Channel | string): string {
 }
 
 export function getSkuShortLabel(skuKey: SkuKey | string): string {
-  switch (skuKey) {
-    case "ultra_exclusive_admin":
-      return "独享整组";
-    case "ultra_exclusive_admin_2m":
-      return "独享整组（2个月）";
-    case "ultra_shared_slot_random":
-      return "共享车位（随机积分）";
-    case "ultra_shared_slot":
-      return "共享车位";
-    case "gpt_plus_apple":
-      return "GPT Plus（iOS）";
-    case "gpt_plus_ggpay":
-      return "GPT Plus（GGPay）";
-    case "gpt_pro_100":
-      return "GPT Pro 100";
-    case "gmail_ytb_trial":
-      return "Gmail（含YTB试用）";
-    case "gmail_new_recovery":
-      return "Gmail（独立新号）";
-    case "gmail_multi_trial":
-      return "Gmail（多试用）";
-    case "gmail_old_ytb_trial":
-      return "Gmail（老号YTB）";
-    case "capcut_pro_30d":
-      return "CapCut Pro 30天";
-    default:
-      return skuKey;
-  }
+  return isKnownSkuKey(skuKey) ? SKU_PROFILES[skuKey].shortLabel : skuKey;
 }
 
 export function formatDateTime(iso: string | null | undefined): string {

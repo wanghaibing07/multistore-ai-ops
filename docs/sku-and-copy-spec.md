@@ -2,32 +2,49 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md)
 
-本文档是 `plan2_redeem_service` 全部 **12 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
+本文档是 `plan2_redeem_service` 全部 **23 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
 
-## 1. Plan 2 在售 12 SKU 矩阵
+## 1. Plan 2 在售 23 SKU 矩阵
 
-以下 12 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()` 前缀映射一一对应：
+以下 23 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 
-| `sku_key` | 兑换码前缀 | 展示名称 | 交付模式 | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 |
-| --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
-| `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot`（家庭组拉人） | `slot` | `6ac26aaeec73a42d6430a837` | 后台配置 | `$13.47` | `$16.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
-| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot`（家庭组拉人） | `slot` | `6aa13981fcf511ee841365b2` | 后台配置 | `$17.02` | `$20.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
-| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin`（发组长账号 + 保修报备） | `account` | `6ae03419c0080f9e15f695a8` | 后台配置 | `$67.50` | `$72.00` | 一般 3-7 小时内完成交付，最晚 24 小时；交付后免截图回填主邮箱完成保修报备 |
-| `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `exclusive_admin`（发组长账号 + 60 天保修报备） | `account` | `6acc3a4a9c22979a68b4be08` | 后台配置 | `$134.21` | `$142.00` | 一般 3-7 小时内完成交付，最晚 24 小时；交付后免截图回填主邮箱登记 2 个月（60 天）保修（不含 YouTube Premium 及低优先无限生成额度） |
-| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `direct_account`（现货秒发） | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `direct_account`（现货秒发） | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `direct_account`（异步配号） | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` | 下单后 24 小时内人工配号交付，请收藏本页随时查看进度 |
-| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `direct_account`（现货秒发） | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `direct_account`（现货秒发） | `account` | `6b0de82509135bc1b6210452` | `G89861239` | `$0.84` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `direct_account`（现货秒发） | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account`（现货秒发） | `account` | `6b0f7dfb035522f04bad5e08` | 后台配置 | `$1.91` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码 |
-| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `direct_account`（现货秒发） | `account` | `6b0f1457035522f04b98aa95` | 后台配置 | `$1.91` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码（登录前先更新最新版 CapCut，限 1-2 设备） |
+| `sku_key` | 兑换码前缀 | 展示名称 | 履约链路 (`fulfillment_flow`) | 交付格式 (`delivery_format`) | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 (`eta_text`) |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
+| `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `google_ultra_slot` | `slot_invite` | `slot` | `6ac26aaeec73a42d6430a837` | 后台配置 | `$13.47` | `$16.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
+| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `google_ultra_slot` | `slot_invite` | `slot` | `6aa13981fcf511ee841365b2` | 后台配置 | `$17.02` | `$20.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
+| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin` | `store_email` | `account` | `6ae03419c0080f9e15f695a8` | 后台配置 | `$67.50` | `$72.00` | 秒发会员邮箱；提交管理员邮箱登记质保后一般 3-7 小时内完成确认，最晚 24 小时 |
+| `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `exclusive_admin` | `store_email` | `account` | `6acc3a4a9c22979a68b4be08` | 后台配置 | `$134.21` | `$142.00` | 秒发会员邮箱；提交管理员邮箱登记 60 天质保后一般 3-7 小时内完成确认，最晚 24 小时 |
+| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `direct_account` | `email_pass` | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `direct_account` | `email_pass` | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` | 下单后 24 小时内人工配号交付，请收藏本页随时查看进度 |
+| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示邮箱与密码（手工精养 7-15 天·全设备可登·24h 首登保） |
+| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b0f7dfb035522f04bad5e08` | `G90854840` | `$1.91` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码 |
+| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `direct_account` | `email_pass` | `account` | `6b09c6c75141b688825cf975` | `G14859982` | `$1.33` | `$1.80` | 现货秒发，一般数秒内自动显示账号密码（限 1 台手机 + 1 台电脑登录） |
+| `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `direct_account` | `invite_link` | `account` | `6b0f141f035522f04b989c01` | 后台配置 | `$0.39` | `$0.70` | 现货秒发，一般数秒内自动显示一次性加入链接，点击即可开通 Pro |
+| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `generic_slot` | `slot_invite` | `slot` | `6b085e9add968f5f7c5acd4d` | 后台配置 | `$11.43` | `$13.50` | 提交后排队发邀请到您的邮箱，最晚 24 小时内开通独享 Workspace |
+| `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `direct_account` | `adobe_3field` | `account` | `6b02b72a50b74633a57b789c` | 后台配置 | `$9.46` | `$11.20` | 现货秒发，一般数秒内自动显示邮箱与 Adobe 登录凭据（限 2 设备） |
+| `adobe_cc_slot_1m` | `ADBS` | Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充） | `generic_slot` | `slot_invite` | `slot` | `6b0908ffdd968f5f7c7f040d` | 后台配置 | `$10.10` | `$12.00` | 提交您的 Adobe 邮箱后排队拉入官方团队，最晚 24 小时内发邀请邮件 |
+| `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6ae86f885edeecad99ca2c42` | 后台配置 | `$1.36` | `$1.90` | 现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com） |
+| `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6ae86fa95edeecad99ca33e4` | 后台配置 | `$2.90` | `$3.80` | 现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com） |
+| `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `direct_account` | `api_relay` | `account` | `6ae871515edeecad99caaf06` | 后台配置 | `$6.44` | `$8.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site） |
+| `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `direct_account` | `api_relay` | `account` | `6ae8715c5edeecad99cab2f7` | 后台配置 | `$9.11` | `$11.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site） |
+| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6abcd1857181c2d5630b8201` | 后台配置 | `$2.25` | `$2.90` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
+| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6ab51747675d4138eb8765ac` | 后台配置 | `$4.54` | `$5.60` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
+| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6ab51740675d4138eb8764a5` | 后台配置 | `$10.25` | `$12.20` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
 
-### 三类交付模式的扣费与状态边界
+### 四类履约链路与多格式交付边界
 
-- **`slot`（共享车位）**：买家输入收邀请 Gmail 并二次确认后才原子扣款；上游受理进入 `waiting_fulfillment`（后台每 20 分钟自动轮询，买家页可每 30 秒刷新）；超时 24 小时或上游终止转 `needs_manual_review`。
-- **`exclusive_admin`（独享整组，含 1 个月与 2 个月版）**：买家确认提交后按需采购并下发商店套餐邮箱，进入 `delivered_pending_warranty`；买家在自建家庭组后免截图回填组长邮箱，流转至 `completed` 并触发 Telegram 保修报备；商家确认买家已生效后可通过后台 `exclusive-activated` 标记激活状态（到期提醒分别按 30 天 / 60 天周期计算）。
-- **`direct_account`（直登成品号，8 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回 `delivery` 凭据则直接进入 `completed`；若上游受理但异步配号（如 `gpt_pro_100`）则进入 `waiting_fulfillment` 轮询；若上游已出单但 `delivery` 为空则转入 `needs_manual_review`（错误码 `UPSTREAM_EMPTY_DELIVERY`）由商家核对补发。
+- **`google_ultra_slot`（Google 家庭组共享车位，2 款）**：买家输入收邀请邮箱并确认后原子扣款；上游受理进入 `waiting_fulfillment`（后台每 20 分钟自动轮询，买家页可手动刷新）；超时 24 小时或上游终止转 `needs_manual_review`。**仅该类 SKU 的 `retention_upgrade_eligible=true`**，可纳入老客拼车升独享名单。
+- **`generic_slot`（通用邮箱邀请席位，2 款：`gpt_business_slot_1m`、`adobe_cc_slot_1m`）**：接受任意合法域名邮箱（不限 `@gmail.com`），提交后原子扣款进入 `waiting_fulfillment` 轮询直至 `completed`。`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 升独享名单或发送 Google 升级邮件；阿奇索发货文案按独立 `agiso_guide_key` 渲染，严禁出现 Google 家庭组、49.9 元、12 个月规则等串台词。
+- **`exclusive_admin`（Google Ultra 独享整组，含 1 个月与 2 个月版）**：买家确认提交后按需采购并下发商店套餐邮箱，进入 `delivered_pending_warranty`；买家在自建家庭组后免截图回填组长邮箱，流转至 `completed` 并触发 Telegram 保修报备；商家确认买家已生效后可通过后台 `exclusive-activated` 标记激活状态（到期提醒分别按 30 天 / 60 天周期计算）。
+- **`direct_account`（直发成品/链接/API/兑换券，17 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` 进入 `waiting_fulfillment` 轮询；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
+  - `email_pass`：ChatGPT（含 2FA 密钥）、Gmail（含辅助邮箱/2FA）、CapCut（限 1 台手机 + 1 台电脑）账号密码逐行标注；
+  - `invite_link`（Canva Pro）：识别 URL 标注为「邀请链接」，多段信息保底保留不丢字段；
+  - `adobe_3field`（Adobe 成品号）：3 段及以上按「账号邮箱 / 邮箱密码 / Adobe 登录密码」标注（多余段保留为「附加信息」），2 段退化为「账号邮箱 / 登录密码」；
+  - `api_relay`（Claude API VIP2 / VIP3）：自动识别 `http(s)` 网址为「接口/兑换地址」、`sk-` 或长串为「API Key / 兑换码」，带键值格式清晰标注且保底保留原文；
+  - `voucher`（ElevenLabs / Vibi.Pro）：URL 标为「兑换链接」，卡密标为「Vibi.Pro 激活码」，且多端文案必须如实说明在官方合作平台 Vibi.Pro（`vibi.pro`）兑换使用，不误导为 ElevenLabs 官网直充。
 
 ## 2. 紧库存防超卖与补码上限策略
 
@@ -48,7 +65,7 @@
 - **四端口径一致性**：修改任一 SKU 的交付时效（秒发 / 3-7 小时最晚 24 小时 / 24 小时配号）、保修范围或补费/售后政策时，必须一次性同步核对以下四处，避免买家在不同页面看到冲突承诺：
   1. 本文档（`docs/sku-and-copy-spec.md`）；
   2. 渠道商品标题与详情页（淘宝 / 16688）；
-  3. 自动发货消息模板（阿奇索 / 16688 卡密附言）；
+  3. 自动发货消息模板（阿奇索按 `agiso_guide_key` 独立模板，严禁跨品类串台词 / 16688 卡密附言）；
   4. 买家提货页（`plan2_redeem_service/frontend/`）与后台 `eta_text`。
 
 ## 4. 买家端文案与 UX 红线

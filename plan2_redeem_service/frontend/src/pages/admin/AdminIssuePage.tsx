@@ -14,9 +14,9 @@ import {
   ALL_SKU_OPTIONS,
   downloadTextFile,
   getSkuShortLabel,
-  isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import { getSkuProfile } from "../../utils/skuProfiles";
 
 interface AdminIssuePageProps {
   token: string;
@@ -27,28 +27,7 @@ interface AdminIssuePageProps {
 }
 
 function getSkuIssueHint(skuKey: SkuKey): string {
-  if (skuKey === "ultra_exclusive_admin_2m") {
-    return "独享整组（2个月管理员版）：买家提货立刻拿到商店套餐邮箱，拉进自己的家庭组后再填主邮箱登记 2 个月（60 天）质保（含 30TB + 每月 25,000 Flow 积分，不含 YouTube Premium 及低优先无限生成额度；支持 TG 自动报备）。";
-  }
-  if (isExclusiveUltraSku(skuKey)) {
-    return "独享整组：买家提货立刻拿到商店套餐邮箱，拉进自己的家庭组后再填主邮箱登记保修（支持 TG 自动报备与后台查看越南语话术）。";
-  }
-  if (skuKey === "ultra_shared_slot_random") {
-    return "共享车位（随机积分）：买家提货时填自己的邮箱，系统自动向上游随机积分车位下单排队拉人，每 20 分钟自动查一次进度。";
-  }
-  if (skuKey === "gpt_pro_100") {
-    return "ChatGPT Pro 100 成品号：买家点击提货后自动向上游提交 24 小时人工配号订单，系统自动轮询并在配好后直接展示完整账密与 2FA（7 天双保）。";
-  }
-  if (skuKey.startsWith("gpt_")) {
-    return "ChatGPT Plus 成品号：现货秒发，买家提货时实时向上游出号并展示完整邮箱、密码与 2FA 密钥（30 天双保）。";
-  }
-  if (skuKey.startsWith("capcut_")) {
-    return "CapCut Pro 成品号：现货秒发，买家提货时实时向上游出号并展示完整邮箱与密码（登录前先更新至最新版，限 1-2 台设备，30 天 Pro 订阅质保）。";
-  }
-  if (isDirectAccountSku(skuKey)) {
-    return "Gmail 成品号：现货秒发，买家提货时实时向上游出号并展示邮箱与密码（部分批次附带辅助邮箱或 2FA；24 小时首登质保）。";
-  }
-  return "共享车位：买家提货时填自己的邮箱，系统自动向上游下单排队拉人，每 20 分钟自动查一次进度。";
+  return getSkuProfile(skuKey).adminIssueHint;
 }
 
 export function AdminIssuePage({
@@ -184,7 +163,7 @@ export function AdminIssuePage({
         <div>
           <h1 className="admin-page-title">发兑换码</h1>
           <p className="admin-page-sub">
-            支持共享车位、独享整组与成品号等全部规格：支持淘宝、链动小铺单笔发码，以及 16688 / 链动小铺 / 淘宝批量制码上货，不提前占压货款。
+            支持席位邀请、独享整组、成品账号、邀请链接与 API / 积分兑换码等全部 23 款规格：支持淘宝、链动小铺单笔发码，以及 16688 / 链动小铺 / 淘宝批量制码上货，不提前占压货款。
           </p>
         </div>
       </header>

@@ -5,9 +5,9 @@ import {
   formatDateTime,
   formatUsd,
   getSkuShortLabel,
-  isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import { getSkuProfile } from "../../utils/skuProfiles";
 
 interface AdminOverviewPageProps {
   overview: AdminOverviewResponse;
@@ -59,9 +59,9 @@ export function AdminOverviewPage({
     },
     {
       key: "waiting",
-      label: "排队拉人中",
+      label: "排队处理中",
       value: counts.waiting_fulfillment,
-      meta: "每 20 分钟自动查进度，通常 3-7 小时完成（最晚 24 小时）",
+      meta: "系统自动轮询上游进度（席位开通 / 人工配号队列）",
       status: "waiting_fulfillment",
       highlight: counts.waiting_fulfillment > 0 ? "amber" : "idle",
     },
@@ -111,7 +111,7 @@ export function AdminOverviewPage({
       key: "completed",
       label: "已完成",
       value: counts.completed,
-      meta: "共享已拉群，独享已报备",
+      meta: "已发邀请、已出凭据或已完成报备",
       status: "completed",
       highlight: counts.completed > 0 ? "success" : "idle",
     },
@@ -260,18 +260,15 @@ export function AdminOverviewPage({
 
         {skus.map((sku) => {
           const isExclusive = isExclusiveUltraSku(sku.sku_key);
-          const isDirectAccount = isDirectAccountSku(sku.sku_key, sku.product_type);
           const ratio =
             sku.current_price_usd !== null && sku.max_cost_usd > 0
               ? Math.min(100, Math.round((sku.current_price_usd / sku.max_cost_usd) * 100))
               : 0;
-          const deliveryModeTitle = isExclusive
-            ? "秒发商店邮箱"
-            : sku.sku_key === "gpt_pro_100"
-            ? "24h 人工现配成品号"
-            : isDirectAccount
-            ? "现货秒发成品号"
-            : "排队拉进家庭组";
+          const deliveryModeTitle = getSkuProfile(
+            sku.sku_key,
+            sku.product_type,
+            sku.fulfillment_flow
+          ).adminDeliveryModeTitle;
           return (
             <article key={sku.sku_key} className="sku-monitor-card">
               <div className="row-between">

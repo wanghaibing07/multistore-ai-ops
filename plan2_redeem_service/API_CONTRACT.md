@@ -14,24 +14,39 @@
 
 ## 2. 业务常量与枚举
 
-### 2.1 SKU 定义 (`sku_key`)
+### 2.1 SKU 定义 (`sku_key`，共 23 个)
 
-| `sku_key` | 兑换码前缀 | 展示名称 (`sku_title`) | `product_type` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` |
-|---|---|---|---|---|---|---:|---:|
-| `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot` | `6ac26aaeec73a42d6430a837` | — | `$13.47` | `$16.00` |
-| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `6aa13981fcf511ee841365b2` | — | `$17.02` | `$20.00` |
-| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `6ae03419c0080f9e15f695a8` | — | `$67.50` | `$72.00` |
-| `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `account` | `6acc3a4a9c22979a68b4be08` | — | `$134.21` | `$142.00` |
-| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` |
-| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` |
-| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` |
-| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` |
-| `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `6b0de82509135bc1b6210452` | `G89861239` | `$0.84` | `$1.20` |
-| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` |
-| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `6b0f7dfb035522f04bad5e08` | — | `$1.91` | `$2.50` |
-| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `6b0f1457035522f04b98aa95` | — | `$1.91` | `$2.50` |
+| `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
+|---|---|---|---|---|---|---|---:|---:|---:|---|
+| `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot` | `google_ultra_slot` | `slot_invite` | `6ac26aaeec73a42d6430a837` | — | `$13.47` | `$16.00` | `true` |
+| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `google_ultra_slot` | `slot_invite` | `6aa13981fcf511ee841365b2` | — | `$17.02` | `$20.00` | `true` |
+| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6ae03419c0080f9e15f695a8` | — | `$67.50` | `$72.00` | `false` |
+| `ultra_exclusive_admin_2m` | `U20M` | Google Ultra x20 独享整组（2个月管理员版） | `account` | `exclusive_admin` | `store_email` | `6acc3a4a9c22979a68b4be08` | — | `$134.21` | `$142.00` | `false` |
+| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | `false` |
+| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` | `false` |
+| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` | `false` |
+| `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | `false` |
+| `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | `false` |
+| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | `false` |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b0f7dfb035522f04bad5e08` | `G90854840` | `$1.91` | `$2.50` | `false` |
+| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | `G14859982` | `$1.33` | `$1.80` | `false` |
+| `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `account` | `direct_account` | `invite_link` | `6b0f141f035522f04b989c01` | — | `$0.39` | `$0.70` | `false` |
+| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `slot` | `generic_slot` | `slot_invite` | `6b085e9add968f5f7c5acd4d` | — | `$11.43` | `$13.50` | `false` |
+| `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `account` | `direct_account` | `adobe_3field` | `6b02b72a50b74633a57b789c` | — | `$9.46` | `$11.20` | `false` |
+| `adobe_cc_slot_1m` | `ADBS` | Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充） | `slot` | `generic_slot` | `slot_invite` | `6b0908ffdd968f5f7c7f040d` | — | `$10.10` | `$12.00` | `false` |
+| `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6ae86f885edeecad99ca2c42` | — | `$1.36` | `$1.90` | `false` |
+| `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6ae86fa95edeecad99ca33e4` | — | `$2.90` | `$3.80` | `false` |
+| `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6ae871515edeecad99caaf06` | — | `$6.44` | `$8.00` | `false` |
+| `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6ae8715c5edeecad99cab2f7` | — | `$9.11` | `$11.00` | `false` |
+| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6abcd1857181c2d5630b8201` | — | `$2.25` | `$2.90` | `false` |
+| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51747675d4138eb8765ac` | — | `$4.54` | `$5.60` | `false` |
+| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51740675d4138eb8764a5` | — | `$10.25` | `$12.20` | `false` |
 
-- 履约分流规则：`product_type == "slot"` 走共享车位拉人链路；`ultra_exclusive_admin` 与 `ultra_exclusive_admin_2m` 走独享整组（发商店邮箱 + 保修登记 + 可选进组生效标记）；其余 8 个 `product_type == "account"` SKU 归为**成品号直发**（`direct_account`），不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步配号如 `gpt_pro_100` 先进入 `waiting_fulfillment` 轮询，拿到凭据后转 `completed`）。
+- 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
+  1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random`）：Google 家庭组共享车位拉人链路，买家填收邀请邮箱并确认后进入 `waiting_fulfillment`；仅该类 SKU 的 `retention_upgrade_eligible=true`，可进入老客拼车升独享名单。
+  2. `generic_slot`（`gpt_business_slot_1m` / `adobe_cc_slot_1m`）：非 Google 的通用邮箱邀请席位链路，接受任意合法域名邮箱（不限 `@gmail.com`），提交后进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
+  3. `exclusive_admin`（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）：Google Ultra 独享整组（发商店邮箱 + 保修登记 + 可选进组生效标记）。
+  4. `direct_account`（其余 17 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步配号如 `gpt_pro_100` 先进入 `waiting_fulfillment` 轮询）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
 
 ### 2.2 渠道 (`channel`)
 - `taobao`：淘宝订单（支持手动单笔发码、批量制码导出，以及阿奇索 Webhook 自动发码、退款作废/恢复与低水位补库）
@@ -85,6 +100,8 @@
   "sku_key": "ultra_shared_slot",
   "sku_title": "Google AI Ultra 20x 共享车位（1个月）",
   "product_type": "slot",
+  "fulfillment_flow": "google_ultra_slot",
+  "delivery_format": "slot_invite",
   "channel": "taobao",
   "status": "unused",
   "buyer_email_masked": null,
@@ -103,6 +120,7 @@
   "updated_at": "2026-11-23T06:00:00+08:00"
 }
 ```
+- 只读透传元数据：`PublicCodeResponse` 额外透传 `fulfillment_flow`（`google_ultra_slot | generic_slot | exclusive_admin | direct_account`）与 `delivery_format`（`slot_invite | store_email | email_pass | invite_link | adobe_3field | api_relay | voucher`），完全向后兼容原有全部字段；`fulfillment.eta_text` 优先取 SKU 元数据中的 `eta_text`（`google_ultra_slot` 与 `exclusive_admin` 保留读取后台动态 SLA 配置的覆盖行为）。
 - 独享整组已出货时，`delivery` 与 `warranty` 结构：
 ```json
 {
@@ -128,7 +146,7 @@
 ### 4.2 买家提交核销
 `POST /api/v1/public/codes/{code}/redeem`
 
-- 请求体（`ultra_shared_slot`）：
+- 请求体（`google_ultra_slot` 与 `generic_slot`，即 `product_type == "slot"`）：
 ```json
 {
   "buyer_email": "alice@gmail.com",
@@ -136,13 +154,13 @@
 }
 ```
 - 说明：`buyer_email` 接受任意合法域名邮箱（不限于 `@gmail.com`）；`buyer_email_confirm` 为选填兼容字段（`string | null`），不传或传空字符串时跳过二次邮箱比对，仅在显式传了非空值且与 `buyer_email` 不一致时返回 `422 EMAIL_MISMATCH`。
-- 请求体（`ultra_exclusive_admin`）：
+- 请求体（`exclusive_admin` 与 `direct_account`，即 `product_type == "account"`）：
 ```json
 {
   "preflight_confirmed": true
 }
 ```
-- `200 OK`：返回最新 `PublicCodeResponse`（共享车位进入 `waiting_fulfillment`，独享整组进入 `delivered_pending_warranty`，若触发熔断/余额不足/上游异常则进入 `needs_manual_review` 并返回友好 `buyer_notice`）。
+- `200 OK`：返回最新 `PublicCodeResponse`（`google_ultra_slot` / `generic_slot` 进入 `waiting_fulfillment`，`exclusive_admin` 进入 `delivered_pending_warranty`，`direct_account` 现货拿到交付凭据即直接 `completed`、异步配号进入 `waiting_fulfillment`；若触发熔断/余额不足/上游异常则进入 `needs_manual_review` 并返回友好 `buyer_notice`）。
 - 两类 16688 商品均凭兑换码提货，老客户端传入的 `channel_order_no` 为兼容字段。16688 共享车位的公开响应仅返回掩码邮箱，历史争议码隐藏原履约信息。
 - 常见错误码：
   - `404` `CODE_NOT_FOUND`
@@ -415,7 +433,7 @@
   - `aopic=2`（付款推送含明细）/ `aopic=2097152`（简化付款推送，自动调用 `TradeInfo` 反查）：仅处理 `Status=WAIT_SELLER_SEND_GOODS`；严格按已启用 SKU 映射匹配（优先级 `outer_sku_id > sku_id > num_iid+sku_props_contains > outer_iid > sku_props_contains > num_iid`，未命中商品安全忽略，单子单数量超过 50 暂停并告警）。按 `delivery_key = "{tid}:{oid}:{seq}"` 原子幂等签发兑换码，合并同单所有命中子单执行 `CreateOrderResult` -> `LogisticsDummySend` -> 可选 `SendTbAppCard` / `WwMsg/Send`。若订单已存在原生卡密库绑定记录或外部绑定码，自动跳过重复发码（`already_bound_external`）。自动发货成功**不发邮件**，失败或部分失败才告警。
   - `aopic=256`（申请退款）/ `aopic=65536`（退款成功）：按 `Oid` 精确匹配（避免多子单混合订单跨子单误伤）；`unused` 码自动作废且不发邮件，已使用/履约中/已完成码（或未开启自动作废时）不作废并发送人工核对告警邮件。
   - `aopic=32768`（撤销退款/退款关闭）：仅当开启 `PLAN2_AGISO_AUTO_RESTORE_ON_REFUND_CLOSE`、该子单未发生 `aopic=65536` 退款成功、兑换码从未提交提货/无上游单号、且最近一次作废确由同订单/同退款单 `aopic=256` 自动触发（`last_error_code=REFUNDED`）时，安全恢复为 `unused` 并恢复 `agiso_deliveries` 状态；其余人工作废或异常情况不自动恢复并发送人工核对告警邮件。
-  - `aopic=2048`（阿奇索卡密池自动发货成功）：从已发卡密中提取 `U20S-...` / `U20R-...` / `U20E-...` 并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
+  - `aopic=2048`（阿奇索卡密池自动发货成功）：`PLAN2_CODE_RE` 由全部 23 个 SKU 的 `code_prefix`（含 `CNVA`/`GPTB`/`ADBA`/`ADBS`/`CL10`/`CL50`/`CL1H`/`CL2H`/`EL13`/`EL30`/`EL1M`）与历史兼容前缀动态编译生成，从已发卡密中提取兑换码并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；自动发货指引文案严格按各 SKU 的 `agiso_guide_key` 独立分流（防止 `generic_slot` 或新直发品类混入 Google 家庭组/ChatGPT/Gmail 串台词，ElevenLabs 文案明确标注通过 Vibi.Pro 兑换激活）。发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
 
 ### 6.2 阿奇索集成状态（管理员鉴权）
 `GET /api/v1/admin/agiso/status`
@@ -599,11 +617,12 @@
   - `promo`: 仅内部运营使用的配置 `{ "public_shop_url", "public_support_wechat", "exclusive_promo_price_cny", "referral_reward_cny", "renewal_discount_cny" }`（由 `PLAN2_PUBLIC_SHOP_URL`、`PLAN2_PUBLIC_SUPPORT_WECHAT`、`PLAN2_EXCLUSIVE_PROMO_PRICE_CNY`、`PLAN2_REFERRAL_REWARD_CNY`、`PLAN2_RENEWAL_DISCOUNT_CNY` 驱动；店铺链接仅接受 `http://`/`https://`，否则置空；置空 `public_shop_url` 或 `public_support_wechat` 时，话术与提醒邮件自动省略对应行）。
   - `summary`: `{ "exclusive_completed_count", "exclusive_due_soon_count", "shared_upgrade_count", "reminders_sent_count" }`
   - `exclusive_renewals`: 已完成的独享整组（`ultra_exclusive_admin` 按 `completed_at + 30 天`、`ultra_exclusive_admin_2m` 按 `completed_at + 60 天`）列表，按最早到期升序排列，含 `code`、`buyer_email`、`buyer_email_masked`、`channel`、`goods_no`、`completed_at`、`expires_at`、`days_remaining`、`due_soon`（`<= 5` 天）、`reminder_sent`（`notification_keys` 键 `retention:renewal:{code}`）与可直接复制的 `copy_text`。
-  - `shared_upgrade_targets`: 已完成的共享车位（`ultra_shared_slot` / `ultra_shared_slot_random`）按小写 `buyer_email` 去重，自动排除已有已完成独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）订单的邮箱，按最近 `completed_at` 降序排列，含 `latest_code`、`buyer_email`、`buyer_email_masked`、`order_count`、`channel`、`last_completed_at`、`reminder_sent`（键 `retention:upgrade:{latest_code}`）与 `copy_text`。
+  - `shared_upgrade_targets`: 严格按 SKU 元数据 `retention_upgrade_eligible == true` 筛选（仅 `ultra_shared_slot` / `ultra_shared_slot_random`，绝不包含 `gpt_business_slot_1m` / `adobe_cc_slot_1m` 等 `generic_slot` SKU），按小写 `buyer_email` 去重，自动排除已有已完成独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）订单的邮箱，按最近 `completed_at` 降序排列，含 `latest_code`、`buyer_email`、`buyer_email_masked`、`order_count`、`channel`、`last_completed_at`、`reminder_sent`（键 `retention:upgrade:{latest_code}`）与 `copy_text`。
 
 ### 8.2 手动确认发送单条老客提醒邮件
 `POST /api/v1/admin/retention/send-reminder`
 - 请求体：`{ "code": "U20E-XXXX-YYYY", "kind": "renewal" | "upgrade", "force": false }`
 - 仅人工显式触发，绝不自动群发；通过 `notification_keys`（`retention:{kind}:{code}`）幂等去重（`force=true` 可强制重发）。
+- 类型强校验：`kind="upgrade"` 仅允许 `retention_upgrade_eligible == true` 的已完成订单，`kind="renewal"` 仅允许 `exclusive_admin` 已完成订单；其余 SKU（含 `generic_slot` 与 `direct_account`）一律返回 `409 RETENTION_KIND_MISMATCH`。
 - `dry_run` 模式下模拟记录到 `Mailer.sent` 而不连接真实 SMTP（返回 `status="simulated"`, `simulated=true`）；`live` 模式下未配置 SMTP 返回 `503 SMTP_NOT_CONFIGURED`，发信异常返回 `503 SMTP_ERROR`（不抛 500）。
 - 已发送且未传 `force=true` 返回 `200 OK`（`status="already_sent"`, `already_sent=true`）；成功发送后记录 `audit_events`。

@@ -10,8 +10,32 @@ export type SkuKey =
   | "gmail_new_recovery"
   | "gmail_multi_trial"
   | "gmail_old_ytb_trial"
-  | "capcut_pro_30d";
+  | "capcut_pro_30d"
+  | "canva_pro_1m"
+  | "gpt_business_slot_1m"
+  | "adobe_cc_account_1m"
+  | "adobe_cc_slot_1m"
+  | "claude_api_10m"
+  | "claude_api_50m"
+  | "claude_api_100m"
+  | "claude_api_200m"
+  | "elevenlabs_131k"
+  | "elevenlabs_300k"
+  | "elevenlabs_1m";
 export type ProductType = "slot" | "account";
+export type FulfillmentFlow =
+  | "google_ultra_slot"
+  | "generic_slot"
+  | "exclusive_admin"
+  | "direct_account";
+export type DeliveryFormat =
+  | "slot_invite"
+  | "store_email"
+  | "email_pass"
+  | "invite_link"
+  | "adobe_3field"
+  | "api_relay"
+  | "voucher";
 export type Channel = "taobao" | "16688" | "ldxp";
 
 export type CodeStatus =
@@ -84,6 +108,8 @@ export interface PublicCodeResponse {
   sku_key: SkuKey;
   sku_title: string;
   product_type: ProductType;
+  fulfillment_flow?: FulfillmentFlow;
+  delivery_format?: DeliveryFormat;
   channel: Channel;
   status: CodeStatus;
   buyer_email_masked: string | null;
@@ -131,6 +157,8 @@ export interface AdminSkuStatus {
   sku_key: SkuKey;
   title: string;
   product_type: ProductType;
+  fulfillment_flow?: FulfillmentFlow;
+  delivery_format?: DeliveryFormat;
   canboso_product_id: string;
   goods_no: string | null;
   current_price_usd: number | null;
@@ -190,6 +218,8 @@ export interface AdminCodeSummary {
   sku_key: SkuKey;
   sku_title: string;
   product_type: ProductType;
+  fulfillment_flow?: FulfillmentFlow;
+  delivery_format?: DeliveryFormat;
   channel: Channel;
   goods_no: string | null;
   external_order_id: string | null;

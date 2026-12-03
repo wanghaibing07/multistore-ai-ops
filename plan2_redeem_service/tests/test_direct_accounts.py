@@ -2,13 +2,24 @@ from __future__ import annotations
 
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.agiso import (
+    ADOBE_ACCOUNT_DELIVERY_GUIDE,
+    ADOBE_SLOT_DELIVERY_GUIDE,
+    CANVA_INVITE_DELIVERY_GUIDE,
+    CAPCUT_DIRECT_DELIVERY_GUIDE,
+    CLAUDE_API_VIP2_DELIVERY_GUIDE,
+    CLAUDE_API_VIP3_DELIVERY_GUIDE,
     DIRECT_ACCOUNT_DELIVERY_GUIDE,
     EXCLUSIVE_2M_DELIVERY_GUIDE,
     EXCLUSIVE_DELIVERY_GUIDE,
+    GMAIL_DIRECT_DELIVERY_GUIDE,
+    GPT_BUSINESS_SLOT_DELIVERY_GUIDE,
+    GPT_DIRECT_DELIVERY_GUIDE,
     PLAN2_CODE_RE,
+    VIBI_ELEVENLABS_DELIVERY_GUIDE,
     format_delivery_message,
     format_trade_delivery_message,
 )
@@ -24,7 +35,7 @@ NEW_SKUS_EXPECTED = {
     "gpt_plus_ggpay": ("GPTG", "6ae0c5f5c0080f9e151d5c21", "G81569337", 6.00),
     "gpt_pro_100": ("GPTP", "6ae9c726ed6738dee170886e", "G43648209", 72.00),
     "gmail_ytb_trial": ("GMLY", "6b105c82466cf27600359526", "G73725925", 1.20),
-    "gmail_new_recovery": ("GMLR", "6b0de82509135bc1b6210452", "G89861239", 1.20),
+    "gmail_new_recovery": ("GMLR", "6b105c82466cf27600359526", "G89861239", 1.20),
     "gmail_multi_trial": ("GMLM", "6b05b9119363e03673ecb940", "G77693778", 1.60),
 }
 
@@ -96,9 +107,8 @@ def test_instant_gpt_plus_and_gmail_direct_delivery(components):
         assert gmail_body["status"] == "completed"
         assert gmail_body["warranty"] is None
         g_creds = {item["label"]: item["value"] for item in gmail_body["delivery"]["credentials"]}
-        assert g_creds["账号邮箱"] == "gmail-recovery-demo@gmail.com"
+        assert g_creds["账号邮箱"] == "gmail-demo@gmail.com"
         assert g_creds["登录密码"] == "DryRunGmail!123"
-        assert g_creds["辅助邮箱"] == "recovery-demo@example.com"
 
         orders = client.get("/api/v1/admin/codes", headers=ADMIN, params={"sku_key": "gpt_plus_apple"})
         assert orders.status_code == 200
@@ -273,9 +283,10 @@ def test_agiso_delivery_message_distinguishes_direct_account_from_exclusive():
         sku_key="gpt_plus_apple",
     )
     assert "点链接自助提取账号信息：" in direct_msg
-    assert DIRECT_ACCOUNT_DELIVERY_GUIDE in direct_msg
+    assert GPT_DIRECT_DELIVERY_GUIDE in direct_msg
+    assert "24 小时～7 天" in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "及时修改密码" not in GMAIL_DIRECT_DELIVERY_GUIDE
     assert "24 小时～7 天" in DIRECT_ACCOUNT_DELIVERY_GUIDE
-    assert "及时修改密码" not in DIRECT_ACCOUNT_DELIVERY_GUIDE
     assert EXCLUSIVE_DELIVERY_GUIDE not in direct_msg
 
     excl_msg = format_delivery_message(
@@ -297,7 +308,8 @@ def test_agiso_delivery_message_distinguishes_direct_account_from_exclusive():
         "https://xiaomaoai.me",
     )
     assert "【独享整组·开通与质保须知】" in mixed_msg
-    assert "【成品号·自助提货与使用须知】" in mixed_msg
+    assert "【Gmail 成品号·自助提货与使用须知】" in mixed_msg
+    assert GMAIL_DIRECT_DELIVERY_GUIDE in mixed_msg
 
 
 def test_direct_account_colon_and_non_dict_delivery_and_replay_empty_error(components):
@@ -371,12 +383,12 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 12
+        assert len(by_key) == 23
 
         expected_expanded = {
             "ultra_exclusive_admin_2m": ("U20M", "6acc3a4a9c22979a68b4be08", 142.0),
             "gmail_old_ytb_trial": ("GMLO", "6b0f7dfb035522f04bad5e08", 2.50),
-            "capcut_pro_30d": ("CC30", "6b0f1457035522f04b98aa95", 2.50),
+            "capcut_pro_30d": ("CC30", "6b09c6c75141b688825cf975", 1.80),
         }
         for sku_key, (prefix, product_id, max_cost) in expected_expanded.items():
             assert sku_key in by_key
@@ -386,6 +398,8 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
             code = _issue(client, sku_key)
             assert code.startswith(f"{prefix}-")
             assert PLAN2_CODE_RE.fullmatch(code) is not None
+        assert by_key["capcut_pro_30d"]["goods_no"] == "G14859982"
+        assert by_key["gmail_old_ytb_trial"]["goods_no"] == "G90854840"
 
         # 1) Direct instant delivery: gmail_old_ytb_trial & capcut_pro_30d
         gmail_old_code = _issue(client, "gmail_old_ytb_trial")
@@ -477,4 +491,206 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
         )
         assert "【独享整组·开通与质保须知】" in mixed
         assert "【独享整组（2个月）·开通与质保须知】" in mixed
-        assert "【成品号·自助提货与使用须知】" in mixed
+        assert "【CapCut Pro 成品号·自助提货与使用须知】" in mixed
+        assert CAPCUT_DIRECT_DELIVERY_GUIDE in mixed
+
+
+def test_all_23_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
+    app, _, _, _, _ = components
+    svc = app.state.service
+    assert len(SKUS) == 23
+
+    prefixes = [meta["code_prefix"] for meta in SKUS.values()]
+    assert len(set(prefixes)) == 23
+    eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
+    assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
+
+    with pytest.raises(ValueError, match="UNKNOWN_SKU_PREFIX"):
+        svc._new_code("nonexistent_sku_xyz")
+
+    with TestClient(app) as client:
+        for sku_key, meta in SKUS.items():
+            code = _issue(client, sku_key)
+            assert code.startswith(f"{meta['code_prefix']}-")
+            assert PLAN2_CODE_RE.fullmatch(code) is not None
+            assert PLAN2_CODE_RE.findall(f"提货码：{code} 链接：https://xiaomaoai.me/r/{code}") == [code, code]
+
+            pub = client.get(f"/api/v1/public/codes/{code}")
+            assert pub.status_code == 200, pub.text
+            body = pub.json()
+            assert body["fulfillment_flow"] == meta["fulfillment_flow"]
+            assert body["delivery_format"] == meta["delivery_format"]
+            assert body["fulfillment"]["eta_text"]
+            if meta["fulfillment_flow"] not in {"google_ultra_slot", "exclusive_admin"}:
+                assert body["fulfillment"]["eta_text"] == meta["eta_text"]
+
+
+def test_multi_format_lossless_delivery_parsing_and_top_level_extraction(components):
+    app, _, _, _, _ = components
+    svc = app.state.service
+
+    # 1) invite_link: single URL, multi-segment pipe, and top-level inviteUrl
+    canva_single = svc._safe_delivery({"accounts": ["https://www.canva.com/brand/join?token=AAA"]}, sku_key="canva_pro_1m")
+    assert canva_single["account_text"] == "https://www.canva.com/brand/join?token=AAA"
+    assert canva_single["credentials"] == [{"label": "邀请链接", "value": "https://www.canva.com/brand/join?token=AAA"}]
+
+    canva_pipe = svc._safe_delivery(
+        {"accounts": ["https://www.canva.com/brand/join?token=BBB|仅限一次使用"]},
+        sku_key="canva_pro_1m",
+    )
+    assert {c["label"]: c["value"] for c in canva_pipe["credentials"]} == {
+        "邀请链接": "https://www.canva.com/brand/join?token=BBB",
+        "附加信息": "仅限一次使用",
+    }
+
+    extracted_url = svc._extract_order_delivery({"orderCode": "ORD1", "inviteUrl": "https://www.canva.com/brand/join?token=TOP"})
+    canva_top = svc._safe_delivery(extracted_url, sku_key="canva_pro_1m")
+    assert canva_top["credentials"] == [{"label": "邀请链接", "value": "https://www.canva.com/brand/join?token=TOP"}]
+
+    # 2) adobe_3field: 3-part, 4-part lossless, 2-part fallback, and structured dict
+    adobe_3 = svc._safe_delivery({"accounts": ["cc@example.com|MailPwd!1|AdobePwd!2"]}, sku_key="adobe_cc_account_1m")
+    assert adobe_3["account_text"] == "cc@example.com"
+    assert adobe_3["credentials"] == [
+        {"label": "账号邮箱", "value": "cc@example.com"},
+        {"label": "邮箱密码", "value": "MailPwd!1"},
+        {"label": "Adobe 登录密码", "value": "AdobePwd!2"},
+    ]
+
+    adobe_4 = svc._safe_delivery(
+        {"accounts": ["cc4@example.com|MailPwd!1|AdobePwd!2|100GB-Personal"]},
+        sku_key="adobe_cc_account_1m",
+    )
+    assert [c["label"] for c in adobe_4["credentials"]] == ["账号邮箱", "邮箱密码", "Adobe 登录密码", "附加信息"]
+    assert adobe_4["credentials"][3]["value"] == "100GB-Personal"
+
+    adobe_2 = svc._safe_delivery({"accounts": ["cc2@example.com|SimplePwd!1"]}, sku_key="adobe_cc_account_1m")
+    assert adobe_2["credentials"] == [
+        {"label": "账号邮箱", "value": "cc2@example.com"},
+        {"label": "登录密码", "value": "SimplePwd!1"},
+    ]
+
+    adobe_dict = svc._safe_delivery(
+        {"accounts": [{"email": "dict@example.com", "emailPassword": "EP1", "adobePassword": "AP2"}]},
+        sku_key="adobe_cc_account_1m",
+    )
+    assert {c["label"]: c["value"] for c in adobe_dict["credentials"]} == {
+        "账号邮箱": "dict@example.com",
+        "邮箱密码": "EP1",
+        "Adobe 登录密码": "AP2",
+    }
+
+    # 3) api_relay: pipe url|key, multiline Key: Value, and top-level baseUrl + apiKey
+    api_pipe = svc._safe_delivery(
+        {"accounts": ["https://api.nghimmo.com/redeem|sk-ant-vip2-9999|30d"]},
+        sku_key="claude_api_10m",
+    )
+    assert api_pipe["account_text"] == "sk-ant-vip2-9999"
+    assert api_pipe["credentials"] == [
+        {"label": "接口/兑换地址", "value": "https://api.nghimmo.com/redeem"},
+        {"label": "API Key / 兑换码", "value": "sk-ant-vip2-9999"},
+        {"label": "附加信息", "value": "30d"},
+    ]
+
+    api_multiline = svc._safe_delivery(
+        {"text": "Base URL: https://gpt.teamsoclo.site/\nAPI Key: sk-vip3-abcdef123456\nQuota: 100M"},
+        sku_key="claude_api_100m",
+    )
+    assert api_multiline["credentials"] == [
+        {"label": "接口/兑换地址", "value": "https://gpt.teamsoclo.site/"},
+        {"label": "API Key / 兑换码", "value": "sk-vip3-abcdef123456"},
+        {"label": "Quota", "value": "100M"},
+    ]
+
+    extracted_api = svc._extract_order_delivery(
+        {"orderCode": "ORD2", "baseUrl": "https://gpt.teamsoclo.site/", "apiKey": "sk-vip3-top"}
+    )
+    api_top = svc._safe_delivery(extracted_api, sku_key="claude_api_200m")
+    assert {c["label"]: c["value"] for c in api_top["credentials"]} == {
+        "接口/兑换地址": "https://gpt.teamsoclo.site/",
+        "API Key / 兑换码": "sk-vip3-top",
+    }
+
+    # 4) voucher: single activation code, url|code, and top-level redeemCode
+    vibi_single = svc._safe_delivery({"accounts": ["VIBI-CODE-131K"]}, sku_key="elevenlabs_131k")
+    assert vibi_single["account_text"] == "VIBI-CODE-131K"
+    assert vibi_single["credentials"] == [{"label": "Vibi.Pro 激活码", "value": "VIBI-CODE-131K"}]
+
+    vibi_pipe = svc._safe_delivery(
+        {"accounts": ["https://vibi.pro|VIBI-300K-XYZ|永久不过期"]},
+        sku_key="elevenlabs_300k",
+    )
+    assert vibi_pipe["account_text"] == "VIBI-300K-XYZ"
+    assert vibi_pipe["credentials"] == [
+        {"label": "兑换链接", "value": "https://vibi.pro"},
+        {"label": "Vibi.Pro 激活码", "value": "VIBI-300K-XYZ"},
+        {"label": "附加信息", "value": "永久不过期"},
+    ]
+
+    extracted_voucher = svc._extract_order_delivery({"orderCode": "ORD3", "redeemCode": "VIBI-1M-TOP"})
+    vibi_top = svc._safe_delivery(extracted_voucher, sku_key="elevenlabs_1m")
+    assert vibi_top["credentials"] == [{"label": "Vibi.Pro 激活码", "value": "VIBI-1M-TOP"}]
+
+
+def test_new_skus_end_to_end_dry_run_redemption(components):
+    app, _, canboso, _, _ = components
+    canboso.balance = 500.0
+    with TestClient(app) as client:
+        direct_cases = [
+            ("canva_pro_1m", "invite_link", "邀请链接", "https://www.canva.com/brand/join?token=DRYRUNCANVA001"),
+            ("adobe_cc_account_1m", "adobe_3field", "Adobe 登录密码", "AdobePass!456"),
+            ("claude_api_10m", "api_relay", "API Key / 兑换码", "sk-vip2-10m-dryrun-key"),
+            ("claude_api_100m", "api_relay", "API Key / 兑换码", "CDK-VIP3-100M-DRYRUN"),
+            ("elevenlabs_131k", "voucher", "Vibi.Pro 激活码", "VIBI-131K-DRYRUN-01"),
+        ]
+        for sku_key, expected_format, expected_label, expected_value in direct_cases:
+            code = _issue(client, sku_key)
+            resp = client.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["status"] == "completed"
+            assert body["fulfillment_flow"] == "direct_account"
+            assert body["delivery_format"] == expected_format
+            creds = {item["label"]: item["value"] for item in body["delivery"]["credentials"]}
+            assert creds[expected_label] == expected_value
+
+
+def test_agiso_new_sku_guides_have_no_cross_contamination():
+    forbidden_taobao_words = ("虚拟服务", "非空包裹", "非实物", "虚拟发货", "无需物流")
+    google_family_terms = ("Google 家庭组", "payments.google.com", "g.co/yourfamily", "49.9 元", "最近 12 个月")
+
+    cases = [
+        ("canva_pro_1m", "CNVA-1111-2222", CANVA_INVITE_DELIVERY_GUIDE, ("Canva Pro",), ("ChatGPT", "Gmail", *google_family_terms)),
+        ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("Workspace", "24 小时"), ("Gmail", *google_family_terms)),
+        ("adobe_cc_account_1m", "ADBA-1111-2222", ADOBE_ACCOUNT_DELIVERY_GUIDE, ("Adobe 登录密码", "100GB"), ("ChatGPT", "Gmail", *google_family_terms)),
+        ("adobe_cc_slot_1m", "ADBS-1111-2222", ADOBE_SLOT_DELIVERY_GUIDE, ("Adobe 账号邮箱", "reseller.ado-besoft.com/status"), ("ChatGPT", "Gmail", *google_family_terms)),
+        ("claude_api_10m", "CL10-1111-2222", CLAUDE_API_VIP2_DELIVERY_GUIDE, ("api.nghimmo.com",), ("ChatGPT", "Gmail", *google_family_terms)),
+        ("claude_api_100m", "CL1H-1111-2222", CLAUDE_API_VIP3_DELIVERY_GUIDE, ("redeem.teamsoclo.site", "gpt.teamsoclo.site"), ("ChatGPT", "Gmail", *google_family_terms)),
+        ("elevenlabs_131k", "EL13-1111-2222", VIBI_ELEVENLABS_DELIVERY_GUIDE, ("Vibi.Pro", "vibi.pro", "并非 ElevenLabs 官网直充"), ("ChatGPT", "Gmail", *google_family_terms)),
+    ]
+    for sku_key, code, expected_guide, must_include, must_exclude in cases:
+        sku = SKUS[sku_key]
+        msg = format_delivery_message(
+            sku["title"],
+            sku["product_type"],
+            code,
+            f"https://xiaomaoai.me/r/{code}",
+            sku_key=sku_key,
+        )
+        assert expected_guide in msg
+        for token in must_include:
+            assert token in msg, f"{sku_key} missing {token}"
+        for bad in (*must_exclude, *forbidden_taobao_words):
+            assert bad not in msg, f"{sku_key} leaked {bad}"
+
+    mixed_new = format_trade_delivery_message(
+        [
+            {"sku_key": "gpt_business_slot_1m", "code": "GPTB-1111-2222"},
+            {"sku_key": "elevenlabs_131k", "code": "EL13-3333-4444"},
+        ],
+        SKUS,
+        "https://xiaomaoai.me",
+    )
+    assert "【ChatGPT Business 独享席位·提货与使用须知】" in mixed_new
+    assert "【ElevenLabs 语音积分（Vibi.Pro 兑换）·提货与使用须知】" in mixed_new
+    for bad in (*google_family_terms, *forbidden_taobao_words):
+        assert bad not in mixed_new

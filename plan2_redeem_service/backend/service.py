@@ -33,6 +33,7 @@ from .agiso import (
     parse_env_restock_rules,
     parse_env_sku_rules,
     rule_has_matcher,
+    sync_sku_registry,
 )
 from .config import Settings
 from .db import Ledger, now_iso
@@ -88,19 +89,337 @@ MANUAL_ATTENTION_SQL = (
 )
 COMPLETED_ADMIN_SQL = f"(status='completed' AND NOT ({PENDING_WARRANTY_ACK_SQL}))"
 SKUS = {
-    "ultra_shared_slot": {"title": "Google Ultra x20 共享车位", "product_type": "slot", "product_id": "6ac26aaeec73a42d6430a837", "reference_price_usd": 13.47, "max_cost_usd": 16.0},
-    "ultra_shared_slot_random": {"title": "Google Ultra x20 共享车位（随机积分）", "product_type": "slot", "product_id": "6aa13981fcf511ee841365b2", "reference_price_usd": 17.02, "max_cost_usd": 20.0},
-    "ultra_exclusive_admin": {"title": "Google Ultra x20 独享整组（管理员版）", "product_type": "account", "product_id": "6ae03419c0080f9e15f695a8", "reference_price_usd": 67.50, "max_cost_usd": 72.0},
-    "ultra_exclusive_admin_2m": {"title": "Google Ultra x20 独享整组（2个月管理员版）", "product_type": "account", "product_id": "6acc3a4a9c22979a68b4be08", "reference_price_usd": 134.21, "max_cost_usd": 142.0},
-    "gpt_plus_apple": {"title": "ChatGPT Plus 成品号（iOS直充·30天双保）", "product_type": "account", "product_id": "6ac74ac2247ad165e50456de", "reference_price_usd": 5.32, "max_cost_usd": 6.50, "goods_no": "G92514493"},
-    "gpt_plus_ggpay": {"title": "ChatGPT Plus 成品号（GGPay直充·30天双保）", "product_type": "account", "product_id": "6ae0c5f5c0080f9e151d5c21", "reference_price_usd": 4.94, "max_cost_usd": 6.00, "goods_no": "G81569337"},
-    "gpt_pro_100": {"title": "ChatGPT Pro 100 成品号（24h配号·7天双保）", "product_type": "account", "product_id": "6ae9c726ed6738dee170886e", "reference_price_usd": 65.11, "max_cost_usd": 72.00, "goods_no": "G43648209"},
-    "gmail_ytb_trial": {"title": "Gmail 稳定号（含YTB试用·24h首登保）", "product_type": "account", "product_id": "6b105c82466cf27600359526", "reference_price_usd": 0.96, "max_cost_usd": 1.20, "goods_no": "G73725925"},
-    "gmail_new_recovery": {"title": "Gmail 独立新号（全设备可登·24h首登保）", "product_type": "account", "product_id": "6b0de82509135bc1b6210452", "reference_price_usd": 0.84, "max_cost_usd": 1.20, "goods_no": "G89861239"},
-    "gmail_multi_trial": {"title": "Gmail 稳定号（多订阅试用·24h首登保）", "product_type": "account", "product_id": "6b05b9119363e03673ecb940", "reference_price_usd": 1.22, "max_cost_usd": 1.60, "goods_no": "G77693778"},
-    "gmail_old_ytb_trial": {"title": "Gmail 老号 201X-202X（含YTB试用·24h首登保）", "product_type": "account", "product_id": "6b0f7dfb035522f04bad5e08", "reference_price_usd": 1.91, "max_cost_usd": 2.50},
-    "capcut_pro_30d": {"title": "CapCut Pro 成品号（30天全保·个人版）", "product_type": "account", "product_id": "6b0f1457035522f04b98aa95", "reference_price_usd": 1.91, "max_cost_usd": 2.50},
+    "ultra_shared_slot": {
+        "title": "Google Ultra x20 共享车位",
+        "code_prefix": "U20S",
+        "product_type": "slot",
+        "fulfillment_flow": "google_ultra_slot",
+        "delivery_format": "slot_invite",
+        "product_id": "6ac26aaeec73a42d6430a837",
+        "reference_price_usd": 13.47,
+        "max_cost_usd": 16.0,
+        "eta_text": "一般 3-7 小时内发家庭组邀请，最晚 24 小时",
+        "retention_upgrade_eligible": True,
+        "agiso_guide_key": "google_ultra_slot",
+    },
+    "ultra_shared_slot_random": {
+        "title": "Google Ultra x20 共享车位（随机积分）",
+        "code_prefix": "U20R",
+        "product_type": "slot",
+        "fulfillment_flow": "google_ultra_slot",
+        "delivery_format": "slot_invite",
+        "product_id": "6aa13981fcf511ee841365b2",
+        "reference_price_usd": 17.02,
+        "max_cost_usd": 20.0,
+        "eta_text": "一般 3-7 小时内发家庭组邀请，最晚 24 小时",
+        "retention_upgrade_eligible": True,
+        "agiso_guide_key": "google_ultra_slot_random",
+    },
+    "ultra_exclusive_admin": {
+        "title": "Google Ultra x20 独享整组（管理员版）",
+        "code_prefix": "U20E",
+        "product_type": "account",
+        "fulfillment_flow": "exclusive_admin",
+        "delivery_format": "store_email",
+        "product_id": "6ae03419c0080f9e15f695a8",
+        "reference_price_usd": 67.50,
+        "max_cost_usd": 72.0,
+        "eta_text": "秒发会员邮箱；提交管理员邮箱登记质保后一般 3-7 小时内完成确认，最晚 24 小时",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "ultra_exclusive",
+    },
+    "ultra_exclusive_admin_2m": {
+        "title": "Google Ultra x20 独享整组（2个月管理员版）",
+        "code_prefix": "U20M",
+        "product_type": "account",
+        "fulfillment_flow": "exclusive_admin",
+        "delivery_format": "store_email",
+        "product_id": "6acc3a4a9c22979a68b4be08",
+        "reference_price_usd": 134.21,
+        "max_cost_usd": 142.0,
+        "eta_text": "秒发会员邮箱；提交管理员邮箱登记 60 天质保后一般 3-7 小时内完成确认，最晚 24 小时",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "ultra_exclusive_2m",
+    },
+    "gpt_plus_apple": {
+        "title": "ChatGPT Plus 成品号（iOS直充·30天双保）",
+        "code_prefix": "GPTA",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6ac74ac2247ad165e50456de",
+        "reference_price_usd": 5.32,
+        "max_cost_usd": 6.50,
+        "goods_no": "G92514493",
+        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_direct",
+    },
+    "gpt_plus_ggpay": {
+        "title": "ChatGPT Plus 成品号（GGPay直充·30天双保）",
+        "code_prefix": "GPTG",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6ae0c5f5c0080f9e151d5c21",
+        "reference_price_usd": 4.94,
+        "max_cost_usd": 6.00,
+        "goods_no": "G81569337",
+        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_direct",
+    },
+    "gpt_pro_100": {
+        "title": "ChatGPT Pro 100 成品号（24h配号·7天双保）",
+        "code_prefix": "GPTP",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6ae9c726ed6738dee170886e",
+        "reference_price_usd": 65.11,
+        "max_cost_usd": 72.00,
+        "goods_no": "G43648209",
+        "eta_text": "下单后 24 小时内人工配号交付，请收藏本页随时查看进度",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_direct",
+    },
+    "gmail_ytb_trial": {
+        "title": "Gmail 稳定号（含YTB试用·24h首登保）",
+        "code_prefix": "GMLY",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b105c82466cf27600359526",
+        "reference_price_usd": 0.96,
+        "max_cost_usd": 1.20,
+        "goods_no": "G73725925",
+        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gmail_direct",
+    },
+    "gmail_new_recovery": {
+        "title": "Gmail 独立新号（全设备可登·24h首登保）",
+        "code_prefix": "GMLR",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b105c82466cf27600359526",
+        "reference_price_usd": 0.96,
+        "max_cost_usd": 1.20,
+        "goods_no": "G89861239",
+        "eta_text": "现货秒发，一般数秒内自动显示邮箱与密码（手工精养 7-15 天·全设备可登·24h 首登保）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gmail_direct",
+    },
+    "gmail_multi_trial": {
+        "title": "Gmail 稳定号（多订阅试用·24h首登保）",
+        "code_prefix": "GMLM",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b05b9119363e03673ecb940",
+        "reference_price_usd": 1.22,
+        "max_cost_usd": 1.60,
+        "goods_no": "G77693778",
+        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gmail_direct",
+    },
+    "gmail_old_ytb_trial": {
+        "title": "Gmail 老号 201X-202X（含YTB试用·24h首登保）",
+        "code_prefix": "GMLO",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b0f7dfb035522f04bad5e08",
+        "reference_price_usd": 1.91,
+        "max_cost_usd": 2.50,
+        "goods_no": "G90854840",
+        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gmail_direct",
+    },
+    "capcut_pro_30d": {
+        "title": "CapCut Pro 成品号（30天全保·个人版）",
+        "code_prefix": "CC30",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b09c6c75141b688825cf975",
+        "reference_price_usd": 1.33,
+        "max_cost_usd": 1.80,
+        "goods_no": "G14859982",
+        "eta_text": "现货秒发，一般数秒内自动显示账号密码（限 1 台手机 + 1 台电脑登录）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "capcut_direct",
+    },
+    "canva_pro_1m": {
+        "title": "Canva Pro 可画团队席位（1个月全保·秒发链接）",
+        "code_prefix": "CNVA",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "invite_link",
+        "product_id": "6b0f141f035522f04b989c01",
+        "reference_price_usd": 0.39,
+        "max_cost_usd": 0.70,
+        "eta_text": "现货秒发，一般数秒内自动显示一次性加入链接，点击即可开通 Pro",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "canva_invite",
+    },
+    "gpt_business_slot_1m": {
+        "title": "ChatGPT Business 独享席位（1个月全保·自己邮箱）",
+        "code_prefix": "GPTB",
+        "product_type": "slot",
+        "fulfillment_flow": "generic_slot",
+        "delivery_format": "slot_invite",
+        "product_id": "6b085e9add968f5f7c5acd4d",
+        "reference_price_usd": 11.43,
+        "max_cost_usd": 13.50,
+        "eta_text": "提交后排队发邀请到您的邮箱，最晚 24 小时内开通独享 Workspace",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_business_slot",
+    },
+    "adobe_cc_account_1m": {
+        "title": "Adobe Creative Cloud 全套成品号（1个月全保·100GB）",
+        "code_prefix": "ADBA",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "adobe_3field",
+        "product_id": "6b02b72a50b74633a57b789c",
+        "reference_price_usd": 9.46,
+        "max_cost_usd": 11.20,
+        "eta_text": "现货秒发，一般数秒内自动显示邮箱与 Adobe 登录凭据（限 2 设备）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "adobe_account",
+    },
+    "adobe_cc_slot_1m": {
+        "title": "Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充）",
+        "code_prefix": "ADBS",
+        "product_type": "slot",
+        "fulfillment_flow": "generic_slot",
+        "delivery_format": "slot_invite",
+        "product_id": "6b0908ffdd968f5f7c7f040d",
+        "reference_price_usd": 10.10,
+        "max_cost_usd": 12.00,
+        "eta_text": "提交您的 Adobe 邮箱后排队拉入官方团队，最晚 24 小时内发邀请邮件",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "adobe_slot",
+    },
+    "claude_api_10m": {
+        "title": "Claude API 10M 额度（1个月全保·VIP2秒发）",
+        "code_prefix": "CL10",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6ae86f885edeecad99ca2c42",
+        "reference_price_usd": 1.36,
+        "max_cost_usd": 1.90,
+        "eta_text": "现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "claude_api_vip2",
+    },
+    "claude_api_50m": {
+        "title": "Claude API 50M 额度（1个月全保·VIP2秒发）",
+        "code_prefix": "CL50",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6ae86fa95edeecad99ca33e4",
+        "reference_price_usd": 2.90,
+        "max_cost_usd": 3.80,
+        "eta_text": "现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "claude_api_vip2",
+    },
+    "claude_api_100m": {
+        "title": "Claude API 100M 额度（1个月全保·VIP3秒发）",
+        "code_prefix": "CL1H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6ae871515edeecad99caaf06",
+        "reference_price_usd": 6.44,
+        "max_cost_usd": 8.00,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "claude_api_vip3",
+    },
+    "claude_api_200m": {
+        "title": "Claude API 200M 额度（1个月全保·VIP3秒发）",
+        "code_prefix": "CL2H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6ae8715c5edeecad99cab2f7",
+        "reference_price_usd": 9.11,
+        "max_cost_usd": 11.00,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "claude_api_vip3",
+    },
+    "elevenlabs_131k": {
+        "title": "ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期）",
+        "code_prefix": "EL13",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "voucher",
+        "product_id": "6abcd1857181c2d5630b8201",
+        "reference_price_usd": 2.25,
+        "max_cost_usd": 2.90,
+        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "vibi_elevenlabs",
+    },
+    "elevenlabs_300k": {
+        "title": "ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期）",
+        "code_prefix": "EL30",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "voucher",
+        "product_id": "6ab51747675d4138eb8765ac",
+        "reference_price_usd": 4.54,
+        "max_cost_usd": 5.60,
+        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "vibi_elevenlabs",
+    },
+    "elevenlabs_1m": {
+        "title": "ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期）",
+        "code_prefix": "EL1M",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "voucher",
+        "product_id": "6ab51740675d4138eb8764a5",
+        "reference_price_usd": 10.25,
+        "max_cost_usd": 12.20,
+        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "vibi_elevenlabs",
+    },
 }
+PLAN2_CODE_RE = sync_sku_registry(SKUS)
+
+_DELIVERY_URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
+_DELIVERY_KV_RE = re.compile(r"^\s*([A-Za-z0-9_\u4e00-\u9fff /().-]{1,36}?)\s*[:：]\s*(.+?)\s*$")
+_TOP_LEVEL_DELIVERY_KEYS = (
+    "url",
+    "link",
+    "inviteUrl",
+    "invite_url",
+    "redeemUrl",
+    "redeem_url",
+    "voucher",
+    "code",
+    "redeemCode",
+    "redeem_code",
+    "apiKey",
+    "api_key",
+    "baseUrl",
+    "base_url",
+    "cdk",
+    "key",
+    "token",
+)
 
 
 def normalize_display_email(value: Optional[str]) -> Optional[str]:
@@ -1585,21 +1904,10 @@ class Service:
             return False
 
     def _new_code(self, sku_key: str) -> str:
-        prefixes = {
-            "ultra_shared_slot": "U20S",
-            "ultra_shared_slot_random": "U20R",
-            "ultra_exclusive_admin": "U20E",
-            "ultra_exclusive_admin_2m": "U20M",
-            "gpt_plus_apple": "GPTA",
-            "gpt_plus_ggpay": "GPTG",
-            "gpt_pro_100": "GPTP",
-            "gmail_ytb_trial": "GMLY",
-            "gmail_new_recovery": "GMLR",
-            "gmail_multi_trial": "GMLM",
-            "gmail_old_ytb_trial": "GMLO",
-            "capcut_pro_30d": "CC30",
-        }
-        prefix = prefixes.get(sku_key, "U20E")
+        sku_meta = SKUS.get(sku_key)
+        prefix = str((sku_meta or {}).get("code_prefix") or "").strip().upper()
+        if not prefix:
+            raise ValueError(f"UNKNOWN_SKU_PREFIX: {sku_key}")
         return f"{prefix}-" + "-".join("".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)) for _ in range(2))
 
     @staticmethod
@@ -1615,6 +1923,17 @@ class Service:
             value = item.get(key)
             if isinstance(value, list) and value:
                 return {"accounts": value}
+        structured: dict[str, Any] = {}
+        for key in _TOP_LEVEL_DELIVERY_KEYS:
+            value = item.get(key)
+            if isinstance(value, str) and value.strip():
+                structured[key] = value.strip()
+        if structured:
+            for aux_key in ("email", "user", "password", "otherInfo", "other_info", "expiryText", "expiry_text"):
+                aux_val = item.get(aux_key)
+                if isinstance(aux_val, str) and aux_val.strip() and aux_key not in structured:
+                    structured[aux_key] = aux_val.strip()
+            return structured
         for key in ("account", "text", "deliveryText", "content"):
             value = item.get(key)
             if isinstance(value, str) and value.strip():
@@ -1625,18 +1944,200 @@ class Service:
         return {}
 
     @staticmethod
-    def _parse_delimited_account_line(line: str, *, is_gpt: bool, prefix: str = "") -> tuple[str, list[dict[str, str]]]:
-        if "----" in line:
-            parts = [part.strip() for part in line.split("----")]
-        elif "|" in line:
-            parts = [part.strip() for part in line.split("|")]
-        elif ":" in line and "://" not in line and "@" in line.split(":", 1)[0] and " " not in line.split(":", 1)[0]:
-            parts = [part.strip() for part in line.split(":")]
+    def _looks_like_url(value: str) -> bool:
+        return bool(_DELIVERY_URL_RE.match((value or "").strip()))
+
+    @staticmethod
+    def _parse_key_value_token(token: str) -> Optional[tuple[str, str]]:
+        cleaned = (token or "").strip()
+        if not cleaned or _DELIVERY_URL_RE.match(cleaned):
+            return None
+        match = _DELIVERY_KV_RE.match(cleaned)
+        if not match:
+            return None
+        key = match.group(1).strip()
+        val = match.group(2).strip()
+        if not key or not val:
+            return None
+        if key.lower() in {"http", "https"} or "@" in key:
+            return None
+        return key, val
+
+    @classmethod
+    def _parse_delimited_account_line(
+        cls,
+        line: str,
+        *,
+        is_gpt: bool = False,
+        delivery_format: str = "email_pass",
+        prefix: str = "",
+    ) -> tuple[str, list[dict[str, str]]]:
+        cleaned_line = (line or "").strip()
+        if not cleaned_line:
+            return "", []
+        if "----" in cleaned_line:
+            parts = [part.strip() for part in cleaned_line.split("----") if part.strip()]
+        elif "|" in cleaned_line:
+            parts = [part.strip() for part in cleaned_line.split("|") if part.strip()]
+        elif (
+            delivery_format in {"email_pass", "adobe_3field"}
+            and ":" in cleaned_line
+            and "://" not in cleaned_line
+            and "@" in cleaned_line.split(":", 1)[0]
+            and " " not in cleaned_line.split(":", 1)[0]
+        ):
+            parts = [part.strip() for part in cleaned_line.split(":") if part.strip()]
         else:
-            parts = [line.strip()]
-        parts = [part for part in parts if part]
+            parts = [cleaned_line]
         if not parts:
             return "", []
+
+        if delivery_format == "invite_link":
+            creds: list[dict[str, str]] = []
+            primary = ""
+            seen_link = False
+            for part in parts:
+                kv = cls._parse_key_value_token(part)
+                if kv:
+                    kv_key, kv_val = kv
+                    if cls._looks_like_url(kv_val) or any(tok in kv_key.lower() for tok in ("url", "link", "invite", "链接", "地址")):
+                        label = f"{prefix}邀请链接" if not seen_link else f"{prefix}附加链接"
+                        seen_link = True
+                        if not primary:
+                            primary = kv_val
+                        creds.append({"label": label, "value": kv_val})
+                    else:
+                        creds.append({"label": f"{prefix}{kv_key}", "value": kv_val})
+                elif cls._looks_like_url(part) or "http://" in part.lower() or "https://" in part.lower():
+                    label = f"{prefix}邀请链接" if not seen_link else f"{prefix}附加链接"
+                    seen_link = True
+                    if not primary:
+                        primary = part
+                    creds.append({"label": label, "value": part})
+                else:
+                    label = f"{prefix}邀请链接" if (len(parts) == 1 and not seen_link) else f"{prefix}附加信息"
+                    creds.append({"label": label, "value": part})
+            return primary or parts[0], creds
+
+        if delivery_format == "adobe_3field":
+            if len(parts) >= 3:
+                creds = [
+                    {"label": f"{prefix}账号邮箱", "value": parts[0]},
+                    {"label": f"{prefix}邮箱密码", "value": parts[1]},
+                    {"label": f"{prefix}Adobe 登录密码", "value": parts[2]},
+                ]
+                for extra in parts[3:]:
+                    creds.append({"label": f"{prefix}附加信息", "value": extra})
+                return parts[0], creds
+            if len(parts) == 2:
+                return parts[0], [
+                    {"label": f"{prefix}账号邮箱", "value": parts[0]},
+                    {"label": f"{prefix}登录密码", "value": parts[1]},
+                ]
+            kv = cls._parse_key_value_token(parts[0])
+            if kv:
+                kv_key, kv_val = kv
+                low = kv_key.lower()
+                if any(tok in low for tok in ("adobe", "cc")) and any(tok in low for tok in ("pass", "pwd", "密码")):
+                    label = f"{prefix}Adobe 登录密码"
+                elif any(tok in low for tok in ("email", "mail", "邮箱")) and any(tok in low for tok in ("pass", "pwd", "密码")):
+                    label = f"{prefix}邮箱密码"
+                elif any(tok in low for tok in ("email", "mail", "user", "账号", "邮箱")):
+                    label = f"{prefix}账号邮箱"
+                elif any(tok in low for tok in ("pass", "pwd", "密码")):
+                    label = f"{prefix}登录密码"
+                else:
+                    label = f"{prefix}{kv_key}"
+                return kv_val, [{"label": label, "value": kv_val}]
+            return parts[0], [{"label": f"{prefix}账号信息", "value": parts[0]}]
+
+        if delivery_format == "api_relay":
+            creds = []
+            primary_key = ""
+            primary_any = ""
+            seen_url = False
+            seen_key = False
+            for part in parts:
+                kv = cls._parse_key_value_token(part)
+                if kv:
+                    kv_key, kv_val = kv
+                    low = kv_key.lower()
+                    if cls._looks_like_url(kv_val) or any(tok in low for tok in ("url", "endpoint", "host", "地址", "链接", "站点")):
+                        label = f"{prefix}接口/兑换地址"
+                        seen_url = True
+                    elif kv_val.lower().startswith("sk-") or any(tok in low for tok in ("key", "cdk", "code", "token", "secret", "密钥", "兑换码", "卡密")):
+                        label = f"{prefix}API Key / 兑换码"
+                        seen_key = True
+                        if not primary_key:
+                            primary_key = kv_val
+                    else:
+                        label = f"{prefix}{kv_key}"
+                    if not primary_any:
+                        primary_any = kv_val
+                    creds.append({"label": label, "value": kv_val})
+                elif cls._looks_like_url(part) or "http://" in part.lower() or "https://" in part.lower():
+                    label = f"{prefix}接口/兑换地址" if not seen_url else f"{prefix}附加地址"
+                    seen_url = True
+                    if not primary_any:
+                        primary_any = part
+                    creds.append({"label": label, "value": part})
+                elif part.lower().startswith("sk-") or not seen_key:
+                    label = f"{prefix}API Key / 兑换码" if not seen_key else f"{prefix}附加信息"
+                    seen_key = True
+                    if not primary_key:
+                        primary_key = part
+                    if not primary_any:
+                        primary_any = part
+                    creds.append({"label": label, "value": part})
+                else:
+                    if not primary_any:
+                        primary_any = part
+                    creds.append({"label": f"{prefix}附加信息", "value": part})
+            return primary_key or primary_any or parts[0], creds
+
+        if delivery_format == "voucher":
+            creds = []
+            primary_code = ""
+            primary_any = ""
+            seen_url = False
+            seen_code = False
+            for part in parts:
+                kv = cls._parse_key_value_token(part)
+                if kv:
+                    kv_key, kv_val = kv
+                    low = kv_key.lower()
+                    if cls._looks_like_url(kv_val) or any(tok in low for tok in ("url", "link", "链接", "地址", "站点")):
+                        label = f"{prefix}兑换链接" if not seen_url else f"{prefix}附加链接"
+                        seen_url = True
+                    elif any(tok in low for tok in ("voucher", "code", "cdk", "key", "token", "激活码", "兑换码", "卡密")):
+                        label = f"{prefix}Vibi.Pro 激活码" if not seen_code else f"{prefix}附加信息"
+                        seen_code = True
+                        if not primary_code:
+                            primary_code = kv_val
+                    else:
+                        label = f"{prefix}{kv_key}"
+                    if not primary_any:
+                        primary_any = kv_val
+                    creds.append({"label": label, "value": kv_val})
+                elif cls._looks_like_url(part) or "http://" in part.lower() or "https://" in part.lower():
+                    label = f"{prefix}兑换链接" if not seen_url else f"{prefix}附加链接"
+                    seen_url = True
+                    if not primary_any:
+                        primary_any = part
+                    creds.append({"label": label, "value": part})
+                elif not seen_code:
+                    seen_code = True
+                    if not primary_code:
+                        primary_code = part
+                    if not primary_any:
+                        primary_any = part
+                    creds.append({"label": f"{prefix}Vibi.Pro 激活码", "value": part})
+                else:
+                    if not primary_any:
+                        primary_any = part
+                    creds.append({"label": f"{prefix}附加信息", "value": part})
+            return primary_code or primary_any or parts[0], creds
+
         if len(parts) == 1:
             return parts[0], [{"label": f"{prefix}账号信息", "value": parts[0]}]
         creds: list[dict[str, str]] = [
@@ -1659,7 +2160,12 @@ class Service:
     def _safe_delivery(self, raw: dict[str, Any], sku_key: Optional[str] = None) -> dict[str, Any]:
         if not isinstance(raw, dict):
             raw = {"accounts": raw} if isinstance(raw, list) else ({"text": str(raw).strip()} if raw else {})
-        if sku_key is None or is_exclusive_admin_sku(sku_key):
+        sku_meta = SKUS.get(sku_key or "") or {}
+        delivery_format = str(
+            sku_meta.get("delivery_format")
+            or ("store_email" if (sku_key is None or is_exclusive_admin_sku(sku_key)) else "email_pass")
+        )
+        if sku_key is None or is_exclusive_admin_sku(sku_key) or delivery_format == "store_email":
             accounts = raw.get("accounts") or []
             first = accounts[0] if accounts else {}
             if isinstance(first, str):
@@ -1681,21 +2187,61 @@ class Service:
         accounts = raw.get("accounts") or []
         if not isinstance(accounts, list):
             accounts = [accounts]
+        if not accounts and isinstance(raw, dict):
+            direct_dict_keys = set(_TOP_LEVEL_DELIVERY_KEYS) | {
+                "user",
+                "password",
+                "emailPassword",
+                "email_password",
+                "mailPassword",
+                "mail_password",
+                "adobePassword",
+                "adobe_password",
+                "verifyEmail",
+                "verify_email",
+                "recoveryEmail",
+                "otherInfo",
+                "other_info",
+                "totp",
+                "twoFactor",
+                "2fa",
+                "expiryText",
+                "expiry_text",
+            }
+            if any(raw.get(k) not in (None, "") for k in direct_dict_keys):
+                direct_entry = {
+                    k: v
+                    for k, v in raw.items()
+                    if k not in {"accounts", "deliveredAccounts", "items"} and v not in (None, "")
+                }
+                if direct_entry:
+                    accounts = [direct_entry]
         credentials: list[dict[str, str]] = []
         raw_lines: list[str] = []
         primary_account = ""
         multi = len(accounts) > 1
+        non_email_formats = {"invite_link", "api_relay", "voucher"}
         for idx, entry in enumerate(accounts, start=1):
             prefix = f"#{idx} " if multi else ""
             if isinstance(entry, str):
                 cleaned = entry.strip()
                 if not cleaned:
                     continue
-                raw_lines.append(cleaned)
-                parsed_primary, parsed_creds = self._parse_delimited_account_line(cleaned, is_gpt=is_gpt, prefix=prefix)
-                if parsed_primary and not primary_account:
-                    primary_account = parsed_primary
-                credentials.extend(parsed_creds)
+                entry_lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+                for sub_idx, line in enumerate(entry_lines, start=1):
+                    line_prefix = prefix
+                    if len(entry_lines) > 1 and delivery_format == "email_pass" and not prefix:
+                        line_prefix = f"#{sub_idx} "
+                    raw_lines.append(line)
+                    parsed_primary, parsed_creds = self._parse_delimited_account_line(
+                        line,
+                        is_gpt=is_gpt,
+                        delivery_format=delivery_format,
+                        prefix=line_prefix,
+                    )
+                    if parsed_primary and not primary_account:
+                        primary_account = parsed_primary
+                    credentials.extend(parsed_creds)
             elif isinstance(entry, dict):
                 used_keys: set[str] = set()
 
@@ -1707,7 +2253,94 @@ class Service:
                             return str(val).strip()
                     return ""
 
+                if delivery_format in non_email_formats:
+                    link_val = _pick(("inviteUrl", "invite_url", "redeemUrl", "redeem_url", "baseUrl", "base_url", "url", "link"))
+                    code_val = _pick(("apiKey", "api_key", "voucher", "redeemCode", "redeem_code", "cdk", "code", "key", "token"))
+                    user_val = _pick(("user", "email"))
+                    pass_val = _pick(("password",))
+                    other_val = _pick(("otherInfo", "other_info", "text", "content", "account"))
+                    expiry_val = _pick(("expiryText", "expiry_text"))
+                    extras = [
+                        (str(key), str(val).strip())
+                        for key, val in entry.items()
+                        if key not in used_keys and val not in (None, "") and str(val).strip()
+                    ]
+                    single_text_candidate = ""
+                    if not link_val and not code_val and not pass_val and not expiry_val and not extras:
+                        if user_val and not other_val:
+                            single_text_candidate = user_val
+                        elif other_val and not user_val:
+                            single_text_candidate = other_val
+                    if single_text_candidate:
+                        for sub_line in [ln.strip() for ln in single_text_candidate.splitlines() if ln.strip()]:
+                            raw_lines.append(sub_line)
+                            parsed_primary, parsed_creds = self._parse_delimited_account_line(
+                                sub_line,
+                                is_gpt=is_gpt,
+                                delivery_format=delivery_format,
+                                prefix=prefix,
+                            )
+                            if parsed_primary and not primary_account:
+                                primary_account = parsed_primary
+                            credentials.extend(parsed_creds)
+                        continue
+                    if delivery_format == "invite_link":
+                        link_label, code_label = "邀请链接", "邀请码"
+                    elif delivery_format == "api_relay":
+                        link_label, code_label = "接口/兑换地址", "API Key / 兑换码"
+                    else:
+                        link_label, code_label = "兑换链接", "Vibi.Pro 激活码"
+                    if link_val:
+                        credentials.append({"label": f"{prefix}{link_label}", "value": link_val})
+                    if code_val:
+                        credentials.append({"label": f"{prefix}{code_label}", "value": code_val})
+                    if user_val:
+                        if self._looks_like_url(user_val) and not link_val:
+                            credentials.append({"label": f"{prefix}{link_label}", "value": user_val})
+                            link_val = user_val
+                        else:
+                            credentials.append({"label": f"{prefix}账号信息", "value": user_val})
+                    if pass_val:
+                        credentials.append({"label": f"{prefix}密码 / 密钥", "value": pass_val})
+                    if other_val:
+                        credentials.append({"label": f"{prefix}附加信息", "value": other_val})
+                    if expiry_val:
+                        credentials.append({"label": f"{prefix}有效期", "value": expiry_val})
+                    for extra_key, extra_val in extras:
+                        credentials.append({"label": f"{prefix}{extra_key}", "value": extra_val})
+                    raw_parts = [
+                        part
+                        for part in (
+                            link_val,
+                            code_val,
+                            user_val if user_val and user_val != link_val else "",
+                            pass_val,
+                            other_val,
+                            expiry_val,
+                            *(f"{extra_key}:{extra_val}" for extra_key, extra_val in extras),
+                        )
+                        if part
+                    ]
+                    if raw_parts:
+                        raw_lines.append("|".join(raw_parts))
+                        if not primary_account:
+                            if delivery_format == "invite_link":
+                                primary_account = link_val or code_val or raw_parts[0]
+                            else:
+                                primary_account = code_val or link_val or raw_parts[0]
+                    continue
+
                 user = _pick(("user", "email"))
+                email_password = (
+                    _pick(("emailPassword", "email_password", "mailPassword", "mail_password"))
+                    if delivery_format == "adobe_3field"
+                    else ""
+                )
+                adobe_password = (
+                    _pick(("adobePassword", "adobe_password"))
+                    if delivery_format == "adobe_3field"
+                    else ""
+                )
                 password = _pick(("password",))
                 verify_email = _pick(("verifyEmail", "verify_email", "recoveryEmail"))
                 other_info = _pick(("otherInfo", "other_info", "totp", "twoFactor", "2fa"))
@@ -1728,21 +2361,45 @@ class Service:
                 if (
                     is_delimited_user
                     and not password
+                    and not email_password
+                    and not adobe_password
                     and not verify_email
                     and not other_info
                     and not expiry_text
                     and not extras
                 ):
                     raw_lines.append(user)
-                    parsed_primary, parsed_creds = self._parse_delimited_account_line(user, is_gpt=is_gpt, prefix=prefix)
+                    parsed_primary, parsed_creds = self._parse_delimited_account_line(
+                        user,
+                        is_gpt=is_gpt,
+                        delivery_format=delivery_format,
+                        prefix=prefix,
+                    )
                     if parsed_primary and not primary_account:
                         primary_account = parsed_primary
                     credentials.extend(parsed_creds)
                     continue
                 if user:
                     credentials.append({"label": f"{prefix}账号邮箱", "value": user})
-                if password:
-                    credentials.append({"label": f"{prefix}登录密码", "value": password})
+                if delivery_format == "adobe_3field":
+                    if email_password:
+                        credentials.append({"label": f"{prefix}邮箱密码", "value": email_password})
+                    if adobe_password:
+                        if password and not email_password:
+                            credentials.append({"label": f"{prefix}邮箱密码", "value": password})
+                        credentials.append({"label": f"{prefix}Adobe 登录密码", "value": adobe_password})
+                        if password and email_password:
+                            credentials.append({"label": f"{prefix}附加密码", "value": password})
+                    elif password:
+                        credentials.append(
+                            {
+                                "label": f"{prefix}Adobe 登录密码" if email_password else f"{prefix}登录密码",
+                                "value": password,
+                            }
+                        )
+                else:
+                    if password:
+                        credentials.append({"label": f"{prefix}登录密码", "value": password})
                 if verify_email:
                     credentials.append({"label": f"{prefix}辅助邮箱", "value": verify_email})
                 if other_info:
@@ -1755,7 +2412,9 @@ class Service:
                     part
                     for part in (
                         user,
+                        email_password,
                         password,
+                        adobe_password,
                         verify_email,
                         other_info,
                         expiry_text,
@@ -1771,11 +2430,16 @@ class Service:
             fallback_text = str(raw.get("account") or raw.get("text") or raw.get("content") or raw.get("email") or "").strip()
             if fallback_text:
                 lines = [line.strip() for line in fallback_text.splitlines() if line.strip()]
-                multi_lines = len(lines) > 1
+                multi_lines = len(lines) > 1 and delivery_format == "email_pass"
                 for idx, line in enumerate(lines, start=1):
                     prefix = f"#{idx} " if multi_lines else ""
                     raw_lines.append(line)
-                    parsed_primary, parsed_creds = self._parse_delimited_account_line(line, is_gpt=is_gpt, prefix=prefix)
+                    parsed_primary, parsed_creds = self._parse_delimited_account_line(
+                        line,
+                        is_gpt=is_gpt,
+                        delivery_format=delivery_format,
+                        prefix=prefix,
+                    )
                     if parsed_primary and not primary_account:
                         primary_account = parsed_primary
                     credentials.extend(parsed_creds)
@@ -1914,10 +2578,29 @@ class Service:
             if delivery_on_hold
             else self._elapsed_minutes_from_iso(warranty_submitted_at)
         )
-        if sku["product_type"] == "slot":
+        sku_meta = SKUS.get(row["sku_key"]) or {}
+        fulfillment_flow = str(
+            sku_meta.get("fulfillment_flow")
+            or (
+                "exclusive_admin"
+                if is_exclusive_admin_sku(row["sku_key"])
+                else ("google_ultra_slot" if sku["product_type"] == "slot" else "direct_account")
+            )
+        )
+        delivery_format = str(
+            sku_meta.get("delivery_format")
+            or (
+                "store_email"
+                if is_exclusive_admin_sku(row["sku_key"])
+                else ("slot_invite" if sku["product_type"] == "slot" else "email_pass")
+            )
+        )
+        if fulfillment_flow == "google_ultra_slot":
             eta_text = self.settings.shared_sla_eta_text
-        elif is_exclusive_admin_sku(row["sku_key"]):
+        elif fulfillment_flow == "exclusive_admin":
             eta_text = self.settings.exclusive_sla_eta_text
+        elif sku_meta.get("eta_text"):
+            eta_text = str(sku_meta["eta_text"])
         elif row["sku_key"] == "gpt_pro_100":
             eta_text = "下单后 24 小时内人工配号交付，请收藏本页随时查看进度"
         else:
@@ -1927,6 +2610,8 @@ class Service:
             "sku_key": row["sku_key"],
             "sku_title": sku["title"],
             "product_type": sku["product_type"],
+            "fulfillment_flow": fulfillment_flow,
+            "delivery_format": delivery_format,
             "channel": row["channel"],
             "status": status,
             "buyer_email_masked": display_email,
@@ -4452,7 +5137,7 @@ class Service:
                     "copy_text": self._build_renewal_copy(code, days_remaining, expires_at, cycle_days=cycle_days),
                 }
                 exclusive_entries.append((expires_dt, code, item))
-            elif product_type == "slot" or sku_key in {"ultra_shared_slot", "ultra_shared_slot_random"}:
+            elif bool((SKUS.get(sku_key) or {}).get("retention_upgrade_eligible", False)):
                 completed_raw = str(row.get("completed_at") or row.get("updated_at") or row.get("created_at") or "")
                 completed_dt = self._parse_iso_datetime(completed_raw, now_dt.tzinfo) or datetime.min.replace(tzinfo=timezone.utc)
                 existing = shared_groups.get(email)
@@ -4538,7 +5223,7 @@ class Service:
             if not is_exclusive_admin_sku(row["sku_key"]):
                 return {}, "RETENTION_KIND_MISMATCH"
         elif kind == "upgrade":
-            if product_type != "slot" and row["sku_key"] not in {"ultra_shared_slot", "ultra_shared_slot_random"}:
+            if not bool((SKUS.get(row["sku_key"]) or {}).get("retention_upgrade_eligible", False)):
                 return {}, "RETENTION_KIND_MISMATCH"
         else:
             return {}, "RETENTION_KIND_MISMATCH"
