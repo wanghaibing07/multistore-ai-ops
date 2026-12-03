@@ -464,7 +464,7 @@ def test_channel16688_multi_goods_per_sku_restock_sync_and_redeem(tmp_path: Path
     app, _, canboso, _, _ = _make_app(tmp_path, rules=rules, enabled=True, channel=chan)
     with TestClient(app) as c:
         assert c.patch("/api/v1/admin/settings/skus/ultra_shared_slot", headers=ADMIN, json={"max_cost_usd": 16.0, "goods_no": "G10000001"}).status_code == 200
-        assert c.patch("/api/v1/admin/settings/skus/ultra_exclusive_admin", headers=ADMIN, json={"max_cost_usd": 65.0, "goods_no": "G10000002"}).status_code == 200
+        assert c.patch("/api/v1/admin/settings/skus/ultra_exclusive_admin", headers=ADMIN, json={"max_cost_usd": 72.0, "goods_no": "G10000002"}).status_code == 200
 
         # Duplicate default rule resolving to G10000001 is deduplicated cleanly
         active_rules = app.state.service.channel16688_restock_rules(enabled_only=True)

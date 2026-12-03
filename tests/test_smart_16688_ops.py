@@ -1,0 +1,603 @@
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "smart_16688_ops.py"
+
+
+def _load_module():
+    spec = importlib.util.spec_from_file_location("smart_16688_ops", SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ops = _load_module()
+
+
+def _sku(
+    sku_key: str,
+    product_id: str = "prod-1",
+    max_cost_usd: float = 20.0,
+    goods_no: str = "G1000001",
+    title: str = "",
+) -> dict[str, Any]:
+    return {
+        "sku_key": sku_key,
+        "title": title or sku_key,
+        "product_type": "account",
+        "product_id": product_id,
+        "reference_price_usd": max_cost_usd * 0.8,
+        "max_cost_usd": max_cost_usd,
+        "goods_no": goods_no,
+    }
+
+
+def _rule(
+    sku_key: str,
+    goods_no: str,
+    *,
+    min_stock: int = 3,
+    target_stock: int = 10,
+    max_push: int = 10,
+    enabled: bool = True,
+    note: str = "",
+) -> dict[str, Any]:
+    return {
+        "sku_key": sku_key,
+        "goods_no": goods_no,
+        "min_stock": min_stock,
+        "target_stock": target_stock,
+        "max_push": max_push,
+        "enabled": enabled,
+        "note": note,
+    }
+
+
+def _shelf(goods_no: str, *, on_shelf: bool, stock: int, title: str = "Test Item") -> dict[str, Any]:
+    return {
+        "goods_no": goods_no,
+        "title": title,
+        "price_cny": 99.0,
+        "stock": stock,
+        "sold": 0,
+        "on_shelf": on_shelf,
+        "is_docked": False,
+    }
+
+
+def test_reserves_policy_and_proportional_caps():
+    assert ops.hard_reserve(0) == 0
+    assert ops.hard_reserve(2) == 0
+    assert ops.hard_reserve(3) == 1
+    assert ops.hard_reserve(9) == 1
+    assert ops.hard_reserve(10) == 2
+    assert ops.hard_reserve(29) == 2
+    assert ops.hard_reserve(30) == 3
+
+    assert ops.comfort_reserve(3) == 3
+    assert ops.comfort_reserve(4) == 2
+    assert ops.comfort_reserve(9) == 2
+    assert ops.comfort_reserve(10) == 4
+    assert ops.comfort_reserve(29) == 4
+    assert ops.comfort_reserve(30) == 5
+    assert ops.comfort_reserve(100) == 10
+
+    assert ops.is_policy_blocked("16688平台规则警告下架(禁新上Ultra整组/超30天质保)-仅保留淘宝/私域")
+    assert not ops.is_policy_blocked("常规正常补卡")
+
+    alloc = ops.allocate_proportional_caps(10, {"G1": 2, "G2": 1})
+    assert sum(alloc.values()) == 10
+    assert alloc == {"G1": 7, "G2": 3}
+    assert ops.allocate_proportional_caps(0, {"G1": 2, "G2": 1}) == {"G1": 0, "G2": 0}
+
+
+def test_gpt_plus_ggpay_reclaim_relist_and_hysteresis():
+    sku_settings = {"gpt_plus_ggpay": _sku("gpt_plus_ggpay", "p-ggpay", 10.0, "G81569337")}
+    rules = [_rule("gpt_plus_ggpay", "G81569337", min_stock=5, target_stock=15, max_push=10, enabled=True)]
+    ledger = {"gpt_plus_ggpay": {"external_unused": 0, "c16688_sold_unredeemed": 0}}
+
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ggpay": {"available": 14, "price_usd": 6.5}},
+        ledger_by_sku=ledger,
+        shelf_by_gid={"G81569337": _shelf("G81569337", on_shelf=False, stock=30)},
+        balance_usd=300.0,
+    )
+    item = plan["items"][0]
+    assert item["gid_hard_cap"] == 12
+    assert item["gid_comfort_cap"] == 10
+    assert [a["type"] for a in item["actions"]] == ["reclaim", "relist"]
+    assert item["actions"][0]["void_count"] == 20
+    assert item["actions"][0]["target_stock"] == 10
+    assert item["projected_stock"] == 10
+    assert item["projected_on"] is True
+
+    for u_next in (13, 12):
+        next_plan = ops.plan_smart_16688_actions(
+            sku_settings=sku_settings,
+            c16688_rules=rules,
+            upstream_by_product_id={"p-ggpay": {"available": u_next, "price_usd": 6.5}},
+            ledger_by_sku=ledger,
+            shelf_by_gid={"G81569337": _shelf("G81569337", on_shelf=True, stock=10)},
+            balance_usd=300.0,
+        )
+        assert next_plan["actionable_count"] == 0
+        assert next_plan["items"][0]["decision"] == "noop"
+
+
+def test_disabled_rule_protects_on_shelf_and_ignores_off_shelf():
+    sku_settings = {"gmail_ytb_trial": _sku("gmail_ytb_trial", "p-ytb", 3.0, "G73725925")}
+    rules = [_rule("gmail_ytb_trial", "G73725925", min_stock=5, target_stock=20, max_push=10, enabled=False)]
+    ledger = {"gmail_ytb_trial": {"external_unused": 10, "c16688_sold_unredeemed": 0}}
+
+    plan_on = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ytb": {"available": 35, "price_usd": 1.2}},
+        ledger_by_sku=ledger,
+        shelf_by_gid={"G73725925": _shelf("G73725925", on_shelf=True, stock=24)},
+        balance_usd=300.0,
+    )
+    item_on = plan_on["items"][0]
+    assert [a["type"] for a in item_on["actions"]] == ["reclaim"]
+    assert item_on["actions"][0]["void_count"] == 4
+    assert item_on["actions"][0]["target_stock"] == 20
+    assert item_on["projected_on"] is True
+
+    plan_off = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ytb": {"available": 35, "price_usd": 1.2}},
+        ledger_by_sku=ledger,
+        shelf_by_gid={"G73725925": _shelf("G73725925", on_shelf=False, stock=0)},
+        balance_usd=300.0,
+    )
+    assert plan_off["actionable_count"] == 0
+    assert plan_off["items"][0]["reason"] == "rule_disabled_off_shelf"
+
+
+def test_gpt_pro_100_within_cap_noop():
+    sku_settings = {"gpt_pro_100": _sku("gpt_pro_100", "p-pro100", 50.0, "G62000001")}
+    rules = [_rule("gpt_pro_100", "G62000001", min_stock=2, target_stock=8, max_push=5, enabled=True)]
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-pro100": {"available": 13, "price_usd": 35.0}},
+        ledger_by_sku={"gpt_pro_100": {"external_unused": 4, "c16688_sold_unredeemed": 0}},
+        shelf_by_gid={"G62000001": _shelf("G62000001", on_shelf=True, stock=6)},
+        balance_usd=300.0,
+    )
+    item = plan["items"][0]
+    assert item["gid_hard_cap"] == 7
+    assert item["decision"] == "noop"
+
+
+def test_policy_blocked_never_relists_and_takes_off_shelf():
+    sku_settings = {"ultra_exclusive_admin_2m": _sku("ultra_exclusive_admin_2m", "p-u2m", 60.0, "G69632649")}
+    rules = [
+        _rule(
+            "ultra_exclusive_admin_2m",
+            "G69632649",
+            min_stock=2,
+            target_stock=5,
+            enabled=True,
+            note="16688平台规则警告下架(禁新上Ultra整组/超30天质保)-仅保留淘宝/私域",
+        )
+    ]
+    upstream = {"p-u2m": {"available": 50, "price_usd": 45.0}}
+
+    plan_on = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id=upstream,
+        ledger_by_sku={},
+        shelf_by_gid={"G69632649": _shelf("G69632649", on_shelf=True, stock=5)},
+        balance_usd=300.0,
+    )
+    assert [a["type"] for a in plan_on["items"][0]["actions"]] == ["off_shelf"]
+    assert plan_on["items"][0]["reason"] == "policy_blocked"
+
+    plan_off = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id=upstream,
+        ledger_by_sku={},
+        shelf_by_gid={"G69632649": _shelf("G69632649", on_shelf=False, stock=5)},
+        balance_usd=300.0,
+    )
+    assert plan_off["actionable_count"] == 0
+    assert plan_off["items"][0]["reason"] == "policy_blocked_off_shelf"
+
+    plan_removed = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id=upstream,
+        ledger_by_sku={},
+        shelf_by_gid={},
+        balance_usd=300.0,
+    )
+    assert plan_removed["actionable_count"] == 0
+    assert plan_removed["warnings"] == []
+    assert plan_removed["items"][0]["reason"] == "policy_blocked_removed_from_16688"
+
+
+@pytest.mark.parametrize(
+    "upstream_map,expected_reason",
+    [
+        ({}, "upstream_delisted"),
+        ({"p-1": {"available": 0, "price_usd": 10.0}}, "upstream_out_of_stock"),
+        ({"p-1": {"available": 20, "price_usd": 25.0}}, "price_limit_exceeded"),
+        ({"p-1": {"available": 2, "price_usd": 10.0}}, "upstream_below_min_viable"),
+    ],
+)
+def test_upstream_failure_modes_force_off_shelf(upstream_map, expected_reason):
+    sku_settings = {"sku_a": _sku("sku_a", "p-1", 20.0, "G1111111")}
+    rules = [_rule("sku_a", "G1111111", min_stock=3, target_stock=8, enabled=True)]
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id=upstream_map,
+        ledger_by_sku={},
+        shelf_by_gid={"G1111111": _shelf("G1111111", on_shelf=True, stock=5)},
+        balance_usd=300.0,
+    )
+    item = plan["items"][0]
+    assert [a["type"] for a in item["actions"]] == ["off_shelf"]
+    assert item["reason"] == expected_reason
+
+
+def test_multi_gid_proportional_allocation_and_restock_headroom():
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-u1m", 40.0, "G1000001")}
+    rules = [
+        _rule("ultra_exclusive_admin", "G1000001", min_stock=2, target_stock=10, max_push=10, enabled=True),
+        _rule("ultra_exclusive_admin", "G1000002", min_stock=2, target_stock=5, max_push=10, enabled=True),
+    ]
+    plan_reclaim = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-u1m": {"available": 12, "price_usd": 25.0}},
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G1000001": _shelf("G1000001", on_shelf=True, stock=9),
+            "G1000002": _shelf("G1000002", on_shelf=True, stock=6),
+        },
+        balance_usd=300.0,
+    )
+    projected_total = sum(item["projected_stock"] for item in plan_reclaim["items"])
+    assert projected_total <= 10
+    assert all(item["actions"][0]["type"] == "reclaim" for item in plan_reclaim["items"])
+
+    plan_restock = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-u1m": {"available": 12, "price_usd": 25.0}},
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G1000001": _shelf("G1000001", on_shelf=True, stock=1),
+            "G1000002": _shelf("G1000002", on_shelf=True, stock=1),
+        },
+        balance_usd=300.0,
+    )
+    projected_after_restock = sum(item["projected_stock"] for item in plan_restock["items"])
+    assert projected_after_restock <= 8
+    assert all(item["actions"][0]["type"] == "restock" for item in plan_restock["items"])
+
+
+def test_unlimited_slot_restocks_without_false_reclaim():
+    sku_settings = {"ultra_shared_slot_random": _sku("ultra_shared_slot_random", "p-slot", 15.0, "G9000001")}
+    rules = [_rule("ultra_shared_slot_random", "G9000001", min_stock=3, target_stock=10, max_push=5, enabled=True)]
+
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-slot": {"available": None, "price_usd": 9.0}},
+        ledger_by_sku={},
+        shelf_by_gid={"G9000001": _shelf("G9000001", on_shelf=True, stock=3)},
+        balance_usd=300.0,
+    )
+    item = plan["items"][0]
+    assert item["gid_hard_cap"] is None
+    assert [a["type"] for a in item["actions"]] == ["restock"]
+    assert item["actions"][0]["count"] == 5
+    assert item["projected_stock"] == 8
+
+
+def test_reclaim_disabled_pending_import_and_low_balance_guards():
+    sku_settings = {"sku_b": _sku("sku_b", "p-b", 30.0, "G2222222")}
+    rules = [_rule("sku_b", "G2222222", min_stock=3, target_stock=10, max_push=10, enabled=True)]
+
+    plan_no_reclaim = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-b": {"available": 10, "price_usd": 20.0}},
+        ledger_by_sku={},
+        shelf_by_gid={"G2222222": _shelf("G2222222", on_shelf=True, stock=15)},
+        balance_usd=300.0,
+        allow_reclaim=False,
+    )
+    assert [a["type"] for a in plan_no_reclaim["items"][0]["actions"]] == ["off_shelf"]
+
+    plan_pending = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-b": {"available": 50, "price_usd": 20.0}},
+        ledger_by_sku={"sku_b": {"c16688_pending_by_gid": {"G2222222": 2}}},
+        shelf_by_gid={"G2222222": _shelf("G2222222", on_shelf=True, stock=1)},
+        balance_usd=300.0,
+    )
+    assert plan_pending["actionable_count"] == 0
+    assert any("PENDING_IMPORT_16688" in w for w in plan_pending["warnings"])
+
+    plan_low_bal = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-b": {"available": 50, "price_usd": 20.0}},
+        ledger_by_sku={},
+        shelf_by_gid={"G2222222": _shelf("G2222222", on_shelf=False, stock=2)},
+        balance_usd=15.0,
+    )
+    assert plan_low_bal["actionable_count"] == 0
+    assert "skip_relist_insufficient_balance" in plan_low_bal["items"][0]["reason"]
+    assert any("URGENT_LOW_BALANCE" in w for w in plan_low_bal["warnings"])
+
+
+def test_execute_smart_plan_reclaim_then_relist_order(tmp_path, monkeypatch):
+    call_log: list[str] = []
+
+    def fake_void(workdir: Path, goods_no: str, void_count: int):
+        call_log.append(f"void:{goods_no}:{void_count}")
+        codes_file = workdir / f"voided-{goods_no}-all.json"
+        codes_file.write_text(json.dumps(["CODE-1", "CODE-2"]), encoding="utf-8")
+        return {
+            "ok": True,
+            "codesFile": str(codes_file),
+            "shelfVerify": {"found": True, "stock": 10, "onShelf": False},
+        }
+
+    def fake_post(host: str, remote_dir: str, path: str, body: dict[str, Any]):
+        call_log.append(f"post:{path}:{len(body.get('codes') or [])}")
+        return {"revoked_count": 2, "already_revoked_count": 0, "skipped_count": 0}
+
+    def fake_toggle(workdir: Path, goods_no: str, target_on_shelf: bool):
+        call_log.append(f"toggle:{goods_no}:{target_on_shelf}")
+        return {"ok": True}
+
+    monkeypatch.setattr(ops, "browser_void_unsold_cards", fake_void)
+    monkeypatch.setattr(ops, "remote_admin_post", fake_post)
+    monkeypatch.setattr(ops, "browser_toggle_shelf", fake_toggle)
+
+    plan = {
+        "items": [
+            {
+                "sku_key": "gpt_plus_ggpay",
+                "title": "GPT Plus",
+                "goods_no": "G81569337",
+                "shelf_stock": 12,
+                "gid_hard_cap": 12,
+                "actions": [
+                    {"type": "reclaim", "void_count": 2, "target_stock": 10, "before_stock": 12},
+                    {"type": "relist", "reason": "upstream_and_stock_ready"},
+                ],
+            }
+        ]
+    }
+    res = ops.execute_smart_plan(plan=plan, host="plan2-prod", remote_dir="/opt/p2", workdir=tmp_path)
+    assert res["all_ok"] is True
+    assert res["keep_recovery_dir"] is False
+    assert call_log == [
+        "void:G81569337:2",
+        "post:/api/v1/admin/channel16688/reclaim-codes:2",
+        "toggle:G81569337:True",
+    ]
+
+
+def test_execute_smart_plan_reclaim_sync_failure_keeps_recovery_and_skips_relist(tmp_path, monkeypatch):
+    def fake_void(workdir: Path, goods_no: str, void_count: int):
+        codes_file = workdir / f"voided-{goods_no}-all.json"
+        codes_file.write_text(json.dumps(["CODE-1", "CODE-2"]), encoding="utf-8")
+        return {"ok": True, "codesFile": str(codes_file), "shelfVerify": {"found": True, "stock": 10}}
+
+    def fake_post(host: str, remote_dir: str, path: str, body: dict[str, Any]):
+        raise RuntimeError("network timeout")
+
+    toggle_called = False
+
+    def fake_toggle(*args, **kwargs):
+        nonlocal toggle_called
+        toggle_called = True
+        return {"ok": True}
+
+    monkeypatch.setattr(ops, "browser_void_unsold_cards", fake_void)
+    monkeypatch.setattr(ops, "remote_admin_post", fake_post)
+    monkeypatch.setattr(ops, "browser_toggle_shelf", fake_toggle)
+
+    plan = {
+        "items": [
+            {
+                "sku_key": "gpt_plus_ggpay",
+                "title": "GPT Plus",
+                "goods_no": "G81569337",
+                "shelf_stock": 12,
+                "gid_hard_cap": 12,
+                "actions": [
+                    {"type": "reclaim", "void_count": 2, "target_stock": 10, "before_stock": 12},
+                    {"type": "relist", "reason": "upstream_and_stock_ready"},
+                ],
+            }
+        ]
+    }
+    res = ops.execute_smart_plan(plan=plan, host="plan2-prod", remote_dir="/opt/p2", workdir=tmp_path)
+    assert res["all_ok"] is False
+    assert res["keep_recovery_dir"] is True
+    assert toggle_called is False
+
+
+def test_execute_smart_plan_restock_two_phase_and_pre_submit_rollback(tmp_path, monkeypatch):
+    calls: list[tuple[str, Any]] = []
+
+    def fake_post_ok(host: str, remote_dir: str, path: str, body: dict[str, Any]):
+        calls.append((path, body))
+        if path == "/api/v1/admin/codes/batch":
+            assert body["skip_channel_push"] is True
+            return {
+                "batch_id": "B-100",
+                "count": 2,
+                "codes": ["C-1", "C-2"],
+                "export_lines_16688_multiline": "提货链接：https://x/C-1\n兑换码：C-1\n\n提货链接：https://x/C-2\n兑换码：C-2",
+            }
+        return {"confirmed_count": 2, "unused_count": 2}
+
+    def fake_import_ok(workdir: Path, goods_no: str, title_hint: str, payload_file: Path):
+        payload = json.loads(payload_file.read_text(encoding="utf-8"))
+        assert payload["batch_id"] == "B-100"
+        return {
+            "ok": True,
+            "submitted": True,
+            "matchedCount": 2,
+            "expectedCount": 2,
+            "shelfVerify": {"found": True, "stock": 7},
+        }
+
+    monkeypatch.setattr(ops, "remote_admin_post", fake_post_ok)
+    monkeypatch.setattr(ops, "browser_import_cards", fake_import_ok)
+
+    plan = {
+        "items": [
+            {
+                "sku_key": "sku_r",
+                "title": "Restock SKU",
+                "shelf_title": "Restock SKU",
+                "goods_no": "G3333333",
+                "shelf_stock": 5,
+                "gid_hard_cap": 10,
+                "actions": [{"type": "restock", "count": 2, "target_stock": 7, "before_stock": 5}],
+            }
+        ]
+    }
+    res_ok = ops.execute_smart_plan(plan=plan, host="plan2-prod", remote_dir="/opt/p2", workdir=tmp_path)
+    assert res_ok["all_ok"] is True
+    assert res_ok["keep_recovery_dir"] is False
+    assert [c[0] for c in calls] == [
+        "/api/v1/admin/codes/batch",
+        "/api/v1/admin/channel16688/batches/B-100/confirm-import",
+    ]
+
+    rollback_calls: list[tuple[str, Any]] = []
+
+    def fake_post_rollback(host: str, remote_dir: str, path: str, body: dict[str, Any]):
+        rollback_calls.append((path, body))
+        if path == "/api/v1/admin/codes/batch":
+            return {
+                "batch_id": "B-200",
+                "count": 2,
+                "codes": ["C-3", "C-4"],
+                "export_lines_16688_multiline": "line",
+            }
+        return {"revoked_count": 2}
+
+    monkeypatch.setattr(ops, "remote_admin_post", fake_post_rollback)
+    monkeypatch.setattr(
+        ops,
+        "browser_import_cards",
+        lambda *args, **kwargs: {"ok": False, "submitted": False, "error": "parsed_count_mismatch"},
+    )
+    res_fail = ops.execute_smart_plan(plan=plan, host="plan2-prod", remote_dir="/opt/p2", workdir=tmp_path)
+    assert res_fail["all_ok"] is False
+    assert res_fail["keep_recovery_dir"] is False
+    assert [c[0] for c in rollback_calls] == [
+        "/api/v1/admin/codes/batch",
+        "/api/v1/admin/channel16688/reclaim-codes",
+    ]
+    assert rollback_calls[1][1]["codes"] == ["C-3", "C-4"]
+
+
+def test_execute_smart_plan_restock_partial_verify_keeps_unconfirmed(tmp_path, monkeypatch):
+    calls: list[str] = []
+
+    def fake_post(host: str, remote_dir: str, path: str, body: dict[str, Any]):
+        calls.append(path)
+        return {
+            "batch_id": "B-300",
+            "count": 2,
+            "codes": ["C-5", "C-6"],
+            "export_lines_16688_multiline": "line",
+        }
+
+    monkeypatch.setattr(ops, "remote_admin_post", fake_post)
+    monkeypatch.setattr(
+        ops,
+        "browser_import_cards",
+        lambda *args, **kwargs: {"ok": False, "submitted": True, "matchedCount": 1, "expectedCount": 2},
+    )
+
+    plan = {
+        "items": [
+            {
+                "sku_key": "sku_r",
+                "title": "Restock SKU",
+                "shelf_title": "Restock SKU",
+                "goods_no": "G3333333",
+                "shelf_stock": 5,
+                "gid_hard_cap": 10,
+                "actions": [{"type": "restock", "count": 2, "target_stock": 7, "before_stock": 5}],
+            }
+        ]
+    }
+    res = ops.execute_smart_plan(plan=plan, host="plan2-prod", remote_dir="/opt/p2", workdir=tmp_path)
+    assert res["all_ok"] is False
+    assert res["keep_recovery_dir"] is True
+    assert calls == ["/api/v1/admin/codes/batch"]
+
+
+def test_embedded_scripts_parse_and_browser_templates_safe(tmp_path, monkeypatch):
+    ast.parse(ops.REMOTE_SNAPSHOT_SCRIPT)
+    ast.parse(ops.REMOTE_ADMIN_POST_SCRIPT)
+
+    captured_js: dict[str, str] = {}
+
+    def capture_mjs(workdir: Path, filename: str, js_code: str, timeout_sec: int = 180):
+        captured_js[filename] = js_code
+        return {"ok": True, "loggedIn": True, "goods": []}
+
+    monkeypatch.setattr(ops, "_run_ego_mjs", capture_mjs)
+    ops.fetch_16688_shelf(tmp_path)
+    ops.browser_toggle_shelf(tmp_path, "G81569337", True)
+    ops.browser_void_unsold_cards(tmp_path, "G81569337", 5)
+    payload_file = tmp_path / "payload.json"
+    payload_file.write_text("{}", encoding="utf-8")
+    ops.browser_import_cards(tmp_path, "G81569337", "GPT Plus", payload_file)
+
+    assert len(captured_js) == 4
+    node_bin = shutil.which("node")
+    for name, code in captured_js.items():
+        assert "task.finish({ keep: [] })" in code, f"{name} missing cleanup"
+        if node_bin:
+            js_path = tmp_path / name
+            js_path.write_text(code, encoding="utf-8")
+            proc = subprocess.run([node_bin, "--check", str(js_path)], capture_output=True, text=True)
+            assert proc.returncode == 0, f"{name} JS syntax error: {proc.stderr}"
+    assert "({ gid, hint })" in captured_js["restock-G81569337.mjs"]
+    assert "arco-pagination-item-next" in captured_js["reclaim-G81569337.mjs"]
+    assert "arco-pagination-item-next" in captured_js["restock-G81569337.mjs"]
+
+
+def test_run_ego_mjs_parses_result_from_stderr(tmp_path, monkeypatch):
+    class DummyProc:
+        returncode = 0
+        stdout = b""
+        stderr = b'__SMART_RESULT__:{"ok": true, "loggedIn": true}\n'
+
+    monkeypatch.setattr(ops.subprocess, "run", lambda *args, **kwargs: DummyProc())
+    parsed = ops._run_ego_mjs(tmp_path, "probe.mjs", "console.log('hi');")
+    assert parsed == {"ok": True, "loggedIn": True}

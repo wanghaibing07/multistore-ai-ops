@@ -289,13 +289,18 @@
   "batch_id": "B20261123060501",
   "sku_key": "ultra_shared_slot",
   "channel": "16688",
+  "goods_no": "G12345678",
   "count": 20,
+  "import_confirmed": true,
   "codes": [],
   "export_lines_code_only": "",
-  "export_lines_with_url": ""
+  "export_lines_with_url": "",
+  "export_lines_16688_multiline": ""
 }
 ```
 - 16688 正式环境先记入本地账本，再上传给平台。确认全量入库后返回批次号和数量。淘宝与链动小铺（`ldxp`）批量制码不调用 16688 接口，仍返回 `codes`、`export_lines_code_only` 与 `export_lines_with_url`，且不会自动回退写入 SKU 的 16688 `goods_no`。
+- 当 16688 OpenAPI 暂停时，管理员可显式传 `"skip_channel_push": true` 生成待浏览器导入的 16688 批次（返回 `export_lines_16688_multiline`，且在确认前保持 `issued_16688_import_uncertain` 防止未入架先兑换）；在 16688 后台核对导入完成后，调用 `POST /api/v1/admin/channel16688/batches/{batch_id}/confirm-import` 正式确认该批次。
+- 智能收卡在 16688 侧作废多余未售卡密后，调用 `POST /api/v1/admin/channel16688/reclaim-codes` 同步作废对应 16688 码；服务端强制校验仅作废 `channel='16688'`、`status='unused'`、未绑定外部订单且未发生上游扣款的指定 `goods_no` 码。
 - 16688 渠道导入失败时返回结构化错误：
   - `CHANNEL_16688_REJECTED`（`422` 或 `502`）：16688 明确拒绝，未发出的临时批次会清理。
   - `CHANNEL_16688_TIMEOUT`（`504`）或 `CHANNEL_16688_ERROR`（`502`）：请求结果不明确（超时或 5xx/断流），为防止 16688 实际已导入导致买家找不到码，本地会以「待核对库存」备注保留该批次兑换码并提示商家核对。

@@ -326,6 +326,78 @@ class Ledger:
             )
             return "OK"
 
+    def reclaim_channel16688_codes(
+        self,
+        codes: list[str],
+        reason: str,
+        *,
+        goods_no: Optional[str] = None,
+    ) -> dict[str, Any]:
+        target_goods = (goods_no or "").strip() or None
+        clean_reason = (reason or "").strip() or "16688智能收卡同步作废"
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for raw in codes:
+            normalized = str(raw or "").strip()
+            if normalized and normalized not in seen:
+                seen.add(normalized)
+                deduped.append(normalized)
+
+        revoked_tails: list[str] = []
+        already_revoked_tails: list[str] = []
+        skipped: list[dict[str, str]] = []
+
+        with self.transaction(immediate=True) as c:
+            t = now_iso()
+            for code in deduped:
+                tail = code[-4:] if len(code) >= 4 else code
+                row = c.execute(
+                    """SELECT code, sku_key, channel, goods_no, status, external_order_id,
+                              upstream_order_code, last_error_code
+                       FROM codes WHERE code=?""",
+                    (code,),
+                ).fetchone()
+                if not row:
+                    skipped.append({"code_tail": tail, "reason": "CODE_NOT_FOUND"})
+                    continue
+                if row["channel"] != "16688":
+                    skipped.append({"code_tail": tail, "reason": "NON_16688_CHANNEL"})
+                    continue
+                if target_goods and (row["goods_no"] or "").strip() != target_goods:
+                    skipped.append({"code_tail": tail, "reason": "GOODS_NO_MISMATCH"})
+                    continue
+                if row["status"] == "revoked":
+                    already_revoked_tails.append(tail)
+                    continue
+                if row["status"] != "unused":
+                    skipped.append({"code_tail": tail, "reason": f"STATUS_{str(row['status']).upper()}"})
+                    continue
+                if (row["external_order_id"] or "").strip():
+                    skipped.append({"code_tail": tail, "reason": "EXTERNAL_ORDER_BOUND"})
+                    continue
+                if (row["upstream_order_code"] or "").strip() or self._was_consumed(c, code, row["last_error_code"]):
+                    skipped.append({"code_tail": tail, "reason": "UPSTREAM_OR_CONSUMED"})
+                    continue
+                c.execute(
+                    "UPDATE codes SET status='revoked', last_error_code='REVOKED', updated_at=? WHERE code=?",
+                    (t, code),
+                )
+                c.execute(
+                    "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
+                    (code, "unused", "revoked", clean_reason, t),
+                )
+                revoked_tails.append(tail)
+
+        return {
+            "requested_count": len(deduped),
+            "revoked_count": len(revoked_tails),
+            "already_revoked_count": len(already_revoked_tails),
+            "skipped_count": len(skipped),
+            "revoked_tails": revoked_tails,
+            "already_revoked_tails": already_revoked_tails,
+            "skipped": skipped,
+        }
+
     @staticmethod
     def _extract_agiso_refund_id(payload_summary: Optional[str]) -> str:
         try:

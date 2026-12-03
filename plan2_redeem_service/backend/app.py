@@ -40,6 +40,7 @@ from .models import (
     AgisoSkuMappingRequest,
     AgisoSyncOrdersRequest,
     BatchRequest,
+    Channel16688ReclaimCodesRequest,
     Channel16688RestockRequest,
     ExclusiveActivatedRequest,
     IssueRequest,
@@ -609,7 +610,14 @@ def create_app(
         if body.channel not in {"taobao", "16688", "ldxp"}:
             return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688 或 ldxp", 422)
         try:
-            return svc.batch(body.sku_key, body.channel, body.count, body.goods_no, body.batch_label)
+            return svc.batch(
+                body.sku_key,
+                body.channel,
+                body.count,
+                body.goods_no,
+                body.batch_label,
+                skip_channel_push=body.skip_channel_push,
+            )
         except ValueError as e:
             batch_messages = {
                 "COUNT_OUT_OF_RANGE": "数量要在 1 到 500 之间",
@@ -1093,6 +1101,32 @@ def create_app(
             return error("CHANNEL_16688_TIMEOUT", str(exc) or "16688 自动补卡超时", 504)
         except UpstreamError as exc:
             return error("CHANNEL_16688_ERROR", exc.message or "16688 自动补卡失败", 503)
+
+    @app.post("/api/v1/admin/channel16688/batches/{batch_id}/confirm-import", dependencies=[Depends(require_admin)])
+    def admin_channel16688_confirm_import(
+        batch_id: str,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        try:
+            return svc.confirm_channel16688_batch_import(batch_id)
+        except ValueError as exc:
+            code_key = str(exc)
+            if code_key == "BATCH_NOT_FOUND":
+                return error("BATCH_NOT_FOUND", "找不到这个批次号", 404)
+            if code_key == "INVALID_BATCH_CHANNEL":
+                return error("INVALID_BATCH_CHANNEL", "只有 16688 渠道批次支持导入确认", 422)
+            return error(code_key, "批次确认参数不对", 422)
+
+    @app.post("/api/v1/admin/channel16688/reclaim-codes", dependencies=[Depends(require_admin)])
+    def admin_channel16688_reclaim_codes(
+        body: Channel16688ReclaimCodesRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        return svc.reclaim_channel16688_codes(
+            body.codes,
+            body.reason,
+            goods_no=body.goods_no,
+        )
 
     @app.get("/api/v1/admin/reconciliation-export", dependencies=[Depends(require_admin)])
     def admin_reconciliation_export(

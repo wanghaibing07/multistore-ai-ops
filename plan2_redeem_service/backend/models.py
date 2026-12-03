@@ -30,6 +30,7 @@ class BatchRequest(BaseModel):
     count: int = Field(ge=1, le=500)
     goods_no: Optional[str] = None
     batch_label: str = ""
+    skip_channel_push: bool = False
 
 
 class RevokeRequest(BaseModel):
@@ -108,6 +109,12 @@ class Channel16688RestockRequest(BaseModel):
     dry_check: bool = False
     sku_keys: Optional[list[str]] = None
     sync_sold: bool = True
+
+
+class Channel16688ReclaimCodesRequest(BaseModel):
+    codes: list[str] = Field(min_length=1, max_length=500)
+    goods_no: Optional[str] = None
+    reason: str = Field(default="16688智能收卡同步作废", max_length=200)
 
 
 class RetentionSendReminderRequest(BaseModel):

@@ -296,7 +296,16 @@ class Service:
                 (batch_id, sku_key, channel, goods_no, label, len(codes), timestamp),
             )
 
-    def batch(self, sku_key: str, channel: str, count: int, goods_no: Optional[str], label: str) -> dict[str, Any]:
+    def batch(
+        self,
+        sku_key: str,
+        channel: str,
+        count: int,
+        goods_no: Optional[str],
+        label: str,
+        *,
+        skip_channel_push: bool = False,
+    ) -> dict[str, Any]:
         if count < 1 or count > 500:
             raise ValueError("COUNT_OUT_OF_RANGE")
         sku = self.ledger.get_sku(sku_key)
@@ -310,52 +319,115 @@ class Service:
             raise ValueError("GOODS_NO_REQUIRED")
         codes = self._generate_unique_codes(sku_key, count)
         if channel == "16688" and resolved_goods:
-            self._persist_batch(
-                batch_id, sku_key, channel, resolved_goods, label, codes,
-                remark=f"16688 导入待核对库存(batch={batch_id})",
-                audit_reason="issued_16688_import_uncertain",
-            )
-            content = "\n\n".join(
-                f"提货链接：{build_redeem_url(self.settings.public_base_url, code)}\n兑换码：{code}"
-                for code in codes
-            )
-            try:
-                imported = self.channel.stock_secret_add(resolved_goods, content)
-                if (
-                    not isinstance(imported, dict)
-                    or imported.get("goods_no") != resolved_goods
-                    or self._parse_16688_int(imported.get("import_count")) != count
-                    or self._parse_16688_int(imported.get("stock_dup_count")) != 0
-                ):
-                    raise UpstreamError(502, "16688 未确认完整导入，须核对本批次库存", rejected=False)
-            except UpstreamTimeout:
-                self._mark_channel16688_batch_import(batch_id, "16688 导入超时待核对库存")
-                raise
-            except UpstreamError as exc:
-                self._mark_channel16688_batch_import(
-                    batch_id, "16688 导入结果待核对库存", rejected=exc.rejected and (
-                        "仅卡密商品支持导入库存" in exc.message
-                        or exc.status_code == 400 and "goods_no invalid" in exc.message
-                    ),
+            if skip_channel_push:
+                self._persist_batch(
+                    batch_id, sku_key, channel, resolved_goods, label, codes,
+                    remark=f"16688 浏览器导入待确认(batch={batch_id})",
+                    audit_reason="issued_16688_import_uncertain",
                 )
-                raise
-            self._mark_channel16688_batch_import(batch_id, "")
+            else:
+                self._persist_batch(
+                    batch_id, sku_key, channel, resolved_goods, label, codes,
+                    remark=f"16688 导入待核对库存(batch={batch_id})",
+                    audit_reason="issued_16688_import_uncertain",
+                )
+                content = "\n\n".join(
+                    f"提货链接：{build_redeem_url(self.settings.public_base_url, code)}\n兑换码：{code}"
+                    for code in codes
+                )
+                try:
+                    imported = self.channel.stock_secret_add(resolved_goods, content)
+                    if (
+                        not isinstance(imported, dict)
+                        or imported.get("goods_no") != resolved_goods
+                        or self._parse_16688_int(imported.get("import_count")) != count
+                        or self._parse_16688_int(imported.get("stock_dup_count")) != 0
+                    ):
+                        raise UpstreamError(502, "16688 未确认完整导入，须核对本批次库存", rejected=False)
+                except UpstreamTimeout:
+                    self._mark_channel16688_batch_import(batch_id, "16688 导入超时待核对库存")
+                    raise
+                except UpstreamError as exc:
+                    self._mark_channel16688_batch_import(
+                        batch_id, "16688 导入结果待核对库存", rejected=exc.rejected and (
+                            "仅卡密商品支持导入库存" in exc.message
+                            or exc.status_code == 400 and "goods_no invalid" in exc.message
+                        ),
+                    )
+                    raise
+                self._mark_channel16688_batch_import(batch_id, "")
         else:
             self._persist_batch(batch_id, sku_key, channel, resolved_goods, label, codes)
-        # Live 16688 batches are delivered exclusively by the platform.
-        export_codes = [] if channel == "16688" and self.settings.execution_mode == "live" else codes
+        # Live 16688 batches pushed via OpenAPI are delivered exclusively by the platform;
+        # explicit browser-import batches return multiline export lines and stay unconfirmed until verified.
+        export_codes = [] if (channel == "16688" and self.settings.execution_mode == "live" and not skip_channel_push) else codes
+        multiline_export = "\n\n".join(
+            f"提货链接：{build_redeem_url(self.settings.public_base_url, code)}\n兑换码：{code}"
+            for code in export_codes
+        )
         return {
             "batch_id": batch_id,
             "sku_key": sku_key,
             "channel": channel,
+            "goods_no": resolved_goods,
             "count": count,
+            "import_confirmed": not (channel == "16688" and skip_channel_push),
             "codes": export_codes,
             "export_lines_code_only": "\n".join(export_codes),
             "export_lines_with_url": "\n".join(
                 f"提货链接：{build_redeem_url(self.settings.public_base_url, code)} | 兑换码：{code}"
                 for code in export_codes
             ),
+            "export_lines_16688_multiline": multiline_export,
         }
+
+    def confirm_channel16688_batch_import(self, batch_id: str) -> dict[str, Any]:
+        clean_batch_id = (batch_id or "").strip()
+        if not clean_batch_id:
+            raise ValueError("BATCH_NOT_FOUND")
+        with self.ledger.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT batch_id, sku_key, channel, goods_no, count FROM batches WHERE batch_id=?",
+                (clean_batch_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError("BATCH_NOT_FOUND")
+            if row["channel"] != "16688":
+                raise ValueError("INVALID_BATCH_CHANNEL")
+            pending_remarks = (
+                f"16688 导入待核对库存(batch={clean_batch_id})",
+                f"16688 浏览器导入待确认(batch={clean_batch_id})",
+            )
+            conn.execute(
+                "UPDATE codes SET remark='' WHERE batch_id=? AND status='unused' AND remark IN (?, ?)",
+                (clean_batch_id, pending_remarks[0], pending_remarks[1]),
+            )
+            cur = conn.execute(
+                """UPDATE audit_events SET reason='issued' WHERE reason='issued_16688_import_uncertain'
+                   AND code IN (SELECT code FROM codes WHERE batch_id=?)""",
+                (clean_batch_id,),
+            )
+            unused_count = conn.execute(
+                "SELECT COUNT(*) FROM codes WHERE batch_id=? AND status='unused'",
+                (clean_batch_id,),
+            ).fetchone()[0]
+            return {
+                "batch_id": clean_batch_id,
+                "sku_key": row["sku_key"],
+                "goods_no": row["goods_no"],
+                "batch_count": int(row["count"]),
+                "confirmed_count": int(cur.rowcount),
+                "unused_count": int(unused_count),
+            }
+
+    def reclaim_channel16688_codes(
+        self,
+        codes: list[str],
+        reason: str = "16688智能收卡同步作废",
+        *,
+        goods_no: Optional[str] = None,
+    ) -> dict[str, Any]:
+        return self.ledger.reclaim_channel16688_codes(codes, reason, goods_no=goods_no)
 
     def _mark_channel16688_batch_import(
         self, batch_id: str, uncertain_remark: str, *, rejected: bool = False,
@@ -3392,6 +3464,10 @@ class Service:
             total_pushed = 0
             errors: list[str] = []
             items: list[dict[str, Any]] = []
+            upstream_catalog_loaded = False
+            upstream_catalog: Optional[dict[str, Any]] = None
+            upstream_catalog_error: Optional[str] = None
+            planned_by_sku: dict[str, int] = {}
 
             for rule in rules:
                 sku_key = rule["sku_key"]
@@ -3448,7 +3524,51 @@ class Service:
                     )
                     continue
 
+                if not upstream_catalog_loaded:
+                    upstream_catalog, upstream_catalog_error = self._fetch_restock_upstream_catalog()
+                    upstream_catalog_loaded = True
+                cap, block_reason, upstream_meta = self._evaluate_upstream_restock_limit(
+                    sku_key,
+                    upstream_catalog,
+                    planned_for_sku=planned_by_sku.get(sku_key, 0),
+                )
+                if block_reason:
+                    if block_reason == "upstream_catalog_unavailable" and upstream_catalog_error:
+                        errors.append(f"{sku_key}(cpcId={cpc_id}) 上游商品校验失败: {upstream_catalog_error}")
+                    items.append(
+                        {
+                            "sku_key": sku_key,
+                            "cpc_id": cpc_id,
+                            "current_qty": current_qty,
+                            "min_stock": rule["min_stock"],
+                            "target_stock": rule["target_stock"],
+                            "action": "upstream_blocked",
+                            "block_reason": block_reason,
+                            "pushed_count": 0,
+                            **upstream_meta,
+                        }
+                    )
+                    continue
+                if cap is not None:
+                    needed = min(needed, cap)
+                    if needed <= 0:
+                        items.append(
+                            {
+                                "sku_key": sku_key,
+                                "cpc_id": cpc_id,
+                                "current_qty": current_qty,
+                                "min_stock": rule["min_stock"],
+                                "target_stock": rule["target_stock"],
+                                "action": "upstream_blocked",
+                                "block_reason": "upstream_capacity_full",
+                                "pushed_count": 0,
+                                **upstream_meta,
+                            }
+                        )
+                        continue
+
                 if dry_check:
+                    planned_by_sku[sku_key] = planned_by_sku.get(sku_key, 0) + needed
                     items.append(
                         {
                             "sku_key": sku_key,
@@ -3459,6 +3579,7 @@ class Service:
                             "action": "would_restock",
                             "planned_push": needed,
                             "pushed_count": 0,
+                            **upstream_meta,
                         }
                     )
                     continue
@@ -3565,6 +3686,59 @@ class Service:
     def _channel16688_alert(self, dedupe_key: str, subject: str, body: str) -> None:
         if self.ledger.claim_notification(f"channel16688:{dedupe_key}"):
             self._safe_send(subject, body)
+
+    def _fetch_restock_upstream_catalog(self) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+        try:
+            try:
+                return self.canboso.list_products(force_refresh=True), None
+            except TypeError:
+                return self.canboso.list_products(), None
+        except (UpstreamTimeout, UpstreamError) as exc:
+            return None, str(exc) or type(exc).__name__
+
+    def _evaluate_upstream_restock_limit(
+        self,
+        sku_key: str,
+        catalog: Optional[dict[str, Any]],
+        *,
+        planned_for_sku: int = 0,
+    ) -> tuple[Optional[int], Optional[str], dict[str, Any]]:
+        sku = self.ledger.get_sku(sku_key)
+        active_unused = self._count(
+            "sku_key=? AND status IN ('unused', 'purchasing')",
+            (sku_key,),
+        ) + max(0, int(planned_for_sku))
+        meta: dict[str, Any] = {
+            "upstream_available": None,
+            "upstream_price_usd": None,
+            "max_cost_usd": float(sku["max_cost_usd"]) if sku else None,
+            "active_unused_all_channels": active_unused,
+        }
+        if not sku:
+            return 0, "unknown_sku", meta
+        if catalog is None:
+            return 0, "upstream_catalog_unavailable", meta
+        item = next(
+            (p for p in (catalog.get("products") or []) if p.get("productId") == sku["product_id"]),
+            None,
+        )
+        if not item:
+            return 0, "upstream_delisted", meta
+        price = float((item.get("price") or {}).get("amount", 0))
+        available = (item.get("availability") or {}).get("available")
+        meta["upstream_available"] = available
+        meta["upstream_price_usd"] = price
+        if price <= 0 or price > float(sku["max_cost_usd"]):
+            return 0, "price_limit_exceeded", meta
+        if available is None:
+            return None, None, meta
+        avail_int = int(available)
+        if avail_int <= 0:
+            return 0, "upstream_out_of_stock", meta
+        headroom = max(0, avail_int - active_unused)
+        if headroom <= 0:
+            return 0, "upstream_capacity_full", meta
+        return headroom, None, meta
 
     def channel16688_restock_rules(self, enabled_only: bool = False) -> list[dict[str, Any]]:
         try:
@@ -3896,6 +4070,10 @@ class Service:
             openapi_paused = False
             checked_stock = False
             stock_conflicts = 0
+            upstream_catalog_loaded = False
+            upstream_catalog: Optional[dict[str, Any]] = None
+            upstream_catalog_error: Optional[str] = None
+            planned_by_sku: dict[str, int] = {}
 
             for rule in rules:
                 sku_key = rule["sku_key"]
@@ -4031,7 +4209,51 @@ class Service:
                     )
                     continue
 
+                if not upstream_catalog_loaded:
+                    upstream_catalog, upstream_catalog_error = self._fetch_restock_upstream_catalog()
+                    upstream_catalog_loaded = True
+                cap, block_reason, upstream_meta = self._evaluate_upstream_restock_limit(
+                    sku_key,
+                    upstream_catalog,
+                    planned_for_sku=planned_by_sku.get(sku_key, 0),
+                )
+                if block_reason:
+                    if block_reason == "upstream_catalog_unavailable" and upstream_catalog_error:
+                        errors.append(f"{sku_key}({goods_no}) 上游商品校验失败: {upstream_catalog_error}")
+                    items.append(
+                        {
+                            "sku_key": sku_key,
+                            "goods_no": goods_no,
+                            "current_qty": current_qty,
+                            "min_stock": rule["min_stock"],
+                            "target_stock": rule["target_stock"],
+                            "action": "upstream_blocked",
+                            "block_reason": block_reason,
+                            "pushed_count": 0,
+                            **upstream_meta,
+                        }
+                    )
+                    continue
+                if cap is not None:
+                    needed = min(needed, cap)
+                    if needed <= 0:
+                        items.append(
+                            {
+                                "sku_key": sku_key,
+                                "goods_no": goods_no,
+                                "current_qty": current_qty,
+                                "min_stock": rule["min_stock"],
+                                "target_stock": rule["target_stock"],
+                                "action": "upstream_blocked",
+                                "block_reason": "upstream_capacity_full",
+                                "pushed_count": 0,
+                                **upstream_meta,
+                            }
+                        )
+                        continue
+
                 if dry_check:
+                    planned_by_sku[sku_key] = planned_by_sku.get(sku_key, 0) + needed
                     items.append(
                         {
                             "sku_key": sku_key,
@@ -4042,6 +4264,7 @@ class Service:
                             "action": "would_restock",
                             "planned_push": needed,
                             "pushed_count": 0,
+                            **upstream_meta,
                         }
                     )
                     continue

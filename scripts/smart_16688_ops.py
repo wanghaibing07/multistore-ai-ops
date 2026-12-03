@@ -1,0 +1,1820 @@
+#!/usr/bin/env python3
+"""Smart shelf, restock, and reclaim controller for Plan 2 + 16688 + Canboso.
+
+Safety guarantees:
+- Never purchases/redeems upstream Canboso products.
+- Never edits cloud SQLite or .env directly (read-only SQLite + official Plan 2 admin API).
+- Never prints secrets, admin tokens, API keys, cookies, buyer contacts, or raw unused codes.
+- Reclaim always voids unsold cards on 16688 FIRST, verifies shelf stock, then calls
+  Plan 2 POST /api/v1/admin/channel16688/reclaim-codes.
+- Restock uses two-phase browser import: generate unconfirmed 16688 batch (skip_channel_push=True),
+  import via ego-browser, verify every code on 16688, then call confirm-import (or auto-reclaim if
+  pre-submit check fails).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+
+POLICY_BLOCK_PATTERN = re.compile(r"(规则警告|禁新上|仅保留淘宝|禁上架|平台禁售|停售)")
+DEFAULT_HOST = "plan2-prod"
+DEFAULT_REMOTE_DIR = "/opt/plan2_redeem_service"
+DEFAULT_EGO_BASE_DIR = Path(r"C:\Users\whaib\ego")
+LOW_BALANCE_WARN_USD = 150.0
+LOW_BALANCE_URGENT_USD = 80.0
+
+
+def hard_reserve(upstream_available: int) -> int:
+    """Minimum safety buffer before triggering reclaim/off-shelf."""
+    if upstream_available < 3:
+        return 0
+    if upstream_available < 10:
+        return 1
+    if upstream_available < 30:
+        return 2
+    return 3
+
+
+def comfort_reserve(upstream_available: int) -> int:
+    """Comfort buffer used as reclaim/restock target to prevent hourly flapping."""
+    if upstream_available < 4:
+        return max(0, upstream_available)
+    if upstream_available < 10:
+        return 2
+    if upstream_available < 30:
+        return 4
+    return min(10, max(5, int(upstream_available * 0.15)))
+
+
+def is_policy_blocked(note: str) -> bool:
+    return bool(POLICY_BLOCK_PATTERN.search((note or "").strip()))
+
+
+def allocate_proportional_caps(total_cap: int, weights: dict[str, int]) -> dict[str, int]:
+    """Allocate an integer cap across GIDs proportionally without exceeding total_cap."""
+    if not weights:
+        return {}
+    clean_total = max(0, int(total_cap))
+    clean_weights = {gid: max(1, int(weight)) for gid, weight in weights.items()}
+    weight_sum = sum(clean_weights.values())
+    if clean_total == 0 or weight_sum <= 0:
+        return {gid: 0 for gid in clean_weights}
+
+    exact = {gid: (clean_total * weight) / weight_sum for gid, weight in clean_weights.items()}
+    floors = {gid: int(val) for gid, val in exact.items()}
+    remainder = clean_total - sum(floors.values())
+    if remainder > 0:
+        ranked = sorted(
+            clean_weights.keys(),
+            key=lambda gid: (exact[gid] - floors[gid], clean_weights[gid], gid),
+            reverse=True,
+        )
+        for gid in ranked[:remainder]:
+            floors[gid] += 1
+    return floors
+
+
+def plan_smart_16688_actions(
+    *,
+    sku_settings: dict[str, dict[str, Any]],
+    c16688_rules: list[dict[str, Any]],
+    upstream_by_product_id: dict[str, dict[str, Any]],
+    ledger_by_sku: dict[str, dict[str, Any]],
+    shelf_by_gid: dict[str, dict[str, Any]],
+    balance_usd: Optional[float] = None,
+    allow_relist: bool = True,
+    allow_restock: bool = True,
+    allow_reclaim: bool = True,
+    sku_filter: Optional[set[str]] = None,
+    goods_filter: Optional[set[str]] = None,
+) -> dict[str, Any]:
+    """Pure planner computing hysteresis-safe shelf, reclaim, and restock actions."""
+    resolved_rules: list[dict[str, Any]] = []
+    for raw_rule in c16688_rules:
+        sku_key = str(raw_rule.get("sku_key") or "").strip()
+        sku = sku_settings.get(sku_key)
+        if not sku:
+            continue
+        goods_no = str(raw_rule.get("goods_no") or sku.get("goods_no") or "").strip()
+        if not goods_no:
+            continue
+        if sku_filter and sku_key not in sku_filter:
+            continue
+        if goods_filter and goods_no not in goods_filter:
+            continue
+        resolved_rules.append(
+            {
+                "sku_key": sku_key,
+                "goods_no": goods_no,
+                "min_stock": int(raw_rule.get("min_stock") or 0),
+                "target_stock": max(1, int(raw_rule.get("target_stock") or 1)),
+                "max_push": max(1, int(raw_rule.get("max_push") or 20)),
+                "enabled": bool(raw_rule.get("enabled", True)),
+                "note": str(raw_rule.get("note") or "").strip(),
+            }
+        )
+
+    rules_by_sku: dict[str, list[dict[str, Any]]] = {}
+    for rule in resolved_rules:
+        rules_by_sku.setdefault(rule["sku_key"], []).append(rule)
+
+    items: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    if balance_usd is not None:
+        if balance_usd < LOW_BALANCE_URGENT_USD:
+            warnings.append(f"URGENT_LOW_BALANCE: Canboso余额 ${balance_usd:.2f} 低于 ${LOW_BALANCE_URGENT_USD:.0f}")
+        elif balance_usd < LOW_BALANCE_WARN_USD:
+            warnings.append(f"LOW_BALANCE_WARN: Canboso余额 ${balance_usd:.2f} 低于 ${LOW_BALANCE_WARN_USD:.0f}")
+
+    for sku_key, sku_rules in rules_by_sku.items():
+        sku = sku_settings[sku_key]
+        product_id = str(sku.get("product_id") or "")
+        max_cost_usd = float(sku.get("max_cost_usd") or 0.0)
+        upstream = upstream_by_product_id.get(product_id)
+
+        upstream_available: Optional[int] = None
+        upstream_price_usd: Optional[float] = None
+        if upstream is None:
+            upstream_status = "upstream_delisted"
+        else:
+            raw_price = upstream.get("price_usd")
+            upstream_price_usd = float(raw_price) if raw_price is not None else 0.0
+            raw_avail = upstream.get("available")
+            upstream_available = None if raw_avail is None else int(raw_avail)
+            if upstream_price_usd <= 0 or upstream_price_usd > max_cost_usd:
+                upstream_status = "price_limit_exceeded"
+            elif upstream_available is not None and upstream_available <= 0:
+                upstream_status = "upstream_out_of_stock"
+            else:
+                upstream_status = "ok"
+
+        ledger = ledger_by_sku.get(sku_key) or {}
+        external_unused = int(ledger.get("external_unused") or 0)
+        c16688_sold_unredeemed = int(ledger.get("c16688_sold_unredeemed") or 0)
+        c16688_unsold_by_gid: dict[str, int] = dict(ledger.get("c16688_unsold_by_gid") or {})
+        c16688_pending_by_gid: dict[str, int] = dict(ledger.get("c16688_pending_by_gid") or {})
+        committed_outside_shelf = external_unused + c16688_sold_unredeemed
+
+        if upstream_status == "ok" and upstream_available is not None:
+            sku_hard_cap: Optional[int] = max(
+                0, upstream_available - committed_outside_shelf - hard_reserve(upstream_available)
+            )
+            sku_comfort_cap: Optional[int] = max(
+                0, upstream_available - committed_outside_shelf - comfort_reserve(upstream_available)
+            )
+        else:
+            sku_hard_cap = None
+            sku_comfort_cap = None
+
+        balance_ok = True
+        if balance_usd is not None and upstream_price_usd is not None and upstream_price_usd > 0:
+            balance_ok = balance_usd >= upstream_price_usd
+
+        participating: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for rule in sku_rules:
+            gid = rule["goods_no"]
+            shelf = shelf_by_gid.get(gid)
+            if shelf is None:
+                continue
+            if is_policy_blocked(rule["note"]):
+                continue
+            if bool(shelf.get("on_shelf")) or rule["enabled"]:
+                participating.append((rule, shelf))
+
+        total_participating_stock = sum(int(shelf.get("stock") or 0) for _, shelf in participating)
+        weights = {rule["goods_no"]: rule["target_stock"] for rule, _ in participating}
+        alloc_hard = (
+            allocate_proportional_caps(sku_hard_cap, weights)
+            if sku_hard_cap is not None
+            else {}
+        )
+        alloc_comfort = (
+            allocate_proportional_caps(sku_comfort_cap, weights)
+            if sku_comfort_cap is not None
+            else {}
+        )
+        remaining_sku_restock_headroom: Optional[int] = (
+            max(0, sku_comfort_cap - total_participating_stock)
+            if sku_comfort_cap is not None
+            else None
+        )
+
+        for rule in sku_rules:
+            gid = rule["goods_no"]
+            shelf = shelf_by_gid.get(gid)
+            policy_blocked = is_policy_blocked(rule["note"])
+            min_viable = min(3, max(1, rule["min_stock"]))
+            ledger_unsold = int(c16688_unsold_by_gid.get(gid) or 0)
+            pending_import = int(c16688_pending_by_gid.get(gid) or 0)
+
+            base_item: dict[str, Any] = {
+                "sku_key": sku_key,
+                "title": str(sku.get("title") or sku_key),
+                "goods_no": gid,
+                "enabled": rule["enabled"],
+                "policy_blocked": policy_blocked,
+                "note": rule["note"],
+                "min_stock": rule["min_stock"],
+                "target_stock": rule["target_stock"],
+                "max_push": rule["max_push"],
+                "min_viable": min_viable,
+                "upstream_status": upstream_status,
+                "upstream_available": upstream_available,
+                "upstream_price_usd": upstream_price_usd,
+                "max_cost_usd": max_cost_usd,
+                "external_unused": external_unused,
+                "c16688_sold_unredeemed": c16688_sold_unredeemed,
+                "ledger_unsold_16688": ledger_unsold,
+                "pending_import_16688": pending_import,
+                "shelf_found": shelf is not None,
+                "shelf_title": str(shelf.get("title") or "") if shelf else "",
+                "shelf_price_cny": shelf.get("price_cny") if shelf else None,
+                "shelf_on": bool(shelf.get("on_shelf")) if shelf else None,
+                "shelf_stock": int(shelf.get("stock") or 0) if shelf else None,
+                "gid_hard_cap": None,
+                "gid_comfort_cap": None,
+                "actions": [],
+                "decision": "noop",
+                "reason": "",
+                "projected_on": bool(shelf.get("on_shelf")) if shelf else None,
+                "projected_stock": int(shelf.get("stock") or 0) if shelf else None,
+            }
+
+            if shelf is None:
+                if policy_blocked:
+                    base_item["decision"] = "noop"
+                    base_item["reason"] = "policy_blocked_removed_from_16688"
+                else:
+                    base_item["decision"] = "missing_on_shelf"
+                    base_item["reason"] = "goods_no_not_found_on_16688"
+                    warnings.append(f"MISSING_ON_16688: {sku_key} ({gid}) 未在 16688 商品列表找到")
+                items.append(base_item)
+                continue
+
+            shelf_on = bool(shelf.get("on_shelf"))
+            shelf_stock = int(shelf.get("stock") or 0)
+            if pending_import > 0:
+                warnings.append(f"PENDING_IMPORT_16688: {sku_key} ({gid}) 仍有 {pending_import} 张未确认导入码")
+            if ledger_unsold - pending_import > shelf_stock:
+                delta = ledger_unsold - pending_import - shelf_stock
+                base_item["ledger_shelf_delta"] = delta
+            else:
+                base_item["ledger_shelf_delta"] = 0
+
+            if policy_blocked:
+                if shelf_on:
+                    base_item["actions"].append({"type": "off_shelf", "reason": "policy_blocked"})
+                    base_item["decision"] = "off_shelf"
+                    base_item["reason"] = "policy_blocked"
+                    base_item["projected_on"] = False
+                else:
+                    base_item["decision"] = "noop"
+                    base_item["reason"] = "policy_blocked_off_shelf"
+                items.append(base_item)
+                continue
+
+            if upstream_status != "ok":
+                if shelf_on:
+                    base_item["actions"].append({"type": "off_shelf", "reason": upstream_status})
+                    base_item["decision"] = "off_shelf"
+                    base_item["reason"] = upstream_status
+                    base_item["projected_on"] = False
+                else:
+                    base_item["decision"] = "noop"
+                    base_item["reason"] = f"{upstream_status}_already_off_shelf"
+                items.append(base_item)
+                continue
+
+            if not rule["enabled"] and not shelf_on:
+                base_item["decision"] = "noop"
+                base_item["reason"] = "rule_disabled_off_shelf"
+                items.append(base_item)
+                continue
+
+            if sku_hard_cap is not None:
+                if len(participating) <= 1:
+                    gid_hard_cap: Optional[int] = sku_hard_cap
+                    gid_comfort_cap: Optional[int] = sku_comfort_cap
+                elif total_participating_stock <= sku_hard_cap:
+                    gid_hard_cap = max(alloc_hard.get(gid, 0), shelf_stock)
+                    gid_comfort_cap = max(alloc_comfort.get(gid, 0), shelf_stock)
+                else:
+                    gid_hard_cap = alloc_hard.get(gid, 0)
+                    gid_comfort_cap = alloc_comfort.get(gid, 0)
+            else:
+                gid_hard_cap = None
+                gid_comfort_cap = None
+
+            base_item["gid_hard_cap"] = gid_hard_cap
+            base_item["gid_comfort_cap"] = gid_comfort_cap
+
+            if gid_hard_cap is not None and gid_hard_cap < min_viable:
+                if shelf_on:
+                    base_item["actions"].append({"type": "off_shelf", "reason": "upstream_below_min_viable"})
+                    base_item["decision"] = "off_shelf"
+                    base_item["reason"] = "upstream_below_min_viable"
+                    base_item["projected_on"] = False
+                else:
+                    base_item["decision"] = "noop"
+                    base_item["reason"] = "stay_off_shelf_below_min_viable"
+                items.append(base_item)
+                continue
+
+            post_stock = shelf_stock
+            post_on = shelf_on
+            action_labels: list[str] = []
+            reasons: list[str] = []
+
+            if gid_hard_cap is not None and shelf_stock > gid_hard_cap:
+                comfort_bound = gid_comfort_cap if gid_comfort_cap is not None else rule["target_stock"]
+                reclaim_target = max(min_viable, min(gid_hard_cap, comfort_bound, rule["target_stock"]))
+                void_count = shelf_stock - reclaim_target
+                if allow_reclaim and void_count > 0:
+                    base_item["actions"].append(
+                        {
+                            "type": "reclaim",
+                            "void_count": void_count,
+                            "target_stock": reclaim_target,
+                            "before_stock": shelf_stock,
+                        }
+                    )
+                    action_labels.append(f"reclaim(-{void_count}->{reclaim_target})")
+                    reasons.append("over_upstream_hard_cap")
+                    post_stock = reclaim_target
+                else:
+                    if shelf_on:
+                        base_item["actions"].append({"type": "off_shelf", "reason": "over_cap_reclaim_disabled"})
+                        action_labels.append("off_shelf")
+                        reasons.append("over_cap_reclaim_disabled")
+                        post_on = False
+                    else:
+                        reasons.append("stay_off_shelf_over_cap")
+            else:
+                can_restock = (
+                    rule["enabled"]
+                    and allow_restock
+                    and balance_ok
+                    and pending_import == 0
+                    and shelf_stock <= rule["min_stock"]
+                )
+                if can_restock:
+                    desired_stock = (
+                        rule["target_stock"]
+                        if gid_comfort_cap is None
+                        else min(rule["target_stock"], gid_comfort_cap)
+                    )
+                    needed = max(0, desired_stock - shelf_stock)
+                    if remaining_sku_restock_headroom is not None:
+                        needed = min(needed, remaining_sku_restock_headroom)
+                    restock_count = min(rule["max_push"], needed)
+                    if restock_count > 0:
+                        base_item["actions"].append(
+                            {
+                                "type": "restock",
+                                "count": restock_count,
+                                "target_stock": shelf_stock + restock_count,
+                                "before_stock": shelf_stock,
+                            }
+                        )
+                        action_labels.append(f"restock(+{restock_count}->{shelf_stock + restock_count})")
+                        reasons.append("below_or_at_min_stock")
+                        post_stock = shelf_stock + restock_count
+                        if remaining_sku_restock_headroom is not None:
+                            remaining_sku_restock_headroom = max(0, remaining_sku_restock_headroom - restock_count)
+
+            if (
+                not post_on
+                and rule["enabled"]
+                and allow_relist
+                and balance_ok
+                and post_stock > 0
+                and (gid_hard_cap is None or post_stock <= gid_hard_cap)
+            ):
+                base_item["actions"].append({"type": "relist", "reason": "upstream_and_stock_ready"})
+                action_labels.append("relist")
+                reasons.append("upstream_and_stock_ready")
+                post_on = True
+            elif not post_on and rule["enabled"] and not balance_ok:
+                reasons.append("skip_relist_insufficient_balance")
+
+            base_item["projected_stock"] = post_stock
+            base_item["projected_on"] = post_on
+            base_item["decision"] = "+".join(action_labels) if action_labels else "noop"
+            base_item["reason"] = ",".join(reasons) if reasons else "healthy"
+            items.append(base_item)
+
+    return {
+        "balance_usd": balance_usd,
+        "warnings": warnings,
+        "items": items,
+        "actionable_count": sum(1 for item in items if item["actions"]),
+    }
+
+
+def _run_ssh_python(host: str, remote_dir: str, script: str, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    remote_python = f"{remote_dir.rstrip('/')}/.venv/bin/python"
+    wrapper = (
+        "import json, sys\n"
+        f"REMOTE_DIR = {remote_dir!r}\n"
+        f"PAYLOAD = json.loads({json.dumps(payload or {}, ensure_ascii=False)!r})\n"
+        + script
+    )
+    proc = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, remote_python, "-"],
+        input=wrapper.encode("utf-8"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err_text = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"SSH remote Python failed on {host} (exit {proc.returncode}): {err_text[:600]}")
+    out_text = proc.stdout.decode("utf-8", errors="replace").strip()
+    if not out_text:
+        raise RuntimeError(f"SSH remote Python returned empty stdout on {host}")
+    return json.loads(out_text.splitlines()[-1])
+
+
+REMOTE_SNAPSHOT_SCRIPT = r"""
+import os, sqlite3, subprocess, urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, REMOTE_DIR)
+
+def load_dotenv_file(env_path: Path) -> None:
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+load_dotenv_file(Path(REMOTE_DIR) / ".env")
+
+from backend.config import Settings
+from backend.gateways import CanbosoClient, parse_env_channel16688_restock_rules
+from backend.agiso import parse_env_restock_rules
+
+settings = Settings.from_env()
+canboso = CanbosoClient(
+    settings.canboso_base_url,
+    settings.canboso_api_secret,
+    timeout=settings.canboso_timeout_seconds,
+    products_cache_ttl_seconds=0.0,
+    max_get_retries=settings.canboso_get_retries,
+)
+
+balance_data = canboso.get_balance()
+balance_usd = float(balance_data.get("balanceUsd", balance_data.get("balance", 0.0)))
+catalog_data = canboso.list_products(force_refresh=True)
+upstream_by_product_id = {}
+for prod in catalog_data.get("products") or []:
+    pid = str(prod.get("productId") or "").strip()
+    if not pid:
+        continue
+    avail = (prod.get("availability") or {}).get("available")
+    price_amt = (prod.get("price") or {}).get("amount", 0.0)
+    upstream_by_product_id[pid] = {
+        "productId": pid,
+        "name": str(prod.get("name") or ""),
+        "productType": str(prod.get("productType") or ""),
+        "available": None if avail is None else int(avail),
+        "price_usd": float(price_amt),
+    }
+
+c16688_rules = parse_env_channel16688_restock_rules(settings.channel16688_restock_rules_json)
+agiso_rules = parse_env_restock_rules(settings.agiso_restock_rules_json)
+
+service_active = subprocess.run(
+    ["systemctl", "is-active", "plan2-redeem.service"],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL,
+    text=True,
+    check=False,
+).stdout.strip()
+
+health_info = {}
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8000/api/v1/health", timeout=5) as resp:
+        health_info = json.loads(resp.read().decode("utf-8"))
+except Exception as exc:
+    health_info = {"error": str(exc)}
+
+conn = sqlite3.connect(f"file:{settings.db_path}?mode=ro", uri=True)
+conn.row_factory = sqlite3.Row
+try:
+    sku_settings = {
+        row["sku_key"]: dict(row)
+        for row in conn.execute("SELECT * FROM sku_settings ORDER BY sku_key").fetchall()
+    }
+
+    status_totals = {
+        row["status"]: int(row["cnt"])
+        for row in conn.execute("SELECT status, COUNT(*) AS cnt FROM codes GROUP BY status").fetchall()
+    }
+
+    ledger_by_sku = {}
+    for sku_key in sku_settings:
+        ledger_by_sku[sku_key] = {
+            "total_unused": 0,
+            "external_unused": 0,
+            "external_by_channel": {},
+            "c16688_sold_unredeemed": 0,
+            "c16688_unsold_ledger": 0,
+            "c16688_unsold_by_gid": {},
+            "c16688_pending_by_gid": {},
+            "purchasing": 0,
+            "waiting_fulfillment": 0,
+            "needs_manual_review": 0,
+            "completed": 0,
+        }
+
+    for row in conn.execute(
+        "SELECT sku_key, channel, COALESCE(goods_no, '') AS goods_no, status, "
+        "CASE WHEN COALESCE(external_order_id, '') != '' THEN 1 ELSE 0 END AS has_ext, "
+        "COUNT(*) AS cnt "
+        "FROM codes GROUP BY sku_key, channel, COALESCE(goods_no, ''), status, has_ext"
+    ).fetchall():
+        entry = ledger_by_sku.setdefault(
+            row["sku_key"],
+            {
+                "total_unused": 0,
+                "external_unused": 0,
+                "external_by_channel": {},
+                "c16688_sold_unredeemed": 0,
+                "c16688_unsold_ledger": 0,
+                "c16688_unsold_by_gid": {},
+                "c16688_pending_by_gid": {},
+                "purchasing": 0,
+                "waiting_fulfillment": 0,
+                "needs_manual_review": 0,
+                "completed": 0,
+            },
+        )
+        st = row["status"]
+        cnt = int(row["cnt"])
+        ch = row["channel"]
+        gid = row["goods_no"] or str((sku_settings.get(row["sku_key"]) or {}).get("goods_no") or "")
+        if st == "unused":
+            entry["total_unused"] += cnt
+            if ch == "16688":
+                if row["has_ext"]:
+                    entry["c16688_sold_unredeemed"] += cnt
+                else:
+                    entry["c16688_unsold_ledger"] += cnt
+                    if gid:
+                        entry["c16688_unsold_by_gid"][gid] = entry["c16688_unsold_by_gid"].get(gid, 0) + cnt
+            else:
+                entry["external_unused"] += cnt
+                entry["external_by_channel"][ch] = entry["external_by_channel"].get(ch, 0) + cnt
+        elif st == "purchasing":
+            entry["purchasing"] += cnt
+            if ch != "16688":
+                entry["external_unused"] += cnt
+            elif row["has_ext"]:
+                entry["c16688_sold_unredeemed"] += cnt
+        elif st in {"waiting_fulfillment", "needs_manual_review", "completed"}:
+            entry[st] += cnt
+
+    for row in conn.execute(
+        '''SELECT c.sku_key, COALESCE(c.goods_no, '') AS goods_no, COUNT(*) AS cnt
+           FROM codes c
+           WHERE c.channel='16688' AND c.status='unused'
+             AND EXISTS (
+               SELECT 1 FROM audit_events a WHERE a.code=c.code AND a.reason='issued_16688_import_uncertain'
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM audit_events a WHERE a.code=c.code
+               AND a.reason IN ('channel16688_sold_sync', 'channel16688_order_verified')
+             )
+           GROUP BY c.sku_key, COALESCE(c.goods_no, '')'''
+    ).fetchall():
+        entry = ledger_by_sku.get(row["sku_key"])
+        if entry is not None:
+            gid = row["goods_no"] or str((sku_settings.get(row["sku_key"]) or {}).get("goods_no") or "")
+            if gid:
+                entry["c16688_pending_by_gid"][gid] = int(row["cnt"])
+
+    now_utc = datetime.now(timezone.utc)
+    one_hour_ago = (now_utc - timedelta(hours=1)).isoformat()
+    shanghai_now = now_utc.astimezone(timezone(timedelta(hours=8)))
+    today_start_utc = shanghai_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+
+    recent_1h = dict(
+        conn.execute(
+            '''SELECT
+                 COALESCE(SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END), 0) AS completed_1h,
+                 COALESCE(SUM(CASE WHEN status='waiting_fulfillment' THEN 1 ELSE 0 END), 0) AS waiting_1h,
+                 ROUND(COALESCE(SUM(cost_usd), 0), 2) AS cost_usd_1h
+               FROM codes WHERE submitted_at >= ?''',
+            (one_hour_ago,),
+        ).fetchone()
+    )
+    today_sales = dict(
+        conn.execute(
+            '''SELECT
+                 COUNT(*) AS submitted_today,
+                 COALESCE(SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END), 0) AS completed_today,
+                 ROUND(COALESCE(SUM(cost_usd), 0), 2) AS cost_usd_today
+               FROM codes WHERE submitted_at >= ?''',
+            (today_start_utc,),
+        ).fetchone()
+    )
+
+    anomalies = {
+        "purchasing": [
+            {
+                "code_tail": row["code"][-4:],
+                "sku_key": row["sku_key"],
+                "channel": row["channel"],
+                "submitted_at": row["submitted_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in conn.execute(
+                "SELECT code, sku_key, channel, submitted_at, updated_at FROM codes WHERE status='purchasing'"
+            ).fetchall()
+        ],
+        "waiting_fulfillment": [
+            {
+                "code_tail": row["code"][-4:],
+                "sku_key": row["sku_key"],
+                "channel": row["channel"],
+                "submitted_at": row["submitted_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in conn.execute(
+                "SELECT code, sku_key, channel, submitted_at, updated_at FROM codes WHERE status='waiting_fulfillment'"
+            ).fetchall()
+        ],
+        "needs_manual_review": [
+            {
+                "code_tail": row["code"][-4:],
+                "sku_key": row["sku_key"],
+                "channel": row["channel"],
+                "last_error_code": row["last_error_code"],
+                "updated_at": row["updated_at"],
+            }
+            for row in conn.execute(
+                "SELECT code, sku_key, channel, last_error_code, updated_at FROM codes WHERE status='needs_manual_review'"
+            ).fetchall()
+        ],
+        "agiso_24h_errors": int(
+            conn.execute(
+                "SELECT COUNT(*) FROM agiso_deliveries WHERE updated_at >= ? AND COALESCE(last_error, '') != ''",
+                ((now_utc - timedelta(hours=24)).isoformat(),),
+            ).fetchone()[0]
+        ),
+    }
+finally:
+    conn.close()
+
+print(json.dumps({
+    "checked_at_utc": now_utc.isoformat(),
+    "service_active": service_active,
+    "health": health_info,
+    "balance_usd": round(balance_usd, 2),
+    "upstream_total_products": len(upstream_by_product_id),
+    "upstream_by_product_id": upstream_by_product_id,
+    "sku_settings": sku_settings,
+    "c16688_rules": c16688_rules,
+    "agiso_rules": agiso_rules,
+    "status_totals": status_totals,
+    "ledger_by_sku": ledger_by_sku,
+    "recent_1h": recent_1h,
+    "today_sales": today_sales,
+    "anomalies": anomalies,
+}, ensure_ascii=False))
+"""
+
+
+REMOTE_ADMIN_POST_SCRIPT = r"""
+import os, urllib.error, urllib.request
+from pathlib import Path
+
+def read_admin_token(env_path: Path) -> str:
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() == "PLAN2_ADMIN_TOKEN":
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                value = value[1:-1]
+            return value
+    raise RuntimeError("PLAN2_ADMIN_TOKEN not found in remote .env")
+
+token = read_admin_token(Path(REMOTE_DIR) / ".env")
+url = "http://127.0.0.1:8000" + str(PAYLOAD["path"])
+data = json.dumps(PAYLOAD.get("body") or {}, ensure_ascii=False).encode("utf-8")
+req = urllib.request.Request(
+    url,
+    data=data,
+    method="POST",
+    headers={
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    },
+)
+try:
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        print(json.dumps({"status_code": resp.status, "body": json.loads(raw) if raw else {}}, ensure_ascii=False))
+except urllib.error.HTTPError as exc:
+    raw = exc.read().decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(raw) if raw else {}
+    except Exception:
+        parsed = {"raw": raw[:400]}
+    print(json.dumps({"status_code": exc.code, "body": parsed}, ensure_ascii=False))
+"""
+
+
+def fetch_cloud_snapshot(host: str, remote_dir: str) -> dict[str, Any]:
+    return _run_ssh_python(host, remote_dir, REMOTE_SNAPSHOT_SCRIPT)
+
+
+def remote_admin_post(host: str, remote_dir: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    resp = _run_ssh_python(
+        host,
+        remote_dir,
+        REMOTE_ADMIN_POST_SCRIPT,
+        payload={"path": path, "body": body},
+    )
+    status_code = int(resp.get("status_code") or 0)
+    if status_code < 200 or status_code >= 300:
+        raise RuntimeError(f"Plan 2 admin API {path} returned HTTP {status_code}: {resp.get('body')}")
+    return resp.get("body") or {}
+
+
+def _file_url(path: Path) -> str:
+    posix = path.resolve().as_posix()
+    if not posix.startswith("/"):
+        posix = "/" + posix
+    return "file://" + urllib.parse.quote(posix, safe="/:")
+
+
+def _run_ego_mjs(workdir: Path, filename: str, js_code: str, timeout_sec: int = 180) -> dict[str, Any]:
+    workdir.mkdir(parents=True, exist_ok=True)
+    script_path = workdir / filename
+    script_path.write_text(js_code, encoding="utf-8")
+    proc = subprocess.run(
+        ["ego-browser", "nodejs", "-e", f"await import('{_file_url(script_path)}')"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout_sec,
+        check=False,
+    )
+    stdout = proc.stdout.decode("utf-8", errors="replace")
+    stderr = proc.stderr.decode("utf-8", errors="replace")
+    marker = "__SMART_RESULT__:"
+    for line in reversed(stdout.splitlines() + stderr.splitlines()):
+        if line.startswith(marker):
+            return json.loads(line[len(marker):])
+    raise RuntimeError(
+        f"ego-browser script {filename} failed (exit {proc.returncode}): "
+        f"stderr={stderr.strip()[:400]} stdout_tail={stdout.strip()[-400:]}"
+    )
+
+
+def fetch_16688_shelf(workdir: Path) -> dict[str, Any]:
+    js = r"""
+await (async () => {
+const task = await taskSpace("smart-16688-read");
+try {
+  const page = task.page("p1");
+  await page.goto("https://www.16688.store/merchant/goods/list", { waitUntil: "domcontentloaded", timeout: 25000 });
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(500);
+    const ready = await page.evaluate(() => ({
+      url: location.href,
+      rows: document.querySelectorAll("table tbody tr").length,
+    }));
+    if (ready.url.includes("/login")) {
+      console.log("__SMART_RESULT__:" + JSON.stringify({ loggedIn: false, url: ready.url, goods: [] }));
+      return;
+    }
+    if (ready.rows > 0) break;
+  }
+  await page.waitForTimeout(800);
+
+  const goodsMap = new Map();
+  for (let pageNo = 1; pageNo <= 10; pageNo++) {
+    const pageData = await page.evaluate(() => {
+      if (location.href.includes("/login")) return { loggedIn: false, url: location.href, rows: [] };
+      const trs = Array.from(document.querySelectorAll("table tbody tr"));
+      const rows = [];
+      for (const tr of trs) {
+        const text = (tr.innerText || "").replace(/\s+/g, " ").trim();
+        const gidMatch = text.match(/\b(G\d{6,})\b/);
+        if (!gidMatch) continue;
+        const gid = gidMatch[1];
+        const tds = Array.from(tr.querySelectorAll("td"));
+        const sw = tr.querySelector("button[role='switch'], button.arco-switch");
+        const onShelf = sw ? sw.getAttribute("aria-checked") === "true" : false;
+        const stockCell = (tds[5]?.innerText || text).replace(/\s+/g, " ").trim();
+        let stock = 0;
+        const stockMatch = stockCell.match(/(\d+)\s*张/) || text.match(/卡密\s*(?:预警\s*)?(\d+)\s*张/);
+        if (stockMatch) stock = Number(stockMatch[1]);
+        const titleCellText = (tds[1]?.innerText || "").replace(/\s+/g, " ").trim();
+        const isDocked = /(?:^|\s)对接(?:\s|$)|对接\s*G\d{6,}/.test(titleCellText) || (stockCell.includes("对接") && !stockCell.includes("卡密"));
+        const soldMatch = ((tds[6]?.innerText || "").trim()).match(/(\d+)/);
+        const sold = soldMatch ? Number(soldMatch[1]) : 0;
+        const priceMatch = text.match(/¥\s*([0-9]+(?:\.[0-9]+)?)/);
+        const priceCny = priceMatch ? Number(priceMatch[1]) : null;
+        const titleRaw = (tds[1]?.innerText || tds[0]?.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
+        const title = titleRaw.find(s => !/^G\d{6,}$/.test(s)) || titleRaw[0] || "";
+        rows.push({
+          goods_no: gid,
+          title: title.slice(0, 80),
+          price_cny: priceCny,
+          stock,
+          sold,
+          on_shelf: onShelf,
+          is_docked: isDocked,
+        });
+      }
+      const nextBtn = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
+      return { loggedIn: true, url: location.href, rows, hasNext: Boolean(nextBtn) };
+    });
+
+    if (!pageData.loggedIn) {
+      console.log("__SMART_RESULT__:" + JSON.stringify({ loggedIn: false, url: pageData.url, goods: [] }));
+      return;
+    }
+    for (const row of pageData.rows) {
+      goodsMap.set(row.goods_no, row);
+    }
+    if (!pageData.hasNext) break;
+    await page.evaluate(() => {
+      document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)")?.click();
+    });
+    await page.waitForTimeout(2000);
+  }
+
+  console.log("__SMART_RESULT__:" + JSON.stringify({
+    loggedIn: true,
+    checkedAt: new Date().toISOString(),
+    goods: Array.from(goodsMap.values()),
+  }));
+} finally {
+  await task.finish({ keep: [] });
+}
+})();
+"""
+    return _run_ego_mjs(workdir, "01-read-shelf.mjs", js, timeout_sec=120)
+
+
+def browser_toggle_shelf(workdir: Path, goods_no: str, target_on_shelf: bool) -> dict[str, Any]:
+    target_js = "true" if target_on_shelf else "false"
+    action_label = "上架" if target_on_shelf else "下架"
+    js = f"""
+const GOODS_NO = {json.dumps(goods_no)};
+const TARGET_ON = {target_js};
+await (async () => {{
+const task = await taskSpace("smart-16688-shelf-" + GOODS_NO);
+try {{
+  const page = task.page("p1");
+  async function findRowState() {{
+    await page.goto("https://www.16688.store/merchant/goods/list", {{ waitUntil: "domcontentloaded", timeout: 25000 }});
+    for (let i = 0; i < 20; i++) {{
+      await page.waitForTimeout(500);
+      const st = await page.evaluate(() => ({{
+        url: location.href,
+        rows: document.querySelectorAll("table tbody tr").length,
+      }}));
+      if (st.url.includes("/login")) return {{ loggedIn: false, url: st.url }};
+      if (st.rows > 0) break;
+    }}
+    await page.waitForTimeout(800);
+    for (let pageNo = 1; pageNo <= 10; pageNo++) {{
+      const res = await page.evaluate((gid) => {{
+        const rows = Array.from(document.querySelectorAll("table tbody tr"));
+        const row = rows.find(tr => (tr.innerText || "").includes(gid));
+        if (!row) {{
+          const next = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
+          return {{ found: false, hasNext: Boolean(next) }};
+        }}
+        const sw = row.querySelector("button[role='switch'], button.arco-switch");
+        const tds = Array.from(row.querySelectorAll("td"));
+        const stockCell = (tds[5]?.innerText || row.innerText || "").replace(/\\s+/g, " ").trim();
+        const sm = stockCell.match(/(\\d+)\\s*张/);
+        return {{
+          found: true,
+          onShelf: sw ? sw.getAttribute("aria-checked") === "true" : null,
+          stock: sm ? Number(sm[1]) : 0,
+        }};
+      }}, GOODS_NO);
+      if (res.found) return {{ loggedIn: true, ...res }};
+      if (!res.hasNext) break;
+      await page.evaluate(() => {{
+        document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)")?.click();
+      }});
+      await page.waitForTimeout(1800);
+    }}
+    return {{ loggedIn: true, found: false }};
+  }}
+
+  const before = await findRowState();
+  if (!before.loggedIn || !before.found) {{
+    console.log("__SMART_RESULT__:" + JSON.stringify({{ ok: false, stage: "locate", before }}));
+    return;
+  }}
+  if (before.onShelf === TARGET_ON) {{
+    console.log("__SMART_RESULT__:" + JSON.stringify({{ ok: true, changed: false, before, after: before }}));
+    return;
+  }}
+
+  const clicked = await page.evaluate((gid) => {{
+    const rows = Array.from(document.querySelectorAll("table tbody tr"));
+    const row = rows.find(tr => (tr.innerText || "").includes(gid));
+    const sw = row?.querySelector("button[role='switch'], button.arco-switch");
+    if (!sw) return false;
+    sw.click();
+    return true;
+  }}, GOODS_NO);
+  await page.waitForTimeout(1500);
+
+  const modal = await page.evaluate(() => {{
+    const ok = Array.from(document.querySelectorAll(".arco-modal button, .arco-popconfirm button"))
+      .filter(b => b.offsetParent !== null)
+      .find(b => /确定|确认|下架|上架/.test((b.innerText || "").trim()));
+    if (ok) {{
+      ok.click();
+      return {{ confirmed: true, text: ok.innerText.trim() }};
+    }}
+    return {{ confirmed: false }};
+  }});
+  await page.waitForTimeout(modal.confirmed ? 1800 : 1200);
+
+  const after = await findRowState();
+  const ok = Boolean(after.loggedIn && after.found && after.onShelf === TARGET_ON);
+  console.log("__SMART_RESULT__:" + JSON.stringify({{
+    ok,
+    action: {json.dumps(action_label)},
+    changed: before.onShelf !== after.onShelf,
+    clicked,
+    modal,
+    before,
+    after,
+    checkedAt: new Date().toISOString(),
+  }}));
+}} finally {{
+  await task.finish({{ keep: [] }});
+}}
+}})();
+"""
+    return _run_ego_mjs(workdir, f"toggle-{goods_no}-{'on' if target_on_shelf else 'off'}.mjs", js, timeout_sec=120)
+
+
+def browser_void_unsold_cards(workdir: Path, goods_no: str, void_count: int) -> dict[str, Any]:
+    out_file = (workdir / f"voided-{goods_no}-all.json").resolve()
+    workdir_posix = workdir.resolve().as_posix()
+    out_posix = out_file.as_posix()
+    js = f"""
+import fs from "node:fs/promises";
+
+const GOODS_NO = {json.dumps(goods_no)};
+const TARGET_VOID = {int(void_count)};
+const WORKDIR = {json.dumps(workdir_posix)};
+const OUT_FILE = {json.dumps(out_posix)};
+
+await (async () => {{
+const task = await taskSpace("smart-16688-reclaim-" + GOODS_NO);
+try {{
+  const page = task.page("p1");
+  await page.goto("https://www.16688.store/merchant/goods/stock-secret/list?goods_no=" + GOODS_NO, {{
+    waitUntil: "domcontentloaded",
+    timeout: 25000,
+  }});
+  for (let i = 0; i < 20; i++) {{
+    await page.waitForTimeout(500);
+    const st = await page.evaluate(() => ({{
+      url: location.href,
+      rows: document.querySelectorAll("table tbody tr").length,
+    }}));
+    if (st.url.includes("/login")) {{
+      console.log("__SMART_RESULT__:" + JSON.stringify({{ ok: false, loggedIn: false, url: st.url }}));
+      return;
+    }}
+    if (st.rows > 0) break;
+  }}
+  await page.waitForTimeout(800);
+
+  const clickedUnsoldTab = await page.evaluate(() => {{
+    const tabs = Array.from(document.querySelectorAll("[role='tab'], .arco-tabs-tab"));
+    const unsold = tabs.find(el => /^未售出/.test((el.innerText || "").trim()));
+    if (unsold && !unsold.classList.contains("arco-tabs-tab-active")) {{
+      unsold.click();
+      return true;
+    }}
+    return false;
+  }});
+  if (clickedUnsoldTab) await page.waitForTimeout(1800);
+
+  async function clickCheckbox(rowIdx, label) {{
+    const box = await page.evaluate((idx) => {{
+      const el = idx === -1
+        ? document.querySelector("table thead th .arco-checkbox, table thead th input[type='checkbox']")
+        : document.querySelectorAll("table tbody tr")[idx]?.querySelector("td .arco-checkbox, td input[type='checkbox']");
+      if (!el) return null;
+      el.scrollIntoView({{ block: "center" }});
+      const r = el.getBoundingClientRect();
+      return {{ x: r.left + r.width / 2, y: r.top + r.height / 2 }};
+    }}, rowIdx);
+    if (!box) throw new Error("Checkbox not found for row " + rowIdx);
+    await page.mouse.click(box.x, box.y, {{ label }});
+    await page.waitForTimeout(180);
+  }}
+
+  const allVoided = [];
+  const seenCodes = new Set();
+  const maxRounds = Math.ceil(TARGET_VOID / 5) + 12;
+  let rounds = 0;
+  let loopError = null;
+
+  try {{
+  while (allVoided.length < TARGET_VOID && rounds < maxRounds) {{
+    rounds += 1;
+    const reactivatedUnsold = await page.evaluate(() => {{
+      const tabs = Array.from(document.querySelectorAll("[role='tab'], .arco-tabs-tab"));
+      const unsold = tabs.find(el => /^未售出/.test((el.innerText || "").trim()));
+      if (unsold && !unsold.classList.contains("arco-tabs-tab-active")) {{
+        unsold.click();
+        return true;
+      }}
+      return false;
+    }});
+    if (reactivatedUnsold) await page.waitForTimeout(1800);
+
+    const preChecked = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("table tbody tr"))
+        .map((tr, i) => ({{ i, checked: Boolean(tr.querySelector("td input[type='checkbox']")?.checked) }}))
+        .filter(x => x.checked)
+        .map(x => x.i)
+    );
+    for (const idx of preChecked) {{
+      await clickCheckbox(idx, "取消已选行 " + idx);
+    }}
+
+    const unsoldIndices = await page.evaluate(() => {{
+      const trs = Array.from(document.querySelectorAll("table tbody tr"));
+      const indices = [];
+      trs.forEach((tr, idx) => {{
+        const tds = Array.from(tr.querySelectorAll("td"));
+        const st = (tds[5]?.innerText || "").trim();
+        const hasUnsold = st === "未售出" || tds.some(td => (td.innerText || "").trim() === "未售出");
+        const m = (tr.innerText || "").match(/兑换码：([A-Z0-9-]+)/);
+        if (hasUnsold && m) indices.push(idx);
+      }});
+      return indices;
+    }});
+
+    if (unsoldIndices.length === 0) {{
+      const movedNext = await page.evaluate(() => {{
+        const nextBtn = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
+        if (!nextBtn) return false;
+        nextBtn.click();
+        return true;
+      }});
+      if (!movedNext) break;
+      await page.waitForTimeout(1800);
+      continue;
+    }}
+
+    const need = TARGET_VOID - allVoided.length;
+    const pick = unsoldIndices.slice(-need);
+    for (const idx of pick) {{
+      await clickCheckbox(idx, "勾选未售行 " + idx);
+    }}
+    await page.waitForTimeout(350);
+
+    const state = await page.evaluate(() => {{
+      const trs = Array.from(document.querySelectorAll("table tbody tr"));
+      const checkedCodes = [];
+      let nonUnsoldChecked = 0;
+      for (const tr of trs) {{
+        const inp = tr.querySelector("td input[type='checkbox']");
+        if (!inp?.checked) continue;
+        const tds = Array.from(tr.querySelectorAll("td"));
+        const st = (tds[5]?.innerText || "").trim();
+        const hasUnsold = st === "未售出" || tds.some(td => (td.innerText || "").trim() === "未售出");
+        const m = (tr.innerText || "").match(/兑换码：([A-Z0-9-]+)/);
+        if (!hasUnsold || !m) {{
+          nonUnsoldChecked += 1;
+        }} else {{
+          checkedCodes.push(m[1]);
+        }}
+      }}
+      const btns = Array.from(document.querySelectorAll("button")).filter(b => b.offsetParent !== null);
+      const voidBtn = btns.find(el => /^作废\\(\\d+\\)$/.test((el.innerText || "").trim()));
+      let btnBox = null;
+      if (voidBtn) {{
+        voidBtn.scrollIntoView({{ block: "center" }});
+        const r = voidBtn.getBoundingClientRect();
+        btnBox = {{ text: voidBtn.innerText.trim(), x: r.left + r.width / 2, y: r.top + r.height / 2 }};
+      }}
+      return {{ checkedCodes, nonUnsoldChecked, btnBox }};
+    }});
+
+    if (
+      state.nonUnsoldChecked > 0 ||
+      state.checkedCodes.length !== pick.length ||
+      state.btnBox?.text !== ("作废(" + pick.length + ")")
+    ) {{
+      throw new Error(
+        "Safety check failed before voiding: nonUnsold=" + state.nonUnsoldChecked +
+        " checked=" + state.checkedCodes.length + " expected=" + pick.length +
+        " btn=" + (state.btnBox?.text || "none")
+      );
+    }}
+
+    await fs.writeFile(
+      WORKDIR + "/voided-" + GOODS_NO + "-round-" + rounds + ".json",
+      JSON.stringify(state.checkedCodes, null, 2),
+      "utf8"
+    );
+
+    await page.mouse.click(state.btnBox.x, state.btnBox.y, {{ label: "点击作废(" + pick.length + ")" }});
+    await page.waitForTimeout(1000);
+
+    const confirmBtn = await page.evaluate(() => {{
+      const modals = Array.from(document.querySelectorAll(".arco-modal, .arco-popconfirm"))
+        .filter(m => m.offsetParent !== null);
+      for (const m of modals) {{
+        const ok = Array.from(m.querySelectorAll("button"))
+          .find(b => /确定|确认|作废/.test((b.innerText || "").trim()));
+        if (ok) {{
+          const r = ok.getBoundingClientRect();
+          return {{ btnText: ok.innerText.trim(), x: r.left + r.width / 2, y: r.top + r.height / 2 }};
+        }}
+      }}
+      return null;
+    }});
+    if (!confirmBtn) {{
+      throw new Error("Confirm modal not found after clicking void button");
+    }}
+    await page.mouse.click(confirmBtn.x, confirmBtn.y, {{ label: "确认作废" }});
+    await page.waitForTimeout(2500);
+
+    for (const c of state.checkedCodes) {{
+      if (!seenCodes.has(c)) {{
+        seenCodes.add(c);
+        allVoided.push(c);
+      }}
+    }}
+    await fs.writeFile(OUT_FILE, JSON.stringify(allVoided, null, 2), "utf8");
+  }}
+  }} catch (err) {{
+    loopError = String(err && err.message ? err.message : err);
+  }}
+
+  await fs.writeFile(OUT_FILE, JSON.stringify(allVoided, null, 2), "utf8");
+
+  await page.goto("https://www.16688.store/merchant/goods/list", {{ waitUntil: "domcontentloaded", timeout: 25000 }});
+  await page.waitForTimeout(3000);
+  let shelfVerify = {{ found: false }};
+  for (let pageNo = 1; pageNo <= 10; pageNo++) {{
+    const res = await page.evaluate((gid) => {{
+      const row = Array.from(document.querySelectorAll("table tbody tr")).find(tr => (tr.innerText || "").includes(gid));
+      if (!row) {{
+        const next = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
+        return {{ found: false, hasNext: Boolean(next) }};
+      }}
+      const tds = Array.from(row.querySelectorAll("td"));
+      const sw = row.querySelector("button[role='switch'], button.arco-switch");
+      const stockCell = (tds[5]?.innerText || row.innerText || "").replace(/\\s+/g, " ").trim();
+      const sm = stockCell.match(/(\\d+)\\s*张/);
+      return {{
+        found: true,
+        stock: sm ? Number(sm[1]) : 0,
+        onShelf: sw ? sw.getAttribute("aria-checked") === "true" : null,
+      }};
+    }}, GOODS_NO);
+    if (res.found) {{
+      shelfVerify = res;
+      break;
+    }}
+    if (!res.hasNext) break;
+    await page.evaluate(() => {{
+      document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)")?.click();
+    }});
+    await page.waitForTimeout(1800);
+  }}
+
+  console.log("__SMART_RESULT__:" + JSON.stringify({{
+    ok: !loopError && allVoided.length === TARGET_VOID,
+    loggedIn: true,
+    goods_no: GOODS_NO,
+    targetVoid: TARGET_VOID,
+    voidedCount: allVoided.length,
+    rounds,
+    error: loopError,
+    shelfVerify,
+    codesFile: OUT_FILE,
+    checkedAt: new Date().toISOString(),
+  }}));
+}} finally {{
+  await task.finish({{ keep: [] }});
+}}
+}})();
+"""
+    return _run_ego_mjs(workdir, f"reclaim-{goods_no}.mjs", js, timeout_sec=240)
+
+
+def browser_import_cards(workdir: Path, goods_no: str, title_hint: str, payload_file: Path) -> dict[str, Any]:
+    payload_posix = payload_file.resolve().as_posix()
+    short_hint = (title_hint or "").strip()[:12]
+    js = f"""
+import fs from "node:fs/promises";
+
+const GOODS_NO = {json.dumps(goods_no)};
+const TITLE_HINT = {json.dumps(short_hint)};
+const PAYLOAD_FILE = {json.dumps(payload_posix)};
+
+const batch = JSON.parse(await fs.readFile(PAYLOAD_FILE, "utf8"));
+await (async () => {{
+const task = await taskSpace("smart-16688-restock-" + GOODS_NO);
+try {{
+  const page = task.page("p1");
+  await page.goto("https://www.16688.store/merchant/goods/stock-secret/add?goods_no=" + GOODS_NO, {{
+    waitUntil: "domcontentloaded",
+    timeout: 25000,
+  }});
+  await page.waitForTimeout(2500);
+
+  const preCheck = await page.evaluate(({{ gid, hint }}) => {{
+    if (location.href.includes("/login")) return {{ loggedIn: false, url: location.href }};
+    const txt = document.body.innerText || "";
+    const multi = Array.from(document.querySelectorAll("button, div, span, [role=tab]"))
+      .find(el => (el.innerText || "").trim() === "多行卡密");
+    if (multi) multi.click();
+    const hasGoods = location.href.includes(gid) && (txt.includes(gid) || (hint && txt.includes(hint)));
+    return {{ loggedIn: true, url: location.href, hasGoods, clickedMulti: Boolean(multi) }};
+  }}, {{ gid: GOODS_NO, hint: TITLE_HINT }});
+
+  if (!preCheck.loggedIn) {{
+    console.log("__SMART_RESULT__:" + JSON.stringify({{ ok: false, submitted: false, loggedIn: false, preCheck }}));
+    return;
+  }}
+  await page.waitForTimeout(800);
+
+  const placeholder = await page.evaluate(() => document.querySelector("textarea")?.getAttribute("placeholder") || "");
+  if (!preCheck.hasGoods || !placeholder.includes("多行内容为一张卡密")) {{
+    console.log("__SMART_RESULT__:" + JSON.stringify({{
+      ok: false,
+      submitted: false,
+      loggedIn: true,
+      error: "precheck_failed",
+      preCheck,
+      isMultiPlaceholder: placeholder.includes("多行内容为一张卡密"),
+    }}));
+    return;
+  }}
+
+  await page.fill("textarea", batch.export_lines_16688_multiline);
+  await page.waitForTimeout(900);
+
+  const countCheck = await page.evaluate(() => {{
+    const txt = document.body.innerText || "";
+    const m = txt.match(/可导入\\s*(\\d+)\\s*张/);
+    const btn = Array.from(document.querySelectorAll("button")).find(b => (b.innerText || "").trim() === "添加卡密");
+    return {{ parsedCount: m ? Number(m[1]) : null, hasSubmitBtn: Boolean(btn), disabled: Boolean(btn?.disabled) }};
+  }});
+
+  if (countCheck.parsedCount !== batch.count || !countCheck.hasSubmitBtn || countCheck.disabled) {{
+    console.log("__SMART_RESULT__:" + JSON.stringify({{
+      ok: false,
+      submitted: false,
+      loggedIn: true,
+      error: "parsed_count_mismatch",
+      expectedCount: batch.count,
+      countCheck,
+    }}));
+    return;
+  }}
+
+  await page.evaluate(() => {{
+    const btn = Array.from(document.querySelectorAll("button")).find(b => (b.innerText || "").trim() === "添加卡密");
+    if (!btn) throw new Error("Submit button not found");
+    btn.click();
+  }});
+  await page.waitForTimeout(3500);
+
+  const afterSubmit = await page.evaluate(() => {{
+    const notices = Array.from(document.querySelectorAll(".arco-message, .arco-notification, .arco-modal"))
+      .map(el => (el.innerText || "").trim())
+      .filter(Boolean);
+    return {{ url: location.href, notices }};
+  }});
+
+  await page.goto("https://www.16688.store/merchant/goods/stock-secret/list?goods_no=" + GOODS_NO, {{
+    waitUntil: "domcontentloaded",
+    timeout: 25000,
+  }});
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => {{
+    const tabs = Array.from(document.querySelectorAll("[role='tab'], .arco-tabs-tab"));
+    const unsold = tabs.find(el => /^未售出/.test((el.innerText || "").trim()));
+    if (unsold && !unsold.classList.contains("arco-tabs-tab-active")) unsold.click();
+  }});
+  await page.waitForTimeout(1500);
+
+  const foundSet = new Set();
+  const maxPages = Math.min(8, Math.ceil(batch.count / 10) + 2);
+  for (let p = 1; p <= maxPages; p++) {{
+    const pageMatches = await page.evaluate((expectedCodes) => {{
+      const cells = Array.from(document.querySelectorAll("table tbody tr")).map(
+        tr => (tr.querySelector("td:nth-child(2)")?.innerText || tr.querySelector("td:nth-child(2)")?.textContent || "")
+      );
+      return expectedCodes.filter(code => cells.some(text => text.includes("提货链接：") && text.includes("兑换码：" + code)));
+    }}, batch.codes);
+    for (const c of pageMatches) foundSet.add(c);
+    if (foundSet.size >= batch.codes.length) break;
+    const hasNext = await page.evaluate(() => {{
+      const nextBtn = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
+      if (!nextBtn) return false;
+      nextBtn.click();
+      return true;
+    }});
+    if (!hasNext) break;
+    await page.waitForTimeout(1800);
+  }}
+
+  await page.goto("https://www.16688.store/merchant/goods/list", {{ waitUntil: "domcontentloaded", timeout: 25000 }});
+  await page.waitForTimeout(2500);
+  let shelfVerify = {{ found: false }};
+  for (let pageNo = 1; pageNo <= 10; pageNo++) {{
+    const res = await page.evaluate((gid) => {{
+      const row = Array.from(document.querySelectorAll("table tbody tr")).find(tr => (tr.innerText || "").includes(gid));
+      if (!row) {{
+        const next = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
+        return {{ found: false, hasNext: Boolean(next) }};
+      }}
+      const tds = Array.from(row.querySelectorAll("td"));
+      const sw = row.querySelector("button[role='switch'], button.arco-switch");
+      const stockCell = (tds[5]?.innerText || row.innerText || "").replace(/\\s+/g, " ").trim();
+      const sm = stockCell.match(/(\\d+)\\s*张/);
+      return {{
+        found: true,
+        stock: sm ? Number(sm[1]) : 0,
+        onShelf: sw ? sw.getAttribute("aria-checked") === "true" : null,
+      }};
+    }}, GOODS_NO);
+    if (res.found) {{
+      shelfVerify = res;
+      break;
+    }}
+    if (!res.hasNext) break;
+    await page.evaluate(() => {{
+      document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)")?.click();
+    }});
+    await page.waitForTimeout(1800);
+  }}
+
+  const missingCount = batch.codes.length - foundSet.size;
+  console.log("__SMART_RESULT__:" + JSON.stringify({{
+    ok: missingCount === 0,
+    submitted: true,
+    loggedIn: true,
+    goods_no: GOODS_NO,
+    expectedCount: batch.codes.length,
+    matchedCount: foundSet.size,
+    missingCount,
+    afterSubmit,
+    shelfVerify,
+    checkedAt: new Date().toISOString(),
+  }}));
+}} finally {{
+  await task.finish({{ keep: [] }});
+}}
+}})();
+"""
+    return _run_ego_mjs(workdir, f"restock-{goods_no}.mjs", js, timeout_sec=240)
+
+
+def execute_smart_plan(
+    *,
+    plan: dict[str, Any],
+    host: str,
+    remote_dir: str,
+    workdir: Path,
+) -> dict[str, Any]:
+    """Execute planned actions safely with verification and rollback guards."""
+    executions: list[dict[str, Any]] = []
+    keep_recovery_dir = False
+
+    for item in plan["items"]:
+        actions = item.get("actions") or []
+        if not actions:
+            continue
+        gid = item["goods_no"]
+        sku_key = item["sku_key"]
+        item_exec: dict[str, Any] = {
+            "sku_key": sku_key,
+            "goods_no": gid,
+            "steps": [],
+            "ok": True,
+        }
+        current_stock = int(item.get("shelf_stock") or 0)
+        gid_hard_cap = item.get("gid_hard_cap")
+
+        for act in actions:
+            act_type = act["type"]
+            if act_type == "off_shelf":
+                res = browser_toggle_shelf(workdir, gid, target_on_shelf=False)
+                item_exec["steps"].append({"type": "off_shelf", "ok": bool(res.get("ok")), "detail": res})
+                if not res.get("ok"):
+                    item_exec["ok"] = False
+                    break
+
+            elif act_type == "reclaim":
+                void_count = int(act["void_count"])
+                browser_res = browser_void_unsold_cards(workdir, gid, void_count)
+                codes_file = Path(browser_res["codesFile"]) if browser_res.get("codesFile") else None
+                voided_codes: list[str] = []
+                if codes_file and codes_file.is_file():
+                    voided_codes = json.loads(codes_file.read_text(encoding="utf-8"))
+
+                reclaim_summary: Optional[dict[str, Any]] = None
+                sync_ok = False
+                if voided_codes:
+                    try:
+                        total_revoked = 0
+                        total_already = 0
+                        total_skipped = 0
+                        for idx in range(0, len(voided_codes), 500):
+                            chunk = voided_codes[idx : idx + 500]
+                            api_res = remote_admin_post(
+                                host,
+                                remote_dir,
+                                "/api/v1/admin/channel16688/reclaim-codes",
+                                {
+                                    "goods_no": gid,
+                                    "reason": f"智能收卡压降(target={act['target_stock']})",
+                                    "codes": chunk,
+                                },
+                            )
+                            total_revoked += int(api_res.get("revoked_count") or 0)
+                            total_already += int(api_res.get("already_revoked_count") or 0)
+                            total_skipped += int(api_res.get("skipped_count") or 0)
+                        reclaim_summary = {
+                            "requested_count": len(voided_codes),
+                            "revoked_count": total_revoked,
+                            "already_revoked_count": total_already,
+                            "skipped_count": total_skipped,
+                        }
+                        sync_ok = (total_revoked + total_already) == len(voided_codes)
+                    except Exception as exc:
+                        reclaim_summary = {"error": str(exc)}
+                        sync_ok = False
+                        keep_recovery_dir = True
+
+                step_ok = bool(browser_res.get("ok")) and sync_ok
+                if not step_ok and voided_codes:
+                    keep_recovery_dir = True
+                if browser_res.get("shelfVerify", {}).get("found"):
+                    current_stock = int(browser_res["shelfVerify"]["stock"])
+                item_exec["steps"].append(
+                    {
+                        "type": "reclaim",
+                        "ok": step_ok,
+                        "voided_on_16688": len(voided_codes),
+                        "shelf_verify": browser_res.get("shelfVerify"),
+                        "plan2_reclaim": reclaim_summary,
+                        "recovery_file": str(codes_file) if (keep_recovery_dir and codes_file) else None,
+                    }
+                )
+                if not step_ok:
+                    item_exec["ok"] = False
+                    break
+
+            elif act_type == "restock":
+                restock_count = int(act["count"])
+                batch_resp = remote_admin_post(
+                    host,
+                    remote_dir,
+                    "/api/v1/admin/codes/batch",
+                    {
+                        "sku_key": sku_key,
+                        "channel": "16688",
+                        "count": restock_count,
+                        "goods_no": gid,
+                        "batch_label": "smart-ops-restock",
+                        "skip_channel_push": True,
+                    },
+                )
+                batch_id = str(batch_resp["batch_id"])
+                payload_file = workdir / f"restock-{gid}-{batch_id}.json"
+                payload_file.write_text(
+                    json.dumps(
+                        {
+                            "batch_id": batch_id,
+                            "goods_no": gid,
+                            "count": int(batch_resp["count"]),
+                            "codes": batch_resp["codes"],
+                            "export_lines_16688_multiline": batch_resp["export_lines_16688_multiline"],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                import_res = browser_import_cards(workdir, gid, item.get("shelf_title") or item["title"], payload_file)
+
+                if not import_res.get("submitted"):
+                    rollback_res = remote_admin_post(
+                        host,
+                        remote_dir,
+                        "/api/v1/admin/channel16688/reclaim-codes",
+                        {
+                            "goods_no": gid,
+                            "reason": f"浏览器补卡前置校验失败回滚(batch={batch_id})",
+                            "codes": batch_resp["codes"],
+                        },
+                    )
+                    item_exec["steps"].append(
+                        {
+                            "type": "restock",
+                            "ok": False,
+                            "batch_id": batch_id,
+                            "submitted": False,
+                            "error": import_res.get("error") or "pre_submit_failed",
+                            "rollback_revoked": rollback_res.get("revoked_count"),
+                        }
+                    )
+                    item_exec["ok"] = False
+                    break
+
+                if not import_res.get("ok"):
+                    keep_recovery_dir = True
+                    item_exec["steps"].append(
+                        {
+                            "type": "restock",
+                            "ok": False,
+                            "batch_id": batch_id,
+                            "submitted": True,
+                            "matched_count": import_res.get("matchedCount"),
+                            "expected_count": import_res.get("expectedCount"),
+                            "warning": "已提交但未100%核验，批次保持未确认状态防止误兑换，请人工核对",
+                            "recovery_file": str(payload_file),
+                        }
+                    )
+                    item_exec["ok"] = False
+                    break
+
+                confirm_res = remote_admin_post(
+                    host,
+                    remote_dir,
+                    f"/api/v1/admin/channel16688/batches/{batch_id}/confirm-import",
+                    {},
+                )
+                if import_res.get("shelfVerify", {}).get("found"):
+                    current_stock = int(import_res["shelfVerify"]["stock"])
+                item_exec["steps"].append(
+                    {
+                        "type": "restock",
+                        "ok": True,
+                        "batch_id": batch_id,
+                        "count": restock_count,
+                        "matched_count": import_res.get("matchedCount"),
+                        "shelf_verify": import_res.get("shelfVerify"),
+                        "confirm_import": confirm_res,
+                    }
+                )
+
+            elif act_type == "relist":
+                if current_stock <= 0 or (gid_hard_cap is not None and current_stock > gid_hard_cap):
+                    item_exec["steps"].append(
+                        {
+                            "type": "relist",
+                            "ok": False,
+                            "skipped": True,
+                            "reason": f"post_action_stock_unsafe({current_stock} vs cap {gid_hard_cap})",
+                        }
+                    )
+                    item_exec["ok"] = False
+                    break
+                res = browser_toggle_shelf(workdir, gid, target_on_shelf=True)
+                item_exec["steps"].append({"type": "relist", "ok": bool(res.get("ok")), "detail": res})
+                if not res.get("ok"):
+                    item_exec["ok"] = False
+                    break
+
+        executions.append(item_exec)
+
+    return {
+        "executions": executions,
+        "all_ok": all(entry["ok"] for entry in executions),
+        "keep_recovery_dir": keep_recovery_dir,
+    }
+
+
+def build_human_summary(
+    *,
+    mode: str,
+    cloud: dict[str, Any],
+    shelf_result: dict[str, Any],
+    plan: dict[str, Any],
+    apply_result: Optional[dict[str, Any]],
+) -> str:
+    lines: list[str] = []
+    bal = cloud.get("balance_usd")
+    bal_str = f"${bal:.2f}" if bal is not None else "N/A"
+    lines.append(
+        f"[smart_16688_ops] mode={mode} | service={cloud.get('service_active')} | "
+        f"exec_mode={(cloud.get('health') or {}).get('execution_mode')} | "
+        f"balance={bal_str} | "
+        f"16688_logged_in={shelf_result.get('loggedIn')}"
+    )
+    totals = cloud.get("status_totals") or {}
+    recent = cloud.get("recent_1h") or {}
+    today = cloud.get("today_sales") or {}
+    anomalies = cloud.get("anomalies") or {}
+    lines.append(
+        f"ledger: unused={totals.get('unused', 0)} purchasing={totals.get('purchasing', 0)} "
+        f"waiting={totals.get('waiting_fulfillment', 0)} manual={totals.get('needs_manual_review', 0)} "
+        f"completed={totals.get('completed', 0)} revoked={totals.get('revoked', 0)} | "
+        f"1h_cost=${recent.get('cost_usd_1h', 0)} today_cost=${today.get('cost_usd_today', 0)} "
+        f"agiso_24h_err={anomalies.get('agiso_24h_errors', 0)}"
+    )
+    if plan.get("warnings"):
+        lines.append("warnings: " + " ; ".join(plan["warnings"]))
+    lines.append(
+        f"{'SKU':<26} {'GID':<10} {'EN':<3} {'UP_QTY':<7} {'UP_$':<11} {'EXT':<4} {'16688':<11} "
+        f"{'CAP(H/C)':<10} {'PLAN':<28} {'REASON'}"
+    )
+    for item in plan["items"]:
+        up_qty = "unlim" if item["upstream_status"] == "ok" and item["upstream_available"] is None else (
+            "DELIST" if item["upstream_status"] == "upstream_delisted" else str(item["upstream_available"])
+        )
+        up_price = (
+            f"{item['upstream_price_usd']:.2f}/{item['max_cost_usd']:.2f}"
+            if item["upstream_price_usd"] is not None
+            else f"-/{item['max_cost_usd']:.2f}"
+        )
+        shelf_str = (
+            f"{'ON' if item['shelf_on'] else 'OFF'}:{item['shelf_stock']}"
+            if item["shelf_found"]
+            else "MISSING"
+        )
+        cap_str = (
+            "unlim"
+            if item["shelf_found"] and not item["policy_blocked"] and item["upstream_status"] == "ok" and item["gid_hard_cap"] is None
+            else (f"{item['gid_hard_cap']}/{item['gid_comfort_cap']}" if item["gid_hard_cap"] is not None else "-")
+        )
+        en_str = "Y" if item["enabled"] else ("BLK" if item["policy_blocked"] else "N")
+        lines.append(
+            f"{item['sku_key']:<26} {item['goods_no']:<10} {en_str:<3} {up_qty:<7} {up_price:<11} "
+            f"{item['external_unused'] + item['c16688_sold_unredeemed']:<4} {shelf_str:<11} "
+            f"{cap_str:<10} {item['decision']:<28} {item['reason']}"
+        )
+
+    unmapped_goods = [
+        g for g in (shelf_result.get("goods") or [])
+        if g["goods_no"] not in {item["goods_no"] for item in plan["items"]}
+    ]
+    if unmapped_goods:
+        lines.append("unmapped_16688_goods:")
+        for g in unmapped_goods:
+            kind = "docked" if g.get("is_docked") else "card"
+            lines.append(
+                f"  - {g['goods_no']} | {'ON' if g['on_shelf'] else 'OFF'} | "
+                f"{kind}:{g['stock']} | price=¥{g.get('price_cny')} | {g.get('title')}"
+            )
+
+    if apply_result is not None:
+        lines.append(f"apply_result: all_ok={apply_result['all_ok']} executed={len(apply_result['executions'])}")
+        for ex in apply_result["executions"]:
+            step_str = ", ".join(f"{s['type']}:{'OK' if s['ok'] else 'FAIL'}" for s in ex["steps"])
+            lines.append(f"  - {ex['sku_key']} ({ex['goods_no']}): {step_str}")
+    return "\n".join(lines)
+
+
+def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Plan 2 + Canboso + 16688 smart shelf, restock, and reclaim controller",
+    )
+    parser.add_argument("--mode", choices=("audit", "apply"), default="audit")
+    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--remote-dir", default=DEFAULT_REMOTE_DIR)
+    parser.add_argument("--sku-keys", default="", help="Comma-separated sku_key filter")
+    parser.add_argument("--goods-nos", default="", help="Comma-separated 16688 goods_no filter")
+    parser.add_argument("--allow-relist", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--allow-restock", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--allow-reclaim", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--skip-browser", action="store_true", help="Skip 16688 browser inspection (audit only)")
+    parser.add_argument("--json-out", default="", help="Optional path to save redacted JSON report")
+    parser.add_argument("--keep-artifacts", action="store_true", help="Keep temporary workdir even after clean run")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = parse_args(argv)
+    if args.mode == "apply" and args.skip_browser:
+        print("ERROR: --skip-browser cannot be used with --mode apply", file=sys.stderr)
+        return 2
+
+    sku_filter = {s.strip() for s in args.sku_keys.split(",") if s.strip()} or None
+    goods_filter = {g.strip() for g in args.goods_nos.split(",") if g.strip()} or None
+
+    run_stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    workdir = DEFAULT_EGO_BASE_DIR / f"smart-16688-{run_stamp}-{os.getpid()}"
+    keep_dir = bool(args.keep_artifacts)
+
+    try:
+        cloud = fetch_cloud_snapshot(args.host, args.remote_dir)
+        if args.skip_browser:
+            shelf_result: dict[str, Any] = {"loggedIn": False, "skipped": True, "goods": []}
+        else:
+            shelf_result = fetch_16688_shelf(workdir)
+
+        shelf_by_gid = {g["goods_no"]: g for g in (shelf_result.get("goods") or [])}
+        plan = plan_smart_16688_actions(
+            sku_settings=cloud["sku_settings"],
+            c16688_rules=cloud["c16688_rules"],
+            upstream_by_product_id=cloud["upstream_by_product_id"],
+            ledger_by_sku=cloud["ledger_by_sku"],
+            shelf_by_gid=shelf_by_gid,
+            balance_usd=cloud.get("balance_usd"),
+            allow_relist=args.allow_relist,
+            allow_restock=args.allow_restock,
+            allow_reclaim=args.allow_reclaim,
+            sku_filter=sku_filter,
+            goods_filter=goods_filter,
+        )
+
+        apply_result: Optional[dict[str, Any]] = None
+        if args.mode == "apply":
+            if not shelf_result.get("loggedIn"):
+                print("ERROR: 16688 browser session is not logged in; aborting apply.", file=sys.stderr)
+                return 3
+            try:
+                apply_result = execute_smart_plan(
+                    plan=plan,
+                    host=args.host,
+                    remote_dir=args.remote_dir,
+                    workdir=workdir,
+                )
+            except Exception:
+                keep_dir = True
+                raise
+            if apply_result.get("keep_recovery_dir"):
+                keep_dir = True
+
+        summary_text = build_human_summary(
+            mode=args.mode,
+            cloud=cloud,
+            shelf_result=shelf_result,
+            plan=plan,
+            apply_result=apply_result,
+        )
+        print(summary_text)
+
+        if args.json_out:
+            out_path = Path(args.json_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            report = {
+                "mode": args.mode,
+                "checked_at_utc": cloud.get("checked_at_utc"),
+                "service_active": cloud.get("service_active"),
+                "health": cloud.get("health"),
+                "balance_usd": cloud.get("balance_usd"),
+                "status_totals": cloud.get("status_totals"),
+                "recent_1h": cloud.get("recent_1h"),
+                "today_sales": cloud.get("today_sales"),
+                "anomalies": cloud.get("anomalies"),
+                "shelf_logged_in": shelf_result.get("loggedIn"),
+                "shelf_goods": shelf_result.get("goods"),
+                "plan": plan,
+                "apply_result": apply_result,
+            }
+            out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        if apply_result is not None and not apply_result.get("all_ok"):
+            return 1
+        return 0
+    finally:
+        if not keep_dir and workdir.exists():
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
