@@ -26,7 +26,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-POLICY_BLOCK_PATTERN = re.compile(r"(规则警告|禁新上|仅保留淘宝|禁上架|平台禁售|停售)")
+POLICY_BLOCK_PATTERN = re.compile(
+    r"(规则警告|禁新上|仅保留淘宝|禁上架|平台禁售|停售|平台审核下架|审核下架|审核不通过|审核驳回|强制下架|违规下架|警告下架)"
+)
 DEFAULT_HOST = "plan2-prod"
 DEFAULT_REMOTE_DIR = "/opt/plan2_redeem_service"
 DEFAULT_EGO_BASE_DIR = Path(r"C:\Users\whaib\ego")
@@ -124,9 +126,29 @@ def plan_smart_16688_actions(
             }
         )
 
-    rules_by_sku: dict[str, list[dict[str, Any]]] = {}
+    all_known_gids_by_sku: dict[str, set[str]] = {}
+    for sku_key, sku in sku_settings.items():
+        default_gid = str(sku.get("goods_no") or "").strip()
+        if default_gid:
+            all_known_gids_by_sku.setdefault(sku_key, set()).add(default_gid)
+    for raw_rule in c16688_rules:
+        raw_sku = str(raw_rule.get("sku_key") or "").strip()
+        raw_gid = str(raw_rule.get("goods_no") or "").strip()
+        if raw_sku and raw_gid:
+            all_known_gids_by_sku.setdefault(raw_sku, set()).add(raw_gid)
+
+    skus_by_product_id: dict[str, list[str]] = {}
+    for sku_key, sku in sku_settings.items():
+        pid = str(sku.get("product_id") or "").strip()
+        if pid:
+            skus_by_product_id.setdefault(pid, []).append(sku_key)
+
+    rules_by_pool: dict[str, list[dict[str, Any]]] = {}
     for rule in resolved_rules:
-        rules_by_sku.setdefault(rule["sku_key"], []).append(rule)
+        sku = sku_settings[rule["sku_key"]]
+        pid = str(sku.get("product_id") or "").strip()
+        pool_key = pid if pid else f"__sku__:{rule['sku_key']}"
+        rules_by_pool.setdefault(pool_key, []).append(rule)
 
     items: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -137,57 +159,90 @@ def plan_smart_16688_actions(
         elif balance_usd < LOW_BALANCE_WARN_USD:
             warnings.append(f"LOW_BALANCE_WARN: Canboso余额 ${balance_usd:.2f} 低于 ${LOW_BALANCE_WARN_USD:.0f}")
 
-    for sku_key, sku_rules in rules_by_sku.items():
-        sku = sku_settings[sku_key]
-        product_id = str(sku.get("product_id") or "")
-        max_cost_usd = float(sku.get("max_cost_usd") or 0.0)
-        upstream = upstream_by_product_id.get(product_id)
+    for pool_key, pool_rules in rules_by_pool.items():
+        product_id = "" if pool_key.startswith("__sku__:") else pool_key
+        pool_sku_keys = (
+            list(skus_by_product_id.get(product_id) or [])
+            if product_id
+            else [pool_rules[0]["sku_key"]]
+        )
+        managed_gids = {rule["goods_no"] for rule in pool_rules}
+        upstream = upstream_by_product_id.get(product_id) if product_id else None
+        raw_pool_avail = None if upstream is None else upstream.get("available")
+        pool_upstream_available: Optional[int] = None if raw_pool_avail is None else int(raw_pool_avail)
+        raw_pool_price = None if upstream is None else upstream.get("price_usd")
+        pool_upstream_price_usd: Optional[float] = (
+            float(raw_pool_price) if raw_pool_price is not None else (0.0 if upstream is not None else None)
+        )
 
-        upstream_available: Optional[int] = None
-        upstream_price_usd: Optional[float] = None
-        if upstream is None:
-            upstream_status = "upstream_delisted"
-        else:
-            raw_price = upstream.get("price_usd")
-            upstream_price_usd = float(raw_price) if raw_price is not None else 0.0
-            raw_avail = upstream.get("available")
-            upstream_available = None if raw_avail is None else int(raw_avail)
-            if upstream_price_usd <= 0 or upstream_price_usd > max_cost_usd:
+        product_committed_outside_shelf = 0
+        unmanaged_seen_gids: set[str] = set()
+        for sibling_sku in pool_sku_keys:
+            sibling_ledger = ledger_by_sku.get(sibling_sku) or {}
+            product_committed_outside_shelf += int(sibling_ledger.get("external_unused") or 0)
+            product_committed_outside_shelf += int(sibling_ledger.get("c16688_sold_unredeemed") or 0)
+            for sibling_gid in sorted(all_known_gids_by_sku.get(sibling_sku) or ()):
+                if sibling_gid in managed_gids or sibling_gid in unmanaged_seen_gids:
+                    continue
+                unmanaged_seen_gids.add(sibling_gid)
+                sibling_shelf = shelf_by_gid.get(sibling_gid)
+                if (
+                    sibling_shelf
+                    and bool(sibling_shelf.get("on_shelf"))
+                    and not sibling_shelf.get("force_off_shelf")
+                    and not sibling_shelf.get("manual_delivery")
+                ):
+                    product_committed_outside_shelf += int(sibling_shelf.get("stock") or 0)
+
+        sku_eval_by_key: dict[str, dict[str, Any]] = {}
+        for rule in pool_rules:
+            sku_key = rule["sku_key"]
+            if sku_key in sku_eval_by_key:
+                continue
+            sku = sku_settings[sku_key]
+            max_cost_usd = float(sku.get("max_cost_usd") or 0.0)
+            if upstream is None:
+                upstream_status = "upstream_delisted"
+            elif pool_upstream_price_usd is None or pool_upstream_price_usd <= 0 or pool_upstream_price_usd > max_cost_usd:
                 upstream_status = "price_limit_exceeded"
-            elif upstream_available is not None and upstream_available <= 0:
+            elif pool_upstream_available is not None and pool_upstream_available <= 0:
                 upstream_status = "upstream_out_of_stock"
             else:
                 upstream_status = "ok"
+            balance_ok = True
+            if balance_usd is not None and pool_upstream_price_usd is not None and pool_upstream_price_usd > 0:
+                balance_ok = balance_usd >= pool_upstream_price_usd
+            sku_eval_by_key[sku_key] = {
+                "sku": sku,
+                "max_cost_usd": max_cost_usd,
+                "upstream_status": upstream_status,
+                "balance_ok": balance_ok,
+            }
 
-        ledger = ledger_by_sku.get(sku_key) or {}
-        external_unused = int(ledger.get("external_unused") or 0)
-        c16688_sold_unredeemed = int(ledger.get("c16688_sold_unredeemed") or 0)
-        c16688_unsold_by_gid: dict[str, int] = dict(ledger.get("c16688_unsold_by_gid") or {})
-        c16688_pending_by_gid: dict[str, int] = dict(ledger.get("c16688_pending_by_gid") or {})
-        committed_outside_shelf = external_unused + c16688_sold_unredeemed
-
-        if upstream_status == "ok" and upstream_available is not None:
-            sku_hard_cap: Optional[int] = max(
-                0, upstream_available - committed_outside_shelf - hard_reserve(upstream_available)
+        if upstream is not None and pool_upstream_available is not None and pool_upstream_available > 0:
+            pool_hard_cap: Optional[int] = max(
+                0,
+                pool_upstream_available - product_committed_outside_shelf - hard_reserve(pool_upstream_available),
             )
-            sku_comfort_cap: Optional[int] = max(
-                0, upstream_available - committed_outside_shelf - comfort_reserve(upstream_available)
+            pool_comfort_cap: Optional[int] = max(
+                0,
+                pool_upstream_available - product_committed_outside_shelf - comfort_reserve(pool_upstream_available),
             )
         else:
-            sku_hard_cap = None
-            sku_comfort_cap = None
-
-        balance_ok = True
-        if balance_usd is not None and upstream_price_usd is not None and upstream_price_usd > 0:
-            balance_ok = balance_usd >= upstream_price_usd
+            pool_hard_cap = None
+            pool_comfort_cap = None
 
         participating: list[tuple[dict[str, Any], dict[str, Any]]] = []
-        for rule in sku_rules:
+        for rule in pool_rules:
+            if sku_eval_by_key[rule["sku_key"]]["upstream_status"] != "ok":
+                continue
             gid = rule["goods_no"]
             shelf = shelf_by_gid.get(gid)
             if shelf is None:
                 continue
             if is_policy_blocked(rule["note"]):
+                continue
+            if shelf.get("force_off_shelf") or shelf.get("manual_delivery"):
                 continue
             if bool(shelf.get("on_shelf")) or rule["enabled"]:
                 participating.append((rule, shelf))
@@ -195,28 +250,40 @@ def plan_smart_16688_actions(
         total_participating_stock = sum(int(shelf.get("stock") or 0) for _, shelf in participating)
         weights = {rule["goods_no"]: rule["target_stock"] for rule, _ in participating}
         alloc_hard = (
-            allocate_proportional_caps(sku_hard_cap, weights)
-            if sku_hard_cap is not None
+            allocate_proportional_caps(pool_hard_cap, weights)
+            if pool_hard_cap is not None
             else {}
         )
         alloc_comfort = (
-            allocate_proportional_caps(sku_comfort_cap, weights)
-            if sku_comfort_cap is not None
+            allocate_proportional_caps(pool_comfort_cap, weights)
+            if pool_comfort_cap is not None
             else {}
         )
-        remaining_sku_restock_headroom: Optional[int] = (
-            max(0, sku_comfort_cap - total_participating_stock)
-            if sku_comfort_cap is not None
+        remaining_pool_restock_headroom: Optional[int] = (
+            max(0, pool_comfort_cap - total_participating_stock)
+            if pool_comfort_cap is not None
             else None
         )
 
-        for rule in sku_rules:
+        for rule in pool_rules:
+            sku_key = rule["sku_key"]
+            sku_eval = sku_eval_by_key[sku_key]
+            sku = sku_eval["sku"]
+            max_cost_usd = sku_eval["max_cost_usd"]
+            upstream_status = sku_eval["upstream_status"]
+            balance_ok = sku_eval["balance_ok"]
+            ledger = ledger_by_sku.get(sku_key) or {}
+            external_unused = int(ledger.get("external_unused") or 0)
+            c16688_sold_unredeemed = int(ledger.get("c16688_sold_unredeemed") or 0)
+            c16688_unsold_by_gid: dict[str, int] = dict(ledger.get("c16688_unsold_by_gid") or {})
+            c16688_pending_by_gid: dict[str, int] = dict(ledger.get("c16688_pending_by_gid") or {})
             gid = rule["goods_no"]
             shelf = shelf_by_gid.get(gid)
             policy_blocked = is_policy_blocked(rule["note"])
             min_viable = min(3, max(1, rule["min_stock"]))
             ledger_unsold = int(c16688_unsold_by_gid.get(gid) or 0)
             pending_import = int(c16688_pending_by_gid.get(gid) or 0)
+            manual_delivery = bool(shelf.get("manual_delivery")) if shelf else False
 
             base_item: dict[str, Any] = {
                 "sku_key": sku_key,
@@ -230,11 +297,13 @@ def plan_smart_16688_actions(
                 "max_push": rule["max_push"],
                 "min_viable": min_viable,
                 "upstream_status": upstream_status,
-                "upstream_available": upstream_available,
-                "upstream_price_usd": upstream_price_usd,
+                "upstream_available": pool_upstream_available,
+                "upstream_price_usd": pool_upstream_price_usd,
                 "max_cost_usd": max_cost_usd,
                 "external_unused": external_unused,
                 "c16688_sold_unredeemed": c16688_sold_unredeemed,
+                "product_committed_outside_shelf": product_committed_outside_shelf,
+                "shared_product_skus": pool_sku_keys if len(pool_sku_keys) > 1 else [],
                 "ledger_unsold_16688": ledger_unsold,
                 "pending_import_16688": pending_import,
                 "shelf_found": shelf is not None,
@@ -242,6 +311,7 @@ def plan_smart_16688_actions(
                 "shelf_price_cny": shelf.get("price_cny") if shelf else None,
                 "shelf_on": bool(shelf.get("on_shelf")) if shelf else None,
                 "shelf_stock": int(shelf.get("stock") or 0) if shelf else None,
+                "manual_delivery": manual_delivery,
                 "gid_hard_cap": None,
                 "gid_comfort_cap": None,
                 "actions": [],
@@ -266,7 +336,9 @@ def plan_smart_16688_actions(
             shelf_stock = int(shelf.get("stock") or 0)
             if pending_import > 0:
                 warnings.append(f"PENDING_IMPORT_16688: {sku_key} ({gid}) 仍有 {pending_import} 张未确认导入码")
-            if ledger_unsold - pending_import > shelf_stock:
+            if manual_delivery:
+                base_item["ledger_shelf_delta"] = 0
+            elif ledger_unsold - pending_import > shelf_stock:
                 delta = ledger_unsold - pending_import - shelf_stock
                 base_item["ledger_shelf_delta"] = delta
             else:
@@ -287,7 +359,14 @@ def plan_smart_16688_actions(
             if shelf.get("force_off_shelf"):
                 base_item["decision"] = "noop"
                 base_item["reason"] = "platform_force_off_shelf"
-                warnings.append(f"PLATFORM_FORCE_OFF_SHELF: {sku_key} ({gid}) 已被 16688 平台强制下架，跳过自动上架与补卡")
+                warnings.append(f"PLATFORM_FORCE_OFF_SHELF: {sku_key} ({gid}) 已被 16688 平台强制/审核下架，跳过自动上架与补卡")
+                items.append(base_item)
+                continue
+
+            if manual_delivery:
+                base_item["decision"] = "noop"
+                base_item["reason"] = "manual_delivery_mode"
+                warnings.append(f"MANUAL_DELIVERY_MODE: {sku_key} ({gid}) 当前为人工发货模式，跳过自动上下架、补卡与收卡")
                 items.append(base_item)
                 continue
 
@@ -309,11 +388,11 @@ def plan_smart_16688_actions(
                 items.append(base_item)
                 continue
 
-            if sku_hard_cap is not None:
+            if pool_hard_cap is not None:
                 if len(participating) <= 1:
-                    gid_hard_cap: Optional[int] = sku_hard_cap
-                    gid_comfort_cap: Optional[int] = sku_comfort_cap
-                elif total_participating_stock <= sku_hard_cap:
+                    gid_hard_cap: Optional[int] = pool_hard_cap
+                    gid_comfort_cap: Optional[int] = pool_comfort_cap
+                elif total_participating_stock <= pool_hard_cap:
                     gid_hard_cap = max(alloc_hard.get(gid, 0), shelf_stock)
                     gid_comfort_cap = max(alloc_comfort.get(gid, 0), shelf_stock)
                 else:
@@ -382,8 +461,8 @@ def plan_smart_16688_actions(
                         else min(rule["target_stock"], gid_comfort_cap)
                     )
                     needed = max(0, desired_stock - shelf_stock)
-                    if remaining_sku_restock_headroom is not None:
-                        needed = min(needed, remaining_sku_restock_headroom)
+                    if remaining_pool_restock_headroom is not None:
+                        needed = min(needed, remaining_pool_restock_headroom)
                     restock_count = min(rule["max_push"], needed)
                     if restock_count > 0:
                         base_item["actions"].append(
@@ -397,8 +476,8 @@ def plan_smart_16688_actions(
                         action_labels.append(f"restock(+{restock_count}->{shelf_stock + restock_count})")
                         reasons.append("below_or_at_min_stock")
                         post_stock = shelf_stock + restock_count
-                        if remaining_sku_restock_headroom is not None:
-                            remaining_sku_restock_headroom = max(0, remaining_sku_restock_headroom - restock_count)
+                        if remaining_pool_restock_headroom is not None:
+                            remaining_pool_restock_headroom = max(0, remaining_pool_restock_headroom - restock_count)
 
             if (
                 not post_on
@@ -874,7 +953,9 @@ try {
         const priceCny = priceMatch ? Number(priceMatch[1]) : null;
         const titleRaw = (tds[1]?.innerText || tds[0]?.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
         const title = titleRaw.find(s => !/^G\d{6,}$/.test(s)) || titleRaw[0] || "";
-        const forceOffShelf = /强制下架|违规下架|平台下架/.test(text);
+        const deliverTypeCell = (tds[4]?.innerText || "").replace(/\s+/g, " ").trim();
+        const manualDelivery = deliverTypeCell.includes("人工");
+        const forceOffShelf = /强制下架|违规下架|平台下架|警告下架|平台审核下架|审核下架|审核不通过|审核驳回|审核失败|待审核|审核中/.test(titleCellText + " " + text);
         rows.push({
           goods_no: gid,
           title: title.slice(0, 80),
@@ -883,6 +964,8 @@ try {
           sold,
           on_shelf: onShelf,
           is_docked: isDocked,
+          delivery_type: deliverTypeCell,
+          manual_delivery: manualDelivery,
           force_off_shelf: forceOffShelf,
         });
       }
@@ -1705,19 +1788,23 @@ def build_human_summary(
             else f"-/{item['max_cost_usd']:.2f}"
         )
         shelf_str = (
-            f"{'ON' if item['shelf_on'] else 'OFF'}:{item['shelf_stock']}"
+            f"{'ON' if item['shelf_on'] else 'OFF'}:{'人工' if item.get('manual_delivery') else item['shelf_stock']}"
             if item["shelf_found"]
             else "MISSING"
         )
         cap_str = (
             "unlim"
-            if item["shelf_found"] and not item["policy_blocked"] and item["upstream_status"] == "ok" and item["gid_hard_cap"] is None
+            if item["shelf_found"]
+            and not item["policy_blocked"]
+            and not item.get("manual_delivery")
+            and item["upstream_status"] == "ok"
+            and item["gid_hard_cap"] is None
             else (f"{item['gid_hard_cap']}/{item['gid_comfort_cap']}" if item["gid_hard_cap"] is not None else "-")
         )
         en_str = "Y" if item["enabled"] else ("BLK" if item["policy_blocked"] else "N")
         lines.append(
             f"{item['sku_key']:<26} {item['goods_no']:<10} {en_str:<3} {up_qty:<7} {up_price:<11} "
-            f"{item['external_unused'] + item['c16688_sold_unredeemed']:<4} {shelf_str:<11} "
+            f"{item.get('product_committed_outside_shelf', item['external_unused'] + item['c16688_sold_unredeemed']):<4} {shelf_str:<11} "
             f"{cap_str:<10} {item['decision']:<28} {item['reason']}"
         )
 

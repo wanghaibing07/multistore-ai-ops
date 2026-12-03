@@ -638,3 +638,137 @@ def test_plan_skips_platform_force_off_shelf_item():
     assert item["reason"] == "platform_force_off_shelf"
     assert item["actions"] == []
     assert any("PLATFORM_FORCE_OFF_SHELF" in w for w in plan["warnings"])
+
+
+def test_policy_block_and_audit_reject_patterns_and_sibling_exclusion():
+    assert ops.is_policy_blocked("16688平台强制下架(Gemini Ultra 20X成品号违规)")
+    assert ops.is_policy_blocked("16688平台审核下架，禁上架")
+    assert ops.is_policy_blocked("16688平台警告下架(掉订阅暂停上架)")
+
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 72.0, "G63442398")}
+    rules = [
+        _rule("ultra_exclusive_admin", "G63442398", min_stock=10, target_stock=30, max_push=25, enabled=True),
+        _rule("ultra_exclusive_admin", "G91219531", min_stock=10, target_stock=30, max_push=25, enabled=True),
+    ]
+    blocked_row = _shelf("G63442398", on_shelf=False, stock=28)
+    blocked_row["force_off_shelf"] = True
+    active_row = _shelf("G91219531", on_shelf=True, stock=10)
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ultra": {"available": 40, "price_usd": 68.42}},
+        ledger_by_sku={"ultra_exclusive_admin": {"external_unused": 5, "c16688_sold_unredeemed": 0}},
+        shelf_by_gid={"G63442398": blocked_row, "G91219531": active_row},
+        balance_usd=300.0,
+    )
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert by_gid["G63442398"]["reason"] == "platform_force_off_shelf"
+    assert by_gid["G91219531"]["gid_hard_cap"] == 32
+    assert by_gid["G91219531"]["gid_comfort_cap"] == 29
+    assert by_gid["G91219531"]["actions"] == [
+        {"type": "restock", "count": 19, "target_stock": 29, "before_stock": 10}
+    ]
+
+
+def test_plan_skips_manual_delivery_rows_without_restock_or_off_shelf():
+    sku_settings = {"gpt_plus_apple": _sku("gpt_plus_apple", "p-plus", 6.5, "G92514493")}
+    rules = [_rule("gpt_plus_apple", "G92514493", min_stock=5, target_stock=15, max_push=20, enabled=True)]
+    manual_row = _shelf("G92514493", on_shelf=True, stock=0)
+    manual_row["manual_delivery"] = True
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-plus": {"available": 50, "price_usd": 4.91}},
+        ledger_by_sku={"gpt_plus_apple": {"external_unused": 2, "c16688_unsold_by_gid": {"G92514493": 3}}},
+        shelf_by_gid={"G92514493": manual_row},
+        balance_usd=300.0,
+    )
+    item = plan["items"][0]
+    assert item["decision"] == "noop"
+    assert item["reason"] == "manual_delivery_mode"
+    assert item["actions"] == []
+    assert item["ledger_shelf_delta"] == 0
+    assert any("MANUAL_DELIVERY_MODE" in w for w in plan["warnings"])
+
+
+def test_shared_product_id_prevents_oversell_across_multiple_skus():
+    sku_settings = {
+        "gmail_ytb_trial": _sku("gmail_ytb_trial", "p-gmail-shared", 1.2, "G73725925"),
+        "gmail_new_recovery": _sku("gmail_new_recovery", "p-gmail-shared", 1.2, "G89861239"),
+    }
+    rules = [
+        _rule("gmail_ytb_trial", "G73725925", min_stock=3, target_stock=10, max_push=10, enabled=True),
+        _rule("gmail_new_recovery", "G89861239", min_stock=3, target_stock=10, max_push=15, enabled=True),
+    ]
+    ledger = {
+        "gmail_ytb_trial": {"external_unused": 10, "c16688_sold_unredeemed": 0},
+        "gmail_new_recovery": {"external_unused": 0, "c16688_sold_unredeemed": 0},
+    }
+    shelf = {
+        "G73725925": _shelf("G73725925", on_shelf=True, stock=0),
+        "G89861239": _shelf("G89861239", on_shelf=True, stock=15),
+    }
+
+    tight_plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-gmail-shared": {"available": 25, "price_usd": 0.96}},
+        ledger_by_sku=ledger,
+        shelf_by_gid=shelf,
+        balance_usd=300.0,
+    )
+    tight_by_gid = {item["goods_no"]: item for item in tight_plan["items"]}
+    assert tight_by_gid["G73725925"]["product_committed_outside_shelf"] == 10
+    assert tight_by_gid["G89861239"]["product_committed_outside_shelf"] == 10
+    assert tight_by_gid["G73725925"]["gid_comfort_cap"] == 5
+    assert tight_by_gid["G89861239"]["gid_comfort_cap"] == 6
+    assert tight_by_gid["G73725925"]["actions"] == []
+    assert tight_by_gid["G89861239"]["actions"] == [
+        {"type": "reclaim", "void_count": 9, "target_stock": 6, "before_stock": 15}
+    ]
+
+    filtered_plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-gmail-shared": {"available": 35, "price_usd": 0.96}},
+        ledger_by_sku=ledger,
+        shelf_by_gid=shelf,
+        balance_usd=300.0,
+        sku_filter={"gmail_ytb_trial"},
+    )
+    filtered_item = filtered_plan["items"][0]
+    assert filtered_item["product_committed_outside_shelf"] == 25
+    assert filtered_item["gid_comfort_cap"] == 5
+    assert filtered_item["actions"] == [
+        {"type": "restock", "count": 5, "target_stock": 5, "before_stock": 0}
+    ]
+
+    plenty_plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-gmail-shared": {"available": 91, "price_usd": 0.96}},
+        ledger_by_sku=ledger,
+        shelf_by_gid=shelf,
+        balance_usd=300.0,
+    )
+    plenty_by_gid = {item["goods_no"]: item for item in plenty_plan["items"]}
+    assert plenty_by_gid["G73725925"]["actions"] == [
+        {"type": "restock", "count": 10, "target_stock": 10, "before_stock": 0}
+    ]
+    assert plenty_by_gid["G89861239"]["actions"] == []
+
+
+def test_fetch_16688_shelf_template_checks_manual_delivery_and_audit_badges(tmp_path, monkeypatch):
+    captured: dict[str, str] = {}
+
+    def capture_mjs(workdir: Path, filename: str, js_code: str, timeout_sec: int = 180):
+        captured[filename] = js_code
+        return {"ok": True, "loggedIn": True, "goods": []}
+
+    monkeypatch.setattr(ops, "_run_ego_mjs", capture_mjs)
+    ops.fetch_16688_shelf(tmp_path)
+    js_code = captured["01-read-shelf.mjs"]
+    assert 'deliverTypeCell.includes("人工")' in js_code
+    assert "警告下架" in js_code
+    assert "审核不通过" in js_code
+    assert "manual_delivery: manualDelivery" in js_code
