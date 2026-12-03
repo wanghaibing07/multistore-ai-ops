@@ -582,9 +582,11 @@ def test_embedded_scripts_parse_and_browser_templates_safe(tmp_path, monkeypatch
     node_bin = shutil.which("node")
     for name, code in captured_js.items():
         assert "task.finish({ keep: [] })" in code, f"{name} missing cleanup"
+        assert "openTaskSpace(" in code, f"{name} missing auto-claim taskSpace helper"
+        assert "openTaskPage(task)" in code, f"{name} missing openTaskPage helper"
         if node_bin:
             js_path = tmp_path / name
-            js_path.write_text(code, encoding="utf-8")
+            js_path.write_text(code + "\n" + ops.EGO_OPEN_TASK_SPACE_JS, encoding="utf-8")
             proc = subprocess.run([node_bin, "--check", str(js_path)], capture_output=True, text=True)
             assert proc.returncode == 0, f"{name} JS syntax error: {proc.stderr}"
     assert "({ gid, hint })" in captured_js["restock-G81569337.mjs"]
@@ -601,3 +603,38 @@ def test_run_ego_mjs_parses_result_from_stderr(tmp_path, monkeypatch):
     monkeypatch.setattr(ops.subprocess, "run", lambda *args, **kwargs: DummyProc())
     parsed = ops._run_ego_mjs(tmp_path, "probe.mjs", "console.log('hi');")
     assert parsed == {"ok": True, "loggedIn": True}
+
+
+def test_run_ego_mjs_injects_open_task_space_helper(tmp_path, monkeypatch):
+    class DummyProc:
+        returncode = 0
+        stdout = b'__SMART_RESULT__:{"ok": true}\n'
+        stderr = b""
+
+    monkeypatch.setattr(ops.subprocess, "run", lambda *args, **kwargs: DummyProc())
+    parsed = ops._run_ego_mjs(tmp_path, "probe.mjs", 'const task = await openTaskSpace("smart-16688-read");')
+    assert parsed == {"ok": True}
+    written = (tmp_path / "probe.mjs").read_text(encoding="utf-8")
+    assert "async function openTaskSpace(name)" in written
+    assert "claimTaskSpace(Number(match[1]))" in written
+
+
+def test_plan_skips_platform_force_off_shelf_item():
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 72.0, "G63442398")}
+    rules = [_rule("ultra_exclusive_admin", "G63442398", min_stock=5, target_stock=15, max_push=20, enabled=True)]
+    ledger = {"ultra_exclusive_admin": {"external_unused": 10, "c16688_sold_unredeemed": 0}}
+    shelf_row = _shelf("G63442398", on_shelf=False, stock=28)
+    shelf_row["force_off_shelf"] = True
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ultra": {"available": 600, "price_usd": 68.42}},
+        ledger_by_sku=ledger,
+        shelf_by_gid={"G63442398": shelf_row},
+        balance_usd=300.0,
+    )
+    item = plan["items"][0]
+    assert item["decision"] == "noop"
+    assert item["reason"] == "platform_force_off_shelf"
+    assert item["actions"] == []
+    assert any("PLATFORM_FORCE_OFF_SHELF" in w for w in plan["warnings"])

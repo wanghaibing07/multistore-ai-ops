@@ -284,6 +284,13 @@ def plan_smart_16688_actions(
                 items.append(base_item)
                 continue
 
+            if shelf.get("force_off_shelf"):
+                base_item["decision"] = "noop"
+                base_item["reason"] = "platform_force_off_shelf"
+                warnings.append(f"PLATFORM_FORCE_OFF_SHELF: {sku_key} ({gid}) 已被 16688 平台强制下架，跳过自动上架与补卡")
+                items.append(base_item)
+                continue
+
             if upstream_status != "ok":
                 if shelf_on:
                     base_item["actions"].append({"type": "off_shelf", "reason": upstream_status})
@@ -772,10 +779,35 @@ def _file_url(path: Path) -> str:
     return "file://" + urllib.parse.quote(posix, safe="/:")
 
 
+EGO_OPEN_TASK_SPACE_JS = r"""
+async function openTaskSpace(name) {
+  try {
+    return await taskSpace(name);
+  } catch (err) {
+    const msg = String(err?.message || err || "");
+    const match = msg.match(/belongs to the user \(id (\d+)\)/i);
+    if (match && typeof claimTaskSpace === "function") {
+      await claimTaskSpace(Number(match[1]));
+      return await taskSpace(name);
+    }
+    throw err;
+  }
+}
+
+async function openTaskPage(task) {
+  if (typeof task.newPage === "function") {
+    return await task.newPage();
+  }
+  return task.page("p1");
+}
+"""
+
+
 def _run_ego_mjs(workdir: Path, filename: str, js_code: str, timeout_sec: int = 180) -> dict[str, Any]:
     workdir.mkdir(parents=True, exist_ok=True)
     script_path = workdir / filename
-    script_path.write_text(js_code, encoding="utf-8")
+    full_js = js_code + ("\n" + EGO_OPEN_TASK_SPACE_JS if "openTaskSpace(" in js_code else "")
+    script_path.write_text(full_js, encoding="utf-8")
     proc = subprocess.run(
         ["ego-browser", "nodejs", "-e", f"await import('{_file_url(script_path)}')"],
         stdout=subprocess.PIPE,
@@ -798,9 +830,9 @@ def _run_ego_mjs(workdir: Path, filename: str, js_code: str, timeout_sec: int = 
 def fetch_16688_shelf(workdir: Path) -> dict[str, Any]:
     js = r"""
 await (async () => {
-const task = await taskSpace("smart-16688-read");
+const task = await openTaskSpace("smart-16688-read");
 try {
-  const page = task.page("p1");
+  const page = await openTaskPage(task);
   await page.goto("https://www.16688.store/merchant/goods/list", { waitUntil: "domcontentloaded", timeout: 25000 });
   for (let i = 0; i < 20; i++) {
     await page.waitForTimeout(500);
@@ -842,6 +874,7 @@ try {
         const priceCny = priceMatch ? Number(priceMatch[1]) : null;
         const titleRaw = (tds[1]?.innerText || tds[0]?.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
         const title = titleRaw.find(s => !/^G\d{6,}$/.test(s)) || titleRaw[0] || "";
+        const forceOffShelf = /强制下架|违规下架|平台下架/.test(text);
         rows.push({
           goods_no: gid,
           title: title.slice(0, 80),
@@ -850,6 +883,7 @@ try {
           sold,
           on_shelf: onShelf,
           is_docked: isDocked,
+          force_off_shelf: forceOffShelf,
         });
       }
       const nextBtn = document.querySelector(".arco-pagination-item-next:not(.arco-pagination-item-disabled)");
@@ -890,9 +924,9 @@ def browser_toggle_shelf(workdir: Path, goods_no: str, target_on_shelf: bool) ->
 const GOODS_NO = {json.dumps(goods_no)};
 const TARGET_ON = {target_js};
 await (async () => {{
-const task = await taskSpace("smart-16688-shelf-" + GOODS_NO);
+const task = await openTaskSpace("smart-16688-shelf-" + GOODS_NO);
 try {{
-  const page = task.page("p1");
+  const page = await openTaskPage(task);
   async function findRowState() {{
     await page.goto("https://www.16688.store/merchant/goods/list", {{ waitUntil: "domcontentloaded", timeout: 25000 }});
     for (let i = 0; i < 20; i++) {{
@@ -998,9 +1032,9 @@ const WORKDIR = {json.dumps(workdir_posix)};
 const OUT_FILE = {json.dumps(out_posix)};
 
 await (async () => {{
-const task = await taskSpace("smart-16688-reclaim-" + GOODS_NO);
+const task = await openTaskSpace("smart-16688-reclaim-" + GOODS_NO);
 try {{
-  const page = task.page("p1");
+  const page = await openTaskPage(task);
   await page.goto("https://www.16688.store/merchant/goods/stock-secret/list?goods_no=" + GOODS_NO, {{
     waitUntil: "domcontentloaded",
     timeout: 25000,
@@ -1252,9 +1286,9 @@ const PAYLOAD_FILE = {json.dumps(payload_posix)};
 
 const batch = JSON.parse(await fs.readFile(PAYLOAD_FILE, "utf8"));
 await (async () => {{
-const task = await taskSpace("smart-16688-restock-" + GOODS_NO);
+const task = await openTaskSpace("smart-16688-restock-" + GOODS_NO);
 try {{
-  const page = task.page("p1");
+  const page = await openTaskPage(task);
   await page.goto("https://www.16688.store/merchant/goods/stock-secret/add?goods_no=" + GOODS_NO, {{
     waitUntil: "domcontentloaded",
     timeout: 25000,
