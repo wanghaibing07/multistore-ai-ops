@@ -62,7 +62,7 @@
 建议每日开盘前与晚间各执行一次只读巡检（也可通过仓库内置技能 `.agents/skills/sourcing-ops-check/SKILL.md` 引导执行）：
 
 - [ ] **服务与健康**：执行 `pwsh -File .\scripts\plan2-cloud.ps1 -Action status` 与 `-Action health`，确认 `plan2-redeem.service`、`caddy.service` 正常且无卡死的 `purchasing` 在途单。
-- [ ] **异常队列清零**：登录 Plan 2 后台「订单和保修」，逐条排查 `needs_manual_review`（重点区分 `LOW_BALANCE`、`UPSTREAM_EMPTY_DELIVERY`、超 24h 未完成与限价熔断）以及待人工确认的独享保修单（`warranty.status = submitted`）。
+- [ ] **异常队列清零**：登录 Plan 2 后台「订单」，逐条排查 `needs_manual_review`（重点区分 `LOW_BALANCE`、`UPSTREAM_EMPTY_DELIVERY`、超 24h 未完成与限价熔断）以及待人工确认的独享保修单（`warranty.status = submitted`）。
 - [ ] **上游余额与紧库存核对**：核对 Canboso 钱包余量是否高于告警阈值，检查热门/低库存 SKU 上游现货余量是否覆盖 16688 与阿奇索当前待售码数（防止超卖）。
 - [ ] **渠道抽佣与自动补卡巡检**：在 `/admin/automation` 查看阿奇索/16688 事件流是否有失败或 503 降级告警；定期抽查销售平台营销扣佣开关与活动费率，防止隐性抽佣侵蚀利润。
 - [ ] **当日切单与对账封口**：核对当日是否有人工走备用上游履约的订单，确认对应 Plan 2 原码已 `revoked` 且成本/上游退款已登记；定期导出对账 CSV 同步至根目录账本并执行一次云端在线备份（`plan2-cloud.ps1 -Action backup`）。

@@ -96,14 +96,6 @@ export interface PublicFulfillmentInfo {
   warranty_elapsed_minutes?: number | null;
 }
 
-export interface PublicPromoConfig {
-  public_shop_url: string;
-  public_support_wechat: string;
-  exclusive_promo_price_cny: number;
-  referral_reward_cny: number;
-  renewal_discount_cny: number;
-}
-
 export interface PublicCodeResponse {
   code: string;
   sku_key: SkuKey;
@@ -548,67 +540,6 @@ export interface AdminAgisoRestockResponse {
   total_pushed: number;
   errors: string[];
   items: AdminRestockResultItem[];
-}
-
-export type RetentionReminderKind = "renewal" | "upgrade";
-
-export interface AdminRetentionSummary {
-  exclusive_completed_count: number;
-  exclusive_due_soon_count: number;
-  shared_upgrade_count: number;
-  reminders_sent_count: number;
-}
-
-export interface AdminExclusiveRenewalItem {
-  code: string;
-  buyer_email: string;
-  buyer_email_masked: string;
-  channel: Channel;
-  goods_no: string | null;
-  completed_at: string;
-  expires_at: string;
-  days_remaining: number;
-  due_soon: boolean;
-  reminder_sent: boolean;
-  copy_text: string;
-}
-
-export interface AdminSharedUpgradeTargetItem {
-  latest_code: string;
-  buyer_email: string;
-  buyer_email_masked: string;
-  order_count: number;
-  channel: Channel;
-  last_completed_at: string;
-  reminder_sent: boolean;
-  copy_text: string;
-}
-
-export interface AdminRetentionCandidatesResponse {
-  execution_mode: string;
-  smtp_configured: boolean;
-  promo: PublicPromoConfig;
-  summary: AdminRetentionSummary;
-  exclusive_renewals: AdminExclusiveRenewalItem[];
-  shared_upgrade_targets: AdminSharedUpgradeTargetItem[];
-}
-
-export interface AdminSendRetentionReminderRequest {
-  code: string;
-  kind: RetentionReminderKind;
-  force?: boolean;
-}
-
-export interface AdminSendRetentionReminderResponse {
-  ok: boolean;
-  status: "sent" | "simulated" | "already_sent";
-  already_sent: boolean;
-  simulated: boolean;
-  code: string;
-  kind: RetentionReminderKind;
-  recipient: string;
-  subject: string;
-  message: string;
 }
 
 export interface AdminChannel16688StockItem {
