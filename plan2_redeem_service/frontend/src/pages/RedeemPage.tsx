@@ -1907,21 +1907,24 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             {isExclusive && record.status === "unused" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div>
-                  <h2 className="card-title">先领会员邮箱</h2>
+                  <h2 className="card-title">领取会员邮箱</h2>
                   <p className="card-subtitle">
-                    你自己当组长：先领会员邮箱，再用常用邮箱建家庭组把它拉进去，最后回来提交主邮箱登记独享套餐交付排队（免截图）。
+                    你自己当组长：先关闭付款资料并建好家庭组，再领会员邮箱拉它进组，最后回来填你自己的常用邮箱登记交付排队（免截图）。
                   </p>
                 </div>
 
                 <div className="exclusive-steps-card">
-                  <strong style={{ fontSize: 13.5 }}>3 步搞定</strong>
+                  <strong style={{ fontSize: 13.5 }}>4 步搞定</strong>
                   <ol className="guide-steps">
-                    <li>点下面领一个<strong>会员邮箱（商店邮箱）</strong>。</li>
                     <li>
-                      用你自己的<strong>常用邮箱</strong>建 Google 家庭组并拉它进组；对方同意后开通会员，<strong>还能再拉 4 个人</strong>。
+                      关闭你常用邮箱的 <strong>Google 付款资料</strong>（不关闭会导致会员邮箱无法进组）。
+                    </li>
+                    <li>用你自己的<strong>常用邮箱</strong>创建 <strong>Google 家庭组</strong>。</li>
+                    <li>
+                      点下面领一个<strong>会员邮箱（商店邮箱）</strong>，在家庭组里邀请它进组；对方同意后开通会员，<strong>还能再拉 4 个人</strong>。
                     </li>
                     <li>
-                      发完邀请回来提交<strong>你的常用主邮箱</strong>，系统自动登记独享套餐交付排队（免截图；一般{" "}
+                      发完邀请回来填<strong>你自己的常用邮箱</strong>，系统自动登记独享套餐交付排队（免截图；一般{" "}
                       <strong>3-7 小时，最晚 24 小时</strong>完成进组）。
                     </li>
                   </ol>
