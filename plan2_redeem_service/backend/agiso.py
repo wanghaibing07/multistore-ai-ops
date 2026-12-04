@@ -18,7 +18,6 @@ LEGACY_CODE_PREFIXES = frozenset(
         "U20S",
         "U20R",
         "U20E",
-        "U20M",
         "GPTA",
         "GPTG",
         "GPTP",
@@ -59,7 +58,7 @@ def compile_plan2_code_re(prefixes: Iterable[str]) -> re.Pattern[str]:
 
 
 PLAN2_CODE_RE = compile_plan2_code_re(LEGACY_CODE_PREFIXES | ACTIVE_CODE_PREFIXES)
-EXCLUSIVE_ADMIN_SKU_KEYS = frozenset({"ultra_exclusive_admin", "ultra_exclusive_admin_2m"})
+EXCLUSIVE_ADMIN_SKU_KEYS = frozenset({"ultra_exclusive_admin"})
 
 
 def is_exclusive_admin_sku(sku_key: Optional[str]) -> bool:
@@ -153,27 +152,6 @@ EXCLUSIVE_DELIVERY_GUIDE = (
     "【质保和退换说明】\n"
     "1. 千万别踢掉我们给的会员邮箱！踢掉就会立刻掉会员，而且没法保修。\n"
     "2. 质保 30 天（从领到邮箱那天开始算），如果不是你自己的原因掉会员，免费给你保修；领完邮箱后，不是商品本身问题不支持全额退款。\n"
-    "3. 如果是你自己的 Gmail 被封或登不上，没法保修。\n"
-    "4. 如果因为自己的号被封、登不上、12 个月换组限制，或不小心踢掉了我们给的会员邮箱导致用不了/掉会员，补救或换号要收 79.9 元手续费，而且不保证一定能恢复。"
-)
-
-EXCLUSIVE_2M_DELIVERY_GUIDE = (
-    "【先看这里】\n"
-    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领会员邮箱。\n"
-    "\n"
-    "【开通前先查这 3 件事】\n"
-    "1. 先关掉 Google 付款资料：https://payments.google.com/gp/w/home/settings\n"
-    "2. 先退出原来的 Google 家庭组：https://g.co/yourfamily\n"
-    "3. 准备一个你自己常用的稳定 Gmail 当组长，且这个号最近 12 个月里没加过、没退过、也没被重拉过其他家庭组（Google 规定每 12 个月只能换 1 次家庭组）。\n"
-    "\n"
-    "【3 步开通（很简单）】\n"
-    "1. 点上面的提货链接，立刻领到我们给的会员邮箱。\n"
-    "2. 用你自己的常用 Gmail 建一个 Google 家庭组，把这个会员邮箱拉进去；对方同意后你就开通 Ultra 会员了，自己还能再拉 4 个人一起用。\n"
-    "3. 发完邀请后，记得回到这个提货页填写你当组长的常用邮箱，系统会自动为你登记 2 个月（60 天）质保（免传截图；如果遇延迟一般 3-7 小时内处理，最晚 24 小时）。\n"
-    "\n"
-    "【质保和退换说明】\n"
-    "1. 千万别踢掉我们给的会员邮箱！踢掉就会立刻掉会员，而且没法保修。\n"
-    "2. 质保 2 个月（60 天，从领到邮箱那天开始算），含 30TB 空间与每月 25,000 Flow 积分（不含 YouTube Premium 及低优先无限生成额度）；非个人原因掉会员免费保修，领完邮箱后非商品问题不支持全额退款。\n"
     "3. 如果是你自己的 Gmail 被封或登不上，没法保修。\n"
     "4. 如果因为自己的号被封、登不上、12 个月换组限制，或不小心踢掉了我们给的会员邮箱导致用不了/掉会员，补救或换号要收 79.9 元手续费，而且不保证一定能恢复。"
 )
@@ -315,11 +293,6 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【独享整组·开通与质保须知】",
         "guide": EXCLUSIVE_DELIVERY_GUIDE,
     },
-    "ultra_exclusive_2m": {
-        "link_label": "点链接自助秒领会员邮箱：",
-        "section_title": "【独享整组（2个月）·开通与质保须知】",
-        "guide": EXCLUSIVE_2M_DELIVERY_GUIDE,
-    },
     "gpt_direct": {
         "link_label": "点链接自助提取账号信息：",
         "section_title": "【ChatGPT 成品号·自助提货与使用须知】",
@@ -382,7 +355,6 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "ultra_shared_slot_random": "google_ultra_slot_random",
     "ultra_exclusive_slot": "google_ultra_antigravity_slot",
     "ultra_exclusive_admin": "ultra_exclusive",
-    "ultra_exclusive_admin_2m": "ultra_exclusive_2m",
     "gpt_plus_apple": "gpt_direct",
     "gpt_plus_ggpay": "gpt_direct",
     "gpt_pro_100": "gpt_direct",
@@ -446,8 +418,6 @@ def resolve_agiso_guide_key(
         return "google_ultra_slot_random"
     if sku_key == "ultra_exclusive_slot":
         return "google_ultra_antigravity_slot"
-    if sku_key == "ultra_exclusive_admin_2m":
-        return "ultra_exclusive_2m"
     if sku_key == "ultra_exclusive_admin":
         return "ultra_exclusive"
     if product_type == "slot":

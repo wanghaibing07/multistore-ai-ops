@@ -38,7 +38,6 @@ import {
   formatElapsedMinutes,
   getChannelLabel,
   getSkuShortLabel,
-  isExclusiveUltra2mSku,
   type Tone,
 } from "../utils/format";
 import {
@@ -520,7 +519,6 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const isGoogleUltraSlot = flow === "google_ultra_slot";
   const isGenericSlot = flow === "generic_slot";
   const isExclusive = flow === "exclusive_admin";
-  const isExclusive2m = Boolean(record && isExclusiveUltra2mSku(record.sku_key));
   const isDirectAccount = flow === "direct_account";
   const isRandomCreditSlot = record?.sku_key === "ultra_shared_slot_random";
   const isAntigravityExclusiveSlot = record?.sku_key === "ultra_exclusive_slot";
@@ -1002,9 +1000,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           <strong>千万别把会员邮箱踢出家庭组</strong>，踢掉立刻掉会员且不保修。
         </li>
         <li>
-          <strong>{isExclusive2m ? "质保 2 个月（60 天）" : "质保 30 天"}</strong>（从领号起算
-          {isExclusive2m ? "，含 30TB 空间与每月 25,000 Flow 积分，不含 YouTube Premium 及低优先无限生成额度" : ""}
-          ），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
+          <strong>质保 30 天</strong>（从领号起算），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
         </li>
         <li>自己账号被封、登不上不保修。</li>
         <li>
@@ -1985,11 +1981,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckExclusiveRule(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已知晓使用与售后规则</strong>：独享整组含
-                      {isExclusive2m
-                        ? " 2 个月（60 天）质保与每月 25,000 Flow 积分（全组共享，不含 YouTube Premium 及低优先无限生成额度）"
-                        : " 25,000 Flow 积分（全组共享）"}
-                      ，别把会员邮箱踢出家庭组，发完邀请回来登记交付排队；领号后非商品问题不支持全额退款，个人原因换号或补救收{" "}
+                      <strong>已知晓使用与售后规则</strong>：独享整组含 25,000 Flow 积分（全组共享），别把会员邮箱踢出家庭组，发完邀请回来登记交付排队；领号后非商品问题不支持全额退款，个人原因换号或补救收{" "}
                       <strong>79.9 元</strong>（不保证一定恢复）。
                     </div>
                   </label>
@@ -2584,9 +2576,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         <strong>千万别把会员邮箱踢出家庭组</strong>，踢掉立刻掉会员且不保修。
                       </li>
                       <li>
-                        <strong>{isExclusive2m ? "质保 2 个月（60 天）" : "质保 30 天"}</strong>（从领号起算
-                        {isExclusive2m ? "，含 30TB 空间与每月 25,000 Flow 积分，不含 YouTube Premium 及低优先无限生成额度" : ""}
-                        ），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
+                        <strong>质保 30 天</strong>（从领号起算），非个人原因掉会员免费保修；领号后非商品问题不支持全额退款。
                       </li>
                       <li>自己账号被封、登不上不保修。</li>
                       <li>

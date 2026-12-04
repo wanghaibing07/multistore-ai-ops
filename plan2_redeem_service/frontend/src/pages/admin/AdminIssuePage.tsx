@@ -26,6 +26,17 @@ interface AdminIssuePageProps {
   onOpenCode: (code: string) => void;
 }
 
+const ISSUE_ALLOWED_SKU_KEYS = new Set<SkuKey>([
+  "ultra_shared_slot",
+  "ultra_shared_slot_random",
+  "ultra_exclusive_slot",
+  "ultra_exclusive_admin",
+  "gmail_ytb_trial",
+  "gmail_new_recovery",
+  "gmail_multi_trial",
+  "gmail_old_ytb_trial",
+]);
+
 function getSkuIssueHint(skuKey: SkuKey): string {
   return getSkuProfile(skuKey).adminIssueHint;
 }
@@ -38,10 +49,20 @@ export function AdminIssuePage({
   onOpenCode,
 }: AdminIssuePageProps) {
   const { pushToast } = useToast();
-  const skuOptions =
+  const rawSkuOptions =
     overview.skus.length > 0
       ? overview.skus.map((sku) => ({ value: sku.sku_key, label: sku.title }))
       : ALL_SKU_OPTIONS.map((item) => ({ value: item.value, label: item.label }));
+  const filteredSkuOptions = rawSkuOptions.filter((option) =>
+    ISSUE_ALLOWED_SKU_KEYS.has(option.value)
+  );
+  const skuOptions =
+    filteredSkuOptions.length > 0
+      ? filteredSkuOptions
+      : ALL_SKU_OPTIONS.filter((item) => ISSUE_ALLOWED_SKU_KEYS.has(item.value)).map((item) => ({
+          value: item.value,
+          label: item.label,
+        }));
 
   // Single issue state
   const [singleSku, setSingleSku] = useState<SkuKey>("ultra_shared_slot");
@@ -163,7 +184,7 @@ export function AdminIssuePage({
         <div>
           <h1 className="admin-page-title">发兑换码</h1>
           <p className="admin-page-sub">
-            支持席位邀请、独享整组、成品账号、邀请链接与 API / 积分兑换码等全部 23 款规格：支持淘宝、链动小铺单笔发码，以及 16688 / 链动小铺 / 淘宝批量制码上货，不提前占压货款。
+            当前仅保留 Google 家庭组（4 款）与 Gmail（4 款）共 8 款规格：支持淘宝、链动小铺单笔发码，以及 16688 / 链动小铺 / 淘宝批量制码上货，不提前占压货款。
           </p>
         </div>
       </header>

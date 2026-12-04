@@ -80,7 +80,7 @@ IN_STOCK_SQL = "status='unused' AND COALESCE(TRIM(external_order_id), '') = ''"
 NON_IN_STOCK_SQL = f"NOT ({IN_STOCK_SQL})"
 DISPATCHED_UNUSED_SQL = "status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''"
 PENDING_WARRANTY_ACK_SQL = (
-    "status='completed' AND sku_key IN ('ultra_exclusive_admin', 'ultra_exclusive_admin_2m') "
+    "status='completed' AND sku_key = 'ultra_exclusive_admin' "
     "AND warranty_json IS NOT NULL AND json_valid(warranty_json) = 1 "
     "AND json_extract(warranty_json, '$.status') = 'submitted'"
 )
@@ -140,19 +140,6 @@ SKUS = {
         "eta_text": "秒发会员邮箱；提交管理员邮箱登记质保后一般 3-7 小时内完成确认，最晚 24 小时",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "ultra_exclusive",
-    },
-    "ultra_exclusive_admin_2m": {
-        "title": "Google Ultra x20 独享整组（2个月管理员版）",
-        "code_prefix": "U20M",
-        "product_type": "account",
-        "fulfillment_flow": "exclusive_admin",
-        "delivery_format": "store_email",
-        "product_id": "6acc3a4a9c22979a68b4be08",
-        "reference_price_usd": 134.21,
-        "max_cost_usd": 142.0,
-        "eta_text": "秒发会员邮箱；提交管理员邮箱登记 60 天质保后一般 3-7 小时内完成确认，最晚 24 小时",
-        "retention_upgrade_eligible": False,
-        "agiso_guide_key": "ultra_exclusive_2m",
     },
     "gpt_plus_apple": {
         "title": "ChatGPT Plus 成品号（iOS直充·30天双保）",
@@ -2551,7 +2538,11 @@ class Service:
     def public_row(self, row: Optional[dict[str, Any]]) -> dict[str, Any]:
         if not row:
             return {}
-        sku = self.ledger.get_sku(row["sku_key"])
+        sku = (
+            self.ledger.get_sku(row["sku_key"])
+            or SKUS.get(row["sku_key"])
+            or {"sku_key": row["sku_key"], "title": row["sku_key"], "product_type": "account"}
+        )
         delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
         raw_warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else None
         if raw_warranty:
@@ -2688,7 +2679,12 @@ class Service:
         disputed_codes: Optional[set[str]] = None,
         resettable_codes: Optional[set[str]] = None,
     ) -> dict[str, Any]:
-        sku = (sku_map or {}).get(row["sku_key"]) or self.ledger.get_sku(row["sku_key"])
+        sku = (
+            (sku_map or {}).get(row["sku_key"])
+            or self.ledger.get_sku(row["sku_key"])
+            or SKUS.get(row["sku_key"])
+            or {"sku_key": row["sku_key"], "title": row["sku_key"], "product_type": "account"}
+        )
         elapsed = self._elapsed_minutes(row)
         warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else None
         delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
@@ -4118,7 +4114,7 @@ class Service:
             items.append(
                 {
                     "sku_key": sku_key,
-                    "sku_title": SKUS[sku_key]["title"],
+                    "sku_title": (SKUS.get(sku_key) or {}).get("title") or sku_key,
                     "cpc_id": cpc_id,
                     "enabled": rule["enabled"],
                     "min_stock": rule["min_stock"],
@@ -4672,7 +4668,7 @@ class Service:
             items.append(
                 {
                     "sku_key": sku_key,
-                    "sku_title": SKUS[sku_key]["title"],
+                    "sku_title": (SKUS.get(sku_key) or {}).get("title") or sku_key,
                     "goods_no": goods_no,
                     "enabled": rule["enabled"],
                     "min_stock": rule["min_stock"],
@@ -5099,7 +5095,7 @@ class Service:
     def _compute_exclusive_expiry(self, row: dict[str, Any], now_dt: datetime) -> tuple[str, str, int, datetime]:
         completed_raw = str(row.get("completed_at") or row.get("updated_at") or row.get("created_at") or "")
         completed_dt = self._parse_iso_datetime(completed_raw, now_dt.tzinfo) or now_dt
-        cycle_days = 60 if row.get("sku_key") == "ultra_exclusive_admin_2m" else 30
+        cycle_days = 30
         expires_dt = completed_dt + timedelta(days=cycle_days)
         days_remaining = int(math.ceil((expires_dt - now_dt).total_seconds() / 86400.0))
         completed_iso = completed_raw or completed_dt.isoformat(timespec="seconds")
@@ -5167,7 +5163,7 @@ class Service:
             if is_exclusive_admin_sku(sku_key):
                 exclusive_emails.add(email)
                 completed_at, expires_at, days_remaining, expires_dt = self._compute_exclusive_expiry(row, now_dt)
-                cycle_days = 60 if sku_key == "ultra_exclusive_admin_2m" else 30
+                cycle_days = 30
                 code = row["code"]
                 reminder_sent = f"retention:renewal:{code}" in sent_keys
                 item = {
@@ -5282,7 +5278,7 @@ class Service:
         now_dt = datetime.now(timezone.utc).astimezone()
         if kind == "renewal":
             _, expires_at, days_remaining, _ = self._compute_exclusive_expiry(row, now_dt)
-            cycle_days = 60 if row["sku_key"] == "ultra_exclusive_admin_2m" else 30
+            cycle_days = 30
             subject = "Google AI Ultra 20x 独享整组到期续费提醒与老客礼遇"
             copy_text = self._build_renewal_copy(normalized_code, days_remaining, expires_at, cycle_days=cycle_days)
             body = f"{copy_text}\n\n如暂不需要续费，直接忽略本邮件即可。祝您使用顺心！"

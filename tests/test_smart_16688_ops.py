@@ -184,10 +184,10 @@ def test_gpt_pro_100_within_cap_noop():
 
 
 def test_policy_blocked_never_relists_and_takes_off_shelf():
-    sku_settings = {"ultra_exclusive_admin_2m": _sku("ultra_exclusive_admin_2m", "p-u2m", 60.0, "G69632649")}
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-u20e", 72.0, "G69632649")}
     rules = [
         _rule(
-            "ultra_exclusive_admin_2m",
+            "ultra_exclusive_admin",
             "G69632649",
             min_stock=2,
             target_stock=5,
@@ -195,7 +195,7 @@ def test_policy_blocked_never_relists_and_takes_off_shelf():
             note="16688平台规则警告下架(禁新上Ultra整组/超30天质保)-仅保留淘宝/私域",
         )
     ]
-    upstream = {"p-u2m": {"available": 50, "price_usd": 45.0}}
+    upstream = {"p-u20e": {"available": 50, "price_usd": 67.5}}
 
     plan_on = ops.plan_smart_16688_actions(
         sku_settings=sku_settings,

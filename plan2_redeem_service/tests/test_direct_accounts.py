@@ -14,7 +14,6 @@ from backend.agiso import (
     CLAUDE_API_VIP2_DELIVERY_GUIDE,
     CLAUDE_API_VIP3_DELIVERY_GUIDE,
     DIRECT_ACCOUNT_DELIVERY_GUIDE,
-    EXCLUSIVE_2M_DELIVERY_GUIDE,
     EXCLUSIVE_DELIVERY_GUIDE,
     GMAIL_DIRECT_DELIVERY_GUIDE,
     GPT_BUSINESS_SLOT_DELIVERY_GUIDE,
@@ -387,17 +386,17 @@ def test_direct_account_colon_and_non_dict_delivery_and_replay_empty_error(compo
         assert replay.json()["error_code"] == "UPSTREAM_EMPTY_DELIVERY"
 
 
-def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
+def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
     app, _settings, canboso, _, _ = components
     canboso.balance = 500.0
     with TestClient(app) as client:
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 24
+        assert len(by_key) == 23
+        assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
-            "ultra_exclusive_admin_2m": ("U20M", "6acc3a4a9c22979a68b4be08", 142.0),
             "gmail_old_ytb_trial": ("GMLO", "6b0f7dfb035522f04bad5e08", 2.50),
             "capcut_pro_30d": ("CC30", "6b09c6c75141b688825cf975", 1.80),
         }
@@ -429,18 +428,18 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
         assert body_cc["warranty"] is None
         assert any(c["value"] == "capcut-pro-demo@example.com" for c in body_cc["delivery"]["credentials"])
 
-        # 2) Exclusive admin 2m lifecycle: deliver store email -> warranty submit -> pending_warranty_ack -> ack -> activated -> 60d retention
-        u2m_code = _issue(client, "ultra_exclusive_admin_2m")
-        r_u2m = client.post(f"/api/v1/public/codes/{u2m_code}/redeem", json={"preflight_confirmed": True})
-        assert r_u2m.status_code == 200, r_u2m.text
-        body_u2m = r_u2m.json()
-        assert body_u2m["status"] == "delivered_pending_warranty"
-        assert body_u2m["warranty"]["status"] == "pending"
-        assert body_u2m["delivery"]["account_text"] == "store-ultra@example.com"
+        # 2) Exclusive admin lifecycle: deliver store email -> warranty submit -> pending_warranty_ack -> ack -> activated -> 30d retention
+        u20e_code = _issue(client, "ultra_exclusive_admin")
+        r_u20e = client.post(f"/api/v1/public/codes/{u20e_code}/redeem", json={"preflight_confirmed": True})
+        assert r_u20e.status_code == 200, r_u20e.text
+        body_u20e = r_u20e.json()
+        assert body_u20e["status"] == "delivered_pending_warranty"
+        assert body_u20e["warranty"]["status"] == "pending"
+        assert body_u20e["delivery"]["account_text"] == "store-ultra@example.com"
 
         w_resp = client.post(
-            f"/api/v1/public/codes/{u2m_code}/warranty",
-            data={"admin_email": "owner2m@gmail.com", "admin_email_confirm": "owner2m@gmail.com"},
+            f"/api/v1/public/codes/{u20e_code}/warranty",
+            data={"admin_email": "owner30d@gmail.com", "admin_email_confirm": "owner30d@gmail.com"},
         )
         assert w_resp.status_code == 200, w_resp.text
         assert w_resp.json()["status"] == "completed"
@@ -449,59 +448,56 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
         ov_after_submit = client.get("/api/v1/admin/overview", headers=ADMIN).json()
         assert ov_after_submit["counts"]["pending_warranty_ack"] == 1
 
-        ack_resp = client.post(f"/api/v1/admin/codes/{u2m_code}/warranty-ack", headers=ADMIN, json={"note": "registered 2m"})
+        ack_resp = client.post(f"/api/v1/admin/codes/{u20e_code}/warranty-ack", headers=ADMIN, json={"note": "registered 30d"})
         assert ack_resp.status_code == 200, ack_resp.text
         assert ack_resp.json()["warranty"]["status"] == "registered_upstream"
 
         act_resp = client.post(
-            f"/api/v1/admin/codes/{u2m_code}/exclusive-activated",
+            f"/api/v1/admin/codes/{u20e_code}/exclusive-activated",
             headers=ADMIN,
             json={"activated": True, "note": "family active"},
         )
         assert act_resp.status_code == 200, act_resp.text
         assert act_resp.json()["warranty"]["activated_at"] is not None
-        pub_u2m = client.get(f"/api/v1/public/codes/{u2m_code}")
-        assert pub_u2m.status_code == 200
-        assert pub_u2m.json()["fulfillment"]["exclusive_activated_at"] is not None
+        pub_u20e = client.get(f"/api/v1/public/codes/{u20e_code}")
+        assert pub_u20e.status_code == 200
+        assert pub_u20e.json()["fulfillment"]["exclusive_activated_at"] is not None
 
-        # Backdate completed_at by 61 days to confirm 60-day cycle & expired copy
+        # Backdate completed_at to confirm 30-day cycle & expired copy
         with closing(app.state.ledger.connect()) as conn:
             conn.execute(
                 "UPDATE codes SET completed_at = '2026-09-01T00:00:00+00:00' WHERE code = ?",
-                (u2m_code,),
+                (u20e_code,),
             )
             conn.commit()
         ret = client.get("/api/v1/admin/retention/candidates", headers=ADMIN)
         assert ret.status_code == 200, ret.text
         renewals = {item["code"]: item for item in ret.json()["exclusive_renewals"]}
-        assert u2m_code in renewals
-        assert renewals[u2m_code]["expires_at"].startswith("2026-10-31")
-        assert "60 天使用周期已到期" in renewals[u2m_code]["copy_text"]
+        assert u20e_code in renewals
+        assert renewals[u20e_code]["expires_at"].startswith("2026-10-01")
+        assert "30 天使用周期已到期" in renewals[u20e_code]["copy_text"]
 
-        # 3) Agiso delivery guides distinguish 2m exclusive & mention CapCut
+        # 3) Agiso delivery guides cover exclusive admin & CapCut
         assert "CapCut Pro" in DIRECT_ACCOUNT_DELIVERY_GUIDE
-        msg_2m = format_delivery_message(
-            SKUS["ultra_exclusive_admin_2m"]["title"],
+        msg_exclusive = format_delivery_message(
+            SKUS["ultra_exclusive_admin"]["title"],
             "account",
-            u2m_code,
-            f"https://xiaomaoai.me/r/{u2m_code}",
-            sku_key="ultra_exclusive_admin_2m",
+            u20e_code,
+            f"https://xiaomaoai.me/r/{u20e_code}",
+            sku_key="ultra_exclusive_admin",
         )
-        assert "2 个月（60 天）" in msg_2m
-        assert "不含 YouTube Premium" in msg_2m
-        assert EXCLUSIVE_2M_DELIVERY_GUIDE in msg_2m
+        assert "质保 30 天" in msg_exclusive
+        assert EXCLUSIVE_DELIVERY_GUIDE in msg_exclusive
 
         mixed = format_trade_delivery_message(
             [
                 {"sku_key": "ultra_exclusive_admin", "code": "U20E-1111-2222"},
-                {"sku_key": "ultra_exclusive_admin_2m", "code": "U20M-3333-4444"},
                 {"sku_key": "capcut_pro_30d", "code": "CC30-5555-6666"},
             ],
             SKUS,
             "https://xiaomaoai.me",
         )
         assert "【独享整组·开通与质保须知】" in mixed
-        assert "【独享整组（2个月）·开通与质保须知】" in mixed
         assert "【CapCut Pro 成品号·自助提货与使用须知】" in mixed
         assert CAPCUT_DIRECT_DELIVERY_GUIDE in mixed
 
@@ -509,10 +505,11 @@ def test_three_expanded_skus_direct_and_exclusive_2m_lifecycle(components):
 def test_all_23_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 24
+    assert len(SKUS) == 23
+    assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 24
+    assert len(set(prefixes)) == 23
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 

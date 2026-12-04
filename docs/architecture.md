@@ -135,7 +135,7 @@ flowchart LR
 ### 部署与存储拓扑
 
 - **同源全栈**：后端为 FastAPI + Uvicorn 单进程（`--workers 1`），前端为 React 19 + TypeScript 5.8 + Vite 6.3 SPA，构建产物 `frontend/dist/` 随源码一并提交并由后端同源托管。
-- **12 个 SKU 与 3 类履约模式**：覆盖 2 个共享车位（`slot`）、2 个独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）及 8 个成品号直发（`direct_account`，含 ChatGPT Plus/Pro、Gmail 与 CapCut Pro；其中 `gpt_pro_100` 为 24h 异步配号），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
+- **23 个 SKU 与 4 类履约链路**：覆盖 Google 家庭组席位（`google_ultra_slot`）、通用席位（`generic_slot`）、独享整组（`ultra_exclusive_admin`）及多格式成品/链接/API/兑换券直发（`direct_account`），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
 - **SQLite WAL 数据模型（`backend/db.py`，共 8 张表）**：`sku_settings`、`codes`、`audit_events`、`batches`、`notification_keys`、`agiso_sku_mappings`、`agiso_deliveries`、`agiso_events`。
 - **生产托管**：云端固定运行于 `plan2-prod` 主机 `/opt/plan2_redeem_service`，由 `plan2-redeem.service`（监听 `127.0.0.1:8000`）与 `caddy.service` 反向代理提供 HTTPS，日常运维统一通过根目录 `scripts/plan2-cloud.ps1` 执行（`status`/`health`/`logs`/`backup`/`deploy`/`rollback`；发布与回滚前自动等待 `purchasing` 在途单排空，回滚仅恢复代码与 `frontend/dist` 而不覆盖生产数据库）。
 
@@ -169,7 +169,7 @@ flowchart LR
 
 ### 独享整组双通道 Telegram 保修报备（`backend/telegram_forwarder.py`）
 
-独享整组（`ultra_exclusive_admin` / `ultra_exclusive_admin_2m`）支持免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息：
+独享整组（`ultra_exclusive_admin`）支持免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息：
 
 - **通道一（`telethon`）**：基于 MTProto `StringSession` 直连发送，支持纯数字 `peerId` 或 `@username`。
 - **通道二（`PlaywrightTelegramWebForwarder`）**：基于持久化 Chromium Profile 操作 Telegram Web K，强制校验纯数字 `peerId` 防误发，配合 Profile 文件锁（`_profile_file_lock`）与 `systemd ProtectHome=true` 路径回退策略避免会话冲突。

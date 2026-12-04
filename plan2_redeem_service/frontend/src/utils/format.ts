@@ -26,11 +26,7 @@ export const ALL_SKU_OPTIONS: Array<{ value: SkuKey; label: string; shortLabel: 
 );
 
 export function isExclusiveUltraSku(skuKey: SkuKey | string | null | undefined): boolean {
-  return skuKey === "ultra_exclusive_admin" || skuKey === "ultra_exclusive_admin_2m";
-}
-
-export function isExclusiveUltra2mSku(skuKey: SkuKey | string | null | undefined): boolean {
-  return skuKey === "ultra_exclusive_admin_2m";
+  return skuKey === "ultra_exclusive_admin";
 }
 
 export function isGoogleUltraSlotSku(

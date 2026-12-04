@@ -406,7 +406,6 @@ class DryRunCanboso:
             "6aa13981fcf511ee841365b2": {"productId": "6aa13981fcf511ee841365b2", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
             "6b1103e116018071fe89a263": {"productId": "6b1103e116018071fe89a263", "name": "SLOT VEO3 Ultra x20 全额配额独用 – 1个月全保修", "productType": "slot", "price": {"amount": 49.38, "currency": "USD"}, "availability": {"available": None}},
             "6ae03419c0080f9e15f695a8": {"productId": "6ae03419c0080f9e15f695a8", "name": "Google AI Ultra exclusive admin", "productType": "account", "price": {"amount": 67.50, "currency": "USD"}, "availability": {"available": 50}},
-            "6acc3a4a9c22979a68b4be08": {"productId": "6acc3a4a9c22979a68b4be08", "name": "Google AI Ultra exclusive admin 2m", "productType": "account", "price": {"amount": 134.21, "currency": "USD"}, "availability": {"available": 34}},
             "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus Apple 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},
             "6ae0c5f5c0080f9e151d5c21": {"productId": "6ae0c5f5c0080f9e151d5c21", "name": "ChatGPT Plus GGPay 30d", "productType": "account", "price": {"amount": 4.94, "currency": "USD"}, "availability": {"available": 10}},
             "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
@@ -454,7 +453,7 @@ class DryRunCanboso:
                 self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
                 self.idempotent[key] = response
                 return response
-            if product_id in {"6ae03419c0080f9e15f695a8", "6acc3a4a9c22979a68b4be08"}:
+            if product_id == "6ae03419c0080f9e15f695a8":
                 delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
             elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21"}:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
