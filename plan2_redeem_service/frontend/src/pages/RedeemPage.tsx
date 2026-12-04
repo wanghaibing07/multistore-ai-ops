@@ -1940,11 +1940,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckFamily(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已备好建组用的常用邮箱</strong>，不在别的家庭组且 12 个月内没进出过家庭组（Google 规则：<strong>12 个月内仅能换 1 次家庭组</strong>；点{" "}
+                      <strong>我已经建好家庭组了</strong>（
                       <a href="https://g.co/yourfamily" target="_blank" rel="noreferrer">
                         g.co/yourfamily <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
-                      </a>{" "}
-                      检查并退旧组）。
+                      </a>
+                      ）
                     </div>
                   </label>
 
