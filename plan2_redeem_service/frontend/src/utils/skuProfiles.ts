@@ -134,60 +134,115 @@ const GENERIC_SLOT_POKE_LINES = [
 function makeGmailDirectConfig(opts: {
   subtitle: string;
   detailNotice: RichTextLine;
+  has2fa?: boolean;
+  formatText?: string;
   guideExtra?: RichTextLine;
 }): DirectAccountUiConfig {
+  const has2fa = Boolean(opts.has2fa);
+  const formatText =
+    opts.formatText ||
+    (has2fa ? "账号邮箱 | 登录密码 | 32 位 2FA 密钥（部分批次含辅助邮箱）" : "账号邮箱 | 登录密码");
+
+  const primaryCtas: SkuCtaLink[] = [
+    {
+      label: "去 Gmail 官方登录 (mail.google.com)",
+      url: "https://mail.google.com",
+      variant: "primary",
+    },
+    ...(has2fa
+      ? [
+          {
+            label: "打开 2FA 取码工具 (2fa.live)",
+            url: "https://2fa.live",
+            variant: "secondary" as const,
+          },
+        ]
+      : []),
+  ];
+
+  const securityOrderText = has2fa
+    ? "登出陌生设备 → 换辅助邮箱 → 用「更改身份验证器应用」换 2FA（勿先删旧或关闭）→ 绑手机 → 最后改密码"
+    : "登出陌生设备 → 绑定/换辅助邮箱 → 用「更改身份验证器应用」换或绑定 2FA（勿先删旧或关闭）→ 绑手机 → 最后改密码";
+
   return {
     unusedTitle: "确认提货获取 Gmail 账号",
     unusedSubtitle: opts.subtitle,
     noticeItems: [
       opts.detailNotice,
+      ...(has2fa
+        ? [
+            {
+              lead: "老号 2FA 与辅助邮箱验证：",
+              text: "本款 201X–202X 老号附带 32 位 2FA 密钥（部分批次含辅助邮箱）。若提示双重验证，请选「Google 身份验证器应用」并用 ",
+              linkLabel: "2fa.live",
+              linkUrl: "https://2fa.live",
+              tail: " 粘贴密钥取末 6 位数字（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
+            },
+          ]
+        : []),
       {
-        lead: "24 小时首登保修：",
-        text: "请务必在收到账号后 24 小时内完成首次登录并修改密码与安全设置，超时不再支持首登异常售后。",
+        lead: "先稳用 3–7 天再改安全项：",
+        text: "可选先去 ",
+        linkLabel: "gmailcheck.com",
+        linkUrl: "https://gmailcheck.com",
+        tail: `（仅输邮箱无需密码）验活，再在 24 小时内用固定地区干净网络（推荐浏览器无痕窗口）登录 mail.google.com。固定同一地区网络与设备稳用（单环境建议 ≤3 个号），满 3–7 天后再按顺序操作：${securityOrderText}。`,
       },
       {
-        lead: "请使用干净网络环境：",
-        text: "建议优先在常用设备通过官网 ",
-        linkLabel: "mail.google.com",
-        linkUrl: "https://mail.google.com",
-        tail: " 登录，登录成功后第一时间更改密码并绑定自己的恢复信息。",
+        lead: "24h 首登质保与风控区分：",
+        text: "24 小时内未登录前验活异常、首登密码错或停用，请立刻停手截屏并复制排查凭证找客服换新；首登成功即质保结束。登录或使用中遇扫码/手机验证/尝试过多等谷歌风控切勿连点，可换干净网络或用手机 Google App 相机（Lens）扫码处理。",
       },
     ],
-    checkboxText: "我已了解 24 小时首登保修规则，确认立即提货（一经出号不支持无理由退换）",
+    checkboxText:
+      "我已了解 24 小时首登质保与先稳用 3–7 天再改安全项规则，确认立即提货（一经出号不支持无理由退换）",
     submitLabel: "确认提货 · 立即获取账号",
     submittingLabel: "正在秒发出号，请稍等…",
-    submitCompletedToast: "提货成功，完整账号密码已在页面显示！",
+    submitCompletedToast: has2fa
+      ? "提货成功，账号密码与 2FA 密钥已在页面显示！"
+      : "提货成功，完整账号密码已在页面显示！",
     submitWaitingToast: "订单已受理，请稍候自动出号。",
     waitingTitle: "正在等待账号出货",
-    waitingFallbackEta: "现货秒发，一般数秒内自动显示账号密码。",
+    waitingFallbackEta: `现货秒发，一般数秒内自动显示（${formatText}）。`,
     waitingNote: "如果长时间未刷新，可以点下方按钮手动查一次最新状态。",
-    completedBannerTitle: "已出号，请及时登录并改密",
+    completedBannerTitle: "已出号，请 24h 内首登验号（先稳用再改密）",
     credentialsHeading: "你的专属账号信息",
     copyAllToast: "已复制全部账号信息",
-    credentialHint: "点击右侧按钮可逐项复制，建议截图或妥善保存本页信息。",
-    primaryCtas: [
-      {
-        label: "去 Gmail 官方登录 (mail.google.com)",
-        url: "https://mail.google.com",
-        variant: "primary",
-      },
-    ],
-    guideTitle: "接下来怎么登录？",
+    credentialHint: `交付格式：${formatText}。点击右侧按钮可逐项复制，建议截图或妥善保存本页信息。`,
+    primaryCtas,
+    guideTitle: "接下来怎么首登与稳用？",
     guideSteps: [
       {
-        text: "请优先前往 ",
+        lead: "可选先验活再首登：",
+        text: "可先去 ",
+        linkLabel: "gmailcheck.com",
+        linkUrl: "https://gmailcheck.com",
+        tail: "（仅输邮箱无需密码）验活，确认正常后再进入下一步登录。",
+      },
+      {
+        lead: "固定干净网络首登：",
+        text: "24 小时内用固定地区干净网络（推荐浏览器无痕窗口）打开 ",
         linkLabel: "mail.google.com",
         linkUrl: "https://mail.google.com",
-        tail: "，依次粘贴上方邮箱与登录密码完成登录。",
+        tail: "，依次粘贴上方账号邮箱与登录密码；如弹出「是否本人操作」请点「是的，是我」。",
       },
+      ...(has2fa
+        ? [
+            {
+              lead: "老号 2FA / 辅助邮箱验证：",
+              text: "若提示双重验证，请选「Google 身份验证器应用」并将上方 32 位 2FA 密钥粘贴到 ",
+              linkLabel: "2fa.live",
+              linkUrl: "https://2fa.live",
+              tail: " 取末 6 位数字（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
+            },
+          ]
+        : []),
       ...(opts.guideExtra ? [opts.guideExtra] : []),
       {
-        lead: "第一时间改密：",
-        text: "请在 24 小时内完成首次登录，并及时修改密码与安全设置。",
+        lead: "先稳用 3–7 天再改安全项：",
+        text: `固定同一地区网络与设备（单环境建议 ≤3 个号），满 3–7 天后再按顺序操作：${securityOrderText}。`,
       },
       {
-        lead: "24h 首登保修：",
-        text: "如首次登录提示密码错误或账号不可用，请在 24 小时内截图并复制下方信息联系客服核实。",
+        lead: "24h 首登质保与风控区分：",
+        text: "24 小时内未登录前验活异常、首登密码错或停用，请立刻停手截屏并复制下方排查凭证找客服换新；首登成功即质保结束；登录或使用中遇扫码/手机/尝试过多等谷歌风控切勿连点，可换干净网络或用手机 Google App 相机（Lens）扫码处理。",
       },
     ],
   };
@@ -878,7 +933,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     deliveryFormat: "email_pass",
     adminDeliveryModeTitle: "成品号秒发（账号密码）",
     adminIssueHint:
-      "Gmail 稳定号（含 YouTube 试用资格，24h 首登保），买家点击确认即可秒发邮箱与密码。",
+      "Gmail 稳定号（含 YouTube 试用资格，纯 邮箱|密码，24h 首登保），买家点击确认即可秒发邮箱与密码。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     buyerProcessingStatusLabel: "正在出号",
@@ -886,29 +941,30 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerCompletedStatusLabel: "已出号，直接登录",
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
-    stepperSteps: ["确认须知", "自动出号", "登录改密"],
+    stepperSteps: ["确认须知", "自动出号", "首登稳用"],
     chibiUnusedBubble: "点一下确认，马上秒发你的专属 Gmail 账号",
     chibiWaitingBubble: "正在为你自动提取 Gmail 账号信息，稍等几秒就好",
-    chibiCompletedBubble: "Gmail 账号出好啦，记得 24 小时内登录并改密哦",
+    chibiCompletedBubble: "Gmail 账号出好啦，24 小时内首登验号，先稳用 3–7 天再改安全项哦",
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 账号信息，一般数秒内完成…",
     courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
-      "正在自动提取 Gmail 账号信息，请稍候片刻",
-      "拿到账号后请在 24 小时内完成首次登录并修改密码",
+      "正在自动提取 Gmail 账号信息（邮箱|密码），请稍候片刻",
+      "拿到账号后请 24 小时内首登验号，先稳用 3–7 天再按序改安全项",
       "关掉页面也不会丢进度，随时回来都能看到",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",
     bloomSub: "已出号，正在为你展开 Gmail 登录信息…",
-    manualRefreshCompletedToast: "Gmail 账号已出货，请及时登录并修改密码！",
+    manualRefreshCompletedToast: "Gmail 账号已出货，请 24 小时内首登验号（先稳用再改密）！",
     directConfig: makeGmailDirectConfig({
-      subtitle: "现货秒发含 YouTube 试用资格的 Gmail 稳定号，24 小时首登保修。",
+      subtitle: "现货秒发含 YouTube 试用资格的 Gmail 稳定号（纯 邮箱|密码），24 小时首登保修。",
+      formatText: "账号邮箱 | 登录密码",
       detailNotice: {
         lead: "账号特点：",
-        text: "独立 Gmail 稳定号，含 YouTube 试用资格，提货后立即显示完整邮箱与密码。",
+        text: "独立 Gmail 稳定号，含 YouTube 试用资格；交付格式为纯 账号邮箱 | 登录密码（不含辅助邮箱与 2FA，稳用 3–7 天后自行绑定）。",
       },
     }),
   },
@@ -931,10 +987,10 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerCompletedStatusLabel: "已出号，直接登录",
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
-    stepperSteps: ["确认须知", "自动出号", "登录改密"],
+    stepperSteps: ["确认须知", "自动出号", "首登稳用"],
     chibiUnusedBubble: "手工精养 7-15 天·全设备可登，点确认立刻秒发",
     chibiWaitingBubble: "正在为你自动提取 Gmail 独立新号，稍等几秒就好",
-    chibiCompletedBubble: "Gmail 新号出好啦，记得 24 小时内首登并改密哦",
+    chibiCompletedBubble: "Gmail 新号出好啦，24 小时内首登验号，先稳用 3–7 天再改安全项哦",
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 独立新号，一般数秒内完成…",
@@ -942,22 +998,19 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 Gmail 独立新号（邮箱|密码），请稍候片刻",
-      "拿到账号后请在 24 小时内完成首次登录并修改密码",
+      "拿到账号后请 24 小时内首登验号，先稳用 3–7 天再按序改安全项",
       "关掉页面也不会丢进度，随时回来都能看到",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",
     bloomSub: "已出号，正在为你展开 Gmail 登录信息…",
-    manualRefreshCompletedToast: "Gmail 独立新号已出货，请及时登录并修改密码！",
+    manualRefreshCompletedToast: "Gmail 独立新号已出货，请 24 小时内首登验号（先稳用再改密）！",
     directConfig: makeGmailDirectConfig({
-      subtitle: "手工精养 7-15 天 · 全设备可登 · 格式 邮箱|密码 · 24h 首登保。",
+      subtitle: "手工精养 7-15 天 · 全设备可登 · 纯 账号邮箱 | 登录密码 · 24h 首登保。",
+      formatText: "账号邮箱 | 登录密码",
       detailNotice: {
         lead: "手工精养 7-15 天 · 全设备可登：",
-        text: "交付格式为 邮箱|密码，支持手机与电脑全设备直接登录，不含额外恢复邮箱字段。",
-      },
-      guideExtra: {
-        lead: "建议自行补全安全信息：",
-        text: "登录成功后，建议在 Google 账号安全设置中绑定你自己的辅助邮箱或手机号码。",
+        text: "交付格式为纯 账号邮箱 | 登录密码（不含辅助邮箱与 2FA，稳用 3–7 天后自行绑定），支持手机与电脑全设备直接登录。",
       },
     }),
   },
@@ -972,7 +1025,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     deliveryFormat: "email_pass",
     adminDeliveryModeTitle: "成品号秒发（账号密码）",
     adminIssueHint:
-      "Gmail 稳定号（多订阅试用资格，24h 首登保），买家点确认后秒发邮箱与密码。",
+      "Gmail 稳定号（无隐藏手机号·多订阅试用资格·纯 邮箱|密码·24h 首登保），买家点确认后秒发邮箱与密码。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     buyerProcessingStatusLabel: "正在出号",
@@ -980,29 +1033,30 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerCompletedStatusLabel: "已出号，直接登录",
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
-    stepperSteps: ["确认须知", "自动出号", "登录改密"],
-    chibiUnusedBubble: "点一下确认，马上秒发你的专属 Gmail 账号",
+    stepperSteps: ["确认须知", "自动出号", "首登稳用"],
+    chibiUnusedBubble: "无隐藏手机号·多平台试用，点确认马上秒发",
     chibiWaitingBubble: "正在为你自动提取 Gmail 账号信息，稍等几秒就好",
-    chibiCompletedBubble: "Gmail 账号出好啦，记得 24 小时内登录并改密哦",
+    chibiCompletedBubble: "Gmail 账号出好啦，24 小时内首登验号，先稳用 3–7 天再改安全项哦",
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 账号信息，一般数秒内完成…",
     courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
-      "正在自动提取 Gmail 账号信息，请稍候片刻",
-      "拿到账号后请在 24 小时内完成首次登录并修改密码",
+      "正在自动提取 Gmail 账号信息（邮箱|密码），请稍候片刻",
+      "拿到账号后请 24 小时内首登验号，先稳用 3–7 天再按序改安全项",
       "关掉页面也不会丢进度，随时回来都能看到",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",
     bloomSub: "已出号，正在为你展开 Gmail 登录信息…",
-    manualRefreshCompletedToast: "Gmail 账号已出货，请及时登录并修改密码！",
+    manualRefreshCompletedToast: "Gmail 账号已出货，请 24 小时内首登验号（先稳用再改密）！",
     directConfig: makeGmailDirectConfig({
-      subtitle: "现货秒发支持多订阅试用的 Gmail 稳定号，24 小时首登保修。",
+      subtitle: "现货秒发多平台订阅试用 Gmail 稳定号（无隐藏手机号 · 纯 邮箱|密码），24 小时首登保修。",
+      formatText: "账号邮箱 | 登录密码",
       detailNotice: {
-        lead: "账号特点：",
-        text: "独立 Gmail 稳定号，支持多平台订阅试用场景，提货后立即显示完整登录凭据。",
+        lead: "无隐藏手机号 · 多平台试用：",
+        text: "独立 Gmail 稳定号，无隐藏手机号、含多平台试用资格；交付格式为纯 账号邮箱 | 登录密码（不含辅助邮箱与 2FA，稳用 3–7 天后自行绑定）。",
       },
     }),
   },
@@ -1015,9 +1069,9 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "email_pass",
-    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminDeliveryModeTitle: "成品号秒发（账密 + 2FA）",
     adminIssueHint:
-      "Gmail 老号（201X-202X 年份，含 YouTube 试用，24h 首登保），买家点确认后秒发。",
+      "Gmail 老号（201X-202X 年份，含 YouTube 试用与 32 位 2FA 密钥，部分批次含辅助邮箱，24h 首登保），买家点确认后秒发。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     buyerProcessingStatusLabel: "正在出号",
@@ -1025,29 +1079,31 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerCompletedStatusLabel: "已出号，直接登录",
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
-    stepperSteps: ["确认须知", "自动出号", "登录改密"],
-    chibiUnusedBubble: "年份老号更稳定，点确认马上秒发账密",
-    chibiWaitingBubble: "正在为你自动提取 Gmail 老号，稍等几秒就好",
-    chibiCompletedBubble: "Gmail 老号出好啦，记得 24 小时内登录并改密哦",
+    stepperSteps: ["确认须知", "自动出号", "首登稳用"],
+    chibiUnusedBubble: "201X–202X 年份老号附带 2FA，点确认马上秒发",
+    chibiWaitingBubble: "正在为你自动提取 Gmail 老号与 2FA 密钥，稍等几秒就好",
+    chibiCompletedBubble: "Gmail 老号出好啦，24 小时内首登验号，先稳用 3–7 天再改安全项哦",
     courierNodes: ["核对兑换码", "自动出号", "提取账密"],
     courierValidatingCaption: "正在核对兑换码，马上安排出号…",
     courierPurchasingCaption: "正在自动提取 Gmail 老号信息，一般数秒内完成…",
     courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
     courierWaitingPill: "等待出号中",
     waitingTips: [
-      "正在自动提取 Gmail 老号信息，请稍候片刻",
-      "拿到账号后请在 24 小时内完成首次登录并修改密码",
+      "正在自动提取 Gmail 老号信息（含 2FA 密钥），请稍候片刻",
+      "拿到账号后请 24 小时内首登验号，先稳用 3–7 天再按序改安全项",
       "关掉页面也不会丢进度，随时回来都能看到",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",
     bloomSub: "已出号，正在为你展开 Gmail 老号登录信息…",
-    manualRefreshCompletedToast: "Gmail 老号已出货，请及时登录并修改密码！",
+    manualRefreshCompletedToast: "Gmail 老号已出货，请 24 小时内首登验号（先稳用再改密）！",
     directConfig: makeGmailDirectConfig({
-      subtitle: "现货秒发 201X-202X 年份 Gmail 老号（含 YouTube 试用），24 小时首登保修。",
+      has2fa: true,
+      formatText: "账号邮箱 | 登录密码 | 32 位 2FA 密钥（部分批次含辅助邮箱）",
+      subtitle: "现货秒发 201X–202X 年份 Gmail 老号（含 YouTube 试用与 2FA 密钥），24 小时首登保修。",
       detailNotice: {
         lead: "老号特点：",
-        text: "201X-202X 年份注册老号，权重更稳、含 YouTube 试用资格，提货后立即显示账密。",
+        text: "201X–202X 年份注册老号，权重更稳、含 YouTube 试用资格，附带 32 位 2FA 密钥（部分批次含辅助邮箱）。",
       },
     }),
   },

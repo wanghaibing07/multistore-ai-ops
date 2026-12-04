@@ -248,7 +248,7 @@ SKUS = {
         "reference_price_usd": 1.91,
         "max_cost_usd": 2.50,
         "goods_no": "G90854840",
-        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "eta_text": "现货秒发，一般数秒内自动显示邮箱、密码与 2FA 密钥（部分批次含辅助邮箱）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gmail_direct",
     },
@@ -414,6 +414,7 @@ PLAN2_CODE_RE = sync_sku_registry(SKUS)
 
 _DELIVERY_URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 _DELIVERY_KV_RE = re.compile(r"^\s*([A-Za-z0-9_\u4e00-\u9fff /().-]{1,36}?)\s*[:：]\s*(.+?)\s*$")
+_TOTP_SECRET_RE = re.compile(r"^[A-Za-z2-7]+={0,6}$")
 _TOP_LEVEL_DELIVERY_KEYS = (
     "url",
     "link",
@@ -1945,6 +1946,33 @@ class Service:
         return bool(_DELIVERY_URL_RE.match((value or "").strip()))
 
     @staticmethod
+    def _looks_like_totp_secret(value: str) -> bool:
+        raw = (value or "").strip()
+        if not raw or "@" in raw or "://" in raw:
+            return False
+        tokens = raw.split()
+        if len(tokens) > 1:
+            if len(tokens) < 4:
+                return False
+            if any(len(tok) != 4 for tok in tokens[:-1]):
+                return False
+            if len(tokens[-1]) not in (2, 4):
+                return False
+        compact = "".join(tokens)
+        if not (16 <= len(compact) <= 64):
+            return False
+        if not _TOTP_SECRET_RE.fullmatch(compact):
+            return False
+        body = compact.rstrip("=")
+        if len(body) < 16 or body.isdigit():
+            return False
+        if not (body.isupper() or body.islower()):
+            return False
+        if body.islower() and not any(ch in "234567" for ch in body):
+            return False
+        return True
+
+    @staticmethod
     def _parse_key_value_token(token: str) -> Optional[tuple[str, str]]:
         cleaned = (token or "").strip()
         if not cleaned or _DELIVERY_URL_RE.match(cleaned):
@@ -1972,7 +2000,9 @@ class Service:
         cleaned_line = (line or "").strip()
         if not cleaned_line:
             return "", []
-        if "----" in cleaned_line:
+        if "\t" in cleaned_line:
+            parts = [part.strip() for part in cleaned_line.split("\t") if part.strip()]
+        elif "----" in cleaned_line:
             parts = [part.strip() for part in cleaned_line.split("----") if part.strip()]
         elif "|" in cleaned_line:
             parts = [part.strip() for part in cleaned_line.split("|") if part.strip()]
@@ -2149,6 +2179,9 @@ class Service:
                 has_recovery = True
             elif is_gpt and not has_two_factor:
                 creds.append({"label": f"{prefix}2FA 密钥 / 附加信息", "value": extra})
+                has_two_factor = True
+            elif not is_gpt and not has_two_factor and cls._looks_like_totp_secret(extra):
+                creds.append({"label": f"{prefix}2FA 密钥", "value": extra})
                 has_two_factor = True
             else:
                 creds.append({"label": f"{prefix}附加信息", "value": extra})
@@ -2352,6 +2385,7 @@ class Service:
                     and (
                         "|" in user
                         or "----" in user
+                        or "\t" in user
                         or (":" in user and "://" not in user and "@" in user.split(":", 1)[0] and " " not in user.split(":", 1)[0])
                     )
                 )
@@ -2400,7 +2434,10 @@ class Service:
                 if verify_email:
                     credentials.append({"label": f"{prefix}辅助邮箱", "value": verify_email})
                 if other_info:
-                    credentials.append({"label": f"{prefix}{other_label}", "value": other_info})
+                    if not is_gpt and delivery_format == "email_pass" and self._looks_like_totp_secret(other_info):
+                        credentials.append({"label": f"{prefix}2FA 密钥", "value": other_info})
+                    else:
+                        credentials.append({"label": f"{prefix}{other_label}", "value": other_info})
                 if expiry_text:
                     credentials.append({"label": f"{prefix}有效期", "value": expiry_text})
                 for extra_key, extra_val in extras:

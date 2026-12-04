@@ -288,8 +288,15 @@ def test_agiso_delivery_message_distinguishes_direct_account_from_exclusive():
     )
     assert "点链接自助提取账号信息：" in direct_msg
     assert GPT_DIRECT_DELIVERY_GUIDE in direct_msg
-    assert "24 小时～7 天" in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "3–7 天" in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "gmailcheck.com" in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "mail.google.com" in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "最后改密码" in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "首登成功即质保结束" in GMAIL_DIRECT_DELIVERY_GUIDE
     assert "及时修改密码" not in GMAIL_DIRECT_DELIVERY_GUIDE
+    assert "第一时间改密" not in GMAIL_DIRECT_DELIVERY_GUIDE
+    for bad_word in ("防呆", "防扯皮", "违者", "严禁", "节点", "梯子", "VPN", "代理", "接码", "ZeroAI"):
+        assert bad_word not in GMAIL_DIRECT_DELIVERY_GUIDE
     assert "24 小时～7 天" in DIRECT_ACCOUNT_DELIVERY_GUIDE
     assert EXCLUSIVE_DELIVERY_GUIDE not in direct_msg
 
@@ -769,3 +776,105 @@ def test_ultra_exclusive_slot_catalog_isolation_and_flow(components):
         candidates = candidates_resp.json()
         assert code not in {item["code"] for item in candidates["exclusive_renewals"]}
         assert code not in {item["latest_code"] for item in candidates["shared_upgrade_targets"]}
+
+
+def test_gmail_credential_parsing_tab_space_2fa_and_plain_pipe(components):
+    app, _, _, _, _ = components
+    svc = app.state.service
+
+    # 1) Tab-delimited 4-part Gmail old account (string entry)
+    tab_line = "old-buyer@gmail.com\tOldPass!88\trecovery@bareed.ws\tMFRGGZDFMZTWQ2LKMFRGGZDFMZTWQ2LK"
+    tab_parsed = svc._safe_delivery({"accounts": [tab_line]}, sku_key="gmail_old_ytb_trial")
+    assert tab_parsed["account_text"] == "old-buyer@gmail.com"
+    assert tab_parsed["credentials"] == [
+        {"label": "账号邮箱", "value": "old-buyer@gmail.com"},
+        {"label": "登录密码", "value": "OldPass!88"},
+        {"label": "辅助邮箱", "value": "recovery@bareed.ws"},
+        {"label": "2FA 密钥", "value": "MFRGGZDFMZTWQ2LKMFRGGZDFMZTWQ2LK"},
+    ]
+
+    # 1b) Tab-delimited line whose password contains '|' or '----' must split on tab first
+    tab_pipe_line = "old-pipepass@gmail.com\tPass|123----X\trec@bareed.ws\tMFRGGZDFMZTWQ2LKMFRGGZDFMZTWQ2LK"
+    tab_pipe_parsed = svc._safe_delivery({"accounts": [tab_pipe_line]}, sku_key="gmail_old_ytb_trial")
+    assert tab_pipe_parsed["account_text"] == "old-pipepass@gmail.com"
+    assert tab_pipe_parsed["credentials"] == [
+        {"label": "账号邮箱", "value": "old-pipepass@gmail.com"},
+        {"label": "登录密码", "value": "Pass|123----X"},
+        {"label": "辅助邮箱", "value": "rec@bareed.ws"},
+        {"label": "2FA 密钥", "value": "MFRGGZDFMZTWQ2LKMFRGGZDFMZTWQ2LK"},
+    ]
+
+    # 2) Tab-delimited 4-part inside dict user field with empty password
+    tab_dict_parsed = svc._safe_delivery(
+        {"accounts": [{"user": tab_line, "password": ""}]},
+        sku_key="gmail_old_ytb_trial",
+    )
+    assert tab_dict_parsed["account_text"] == "old-buyer@gmail.com"
+    assert tab_dict_parsed["credentials"] == tab_parsed["credentials"]
+
+    # 3) Pipe-delimited 3-part Gmail old account with space-grouped 32-char Base32 TOTP secret
+    spaced_secret = "AAAA BBBB CCCC DDDD EEEE FFFF GGGG HHHH"
+    pipe_2fa = svc._safe_delivery(
+        {"accounts": [f"old-pipe@gmail.com|PipePass!99|{spaced_secret}"]},
+        sku_key="gmail_old_ytb_trial",
+    )
+    assert pipe_2fa["account_text"] == "old-pipe@gmail.com"
+    assert pipe_2fa["credentials"] == [
+        {"label": "账号邮箱", "value": "old-pipe@gmail.com"},
+        {"label": "登录密码", "value": "PipePass!99"},
+        {"label": "2FA 密钥", "value": spaced_secret},
+    ]
+
+    # 4) Pure email|pass Gmail accounts (no recovery email, no 2FA)
+    for sku_key in ("gmail_ytb_trial", "gmail_new_recovery", "gmail_multi_trial"):
+        plain = svc._safe_delivery({"accounts": ["plain@gmail.com|PlainPass!12"]}, sku_key=sku_key)
+        assert plain["account_text"] == "plain@gmail.com"
+        assert plain["credentials"] == [
+            {"label": "账号邮箱", "value": "plain@gmail.com"},
+            {"label": "登录密码", "value": "PlainPass!12"},
+        ]
+
+    # 5) Non-TOTP extras (pure digits, URL, short note) remain labeled as 附加信息
+    non_totp = svc._safe_delivery(
+        {"accounts": ["note@gmail.com|Pass!12|2345672345672345|https://mail.google.com|2019老号"]},
+        sku_key="gmail_old_ytb_trial",
+    )
+    assert non_totp["credentials"] == [
+        {"label": "账号邮箱", "value": "note@gmail.com"},
+        {"label": "登录密码", "value": "Pass!12"},
+        {"label": "附加信息", "value": "2345672345672345"},
+        {"label": "附加信息", "value": "https://mail.google.com"},
+        {"label": "附加信息", "value": "2019老号"},
+    ]
+
+    # 5b) English phrases / notes on non-GPT email_pass SKUs (e.g. CapCut) must NOT be mislabeled as 2FA
+    capcut_note = svc._safe_delivery(
+        {"accounts": ["cap@gmail.com|Pass!123|YouTube Premium Trial"]},
+        sku_key="capcut_pro_30d",
+    )
+    assert capcut_note["credentials"] == [
+        {"label": "账号邮箱", "value": "cap@gmail.com"},
+        {"label": "登录密码", "value": "Pass!123"},
+        {"label": "附加信息", "value": "YouTube Premium Trial"},
+    ]
+
+    # 6) Direct _looks_like_totp_secret checks
+    assert svc._looks_like_totp_secret("AAAA BBBB CCCC DDDD EEEE FFFF GGGG HHHH") is True
+    assert svc._looks_like_totp_secret("JBSWY3DPEHPK3PXP") is True
+    assert svc._looks_like_totp_secret("JBSWY3DPEHPK3PXP====") is True
+    assert svc._looks_like_totp_secret("mfrggzdfmztwq2lkmfrggzdfmztwq2lk") is True
+    assert svc._looks_like_totp_secret("jbsw y3dp ehpk 3pxp") is True
+    assert svc._looks_like_totp_secret("2345672345672345") is False
+    assert svc._looks_like_totp_secret("recovery@bareed.ws") is False
+    assert svc._looks_like_totp_secret("https://2fa.live/abcdef123456") is False
+    assert svc._looks_like_totp_secret("SHORTKEY") is False
+    assert svc._looks_like_totp_secret("A" * 65) is False
+    assert svc._looks_like_totp_secret("ABCDEFGHIJ======") is False
+    assert svc._looks_like_totp_secret("YouTube Premium Trial") is False
+    assert svc._looks_like_totp_secret("Manual account no phone") is False
+    assert svc._looks_like_totp_secret("manual account no phone") is False
+    assert svc._looks_like_totp_secret("CapCut Pro Personal") is False
+    assert svc._looks_like_totp_secret("StrongPass234567") is False
+    assert svc._looks_like_totp_secret("AbCdEfGh2345JkLm") is False
+    assert svc._looks_like_totp_secret("capcutpropersonal") is False
+    assert svc._looks_like_totp_secret("four word test code") is False
