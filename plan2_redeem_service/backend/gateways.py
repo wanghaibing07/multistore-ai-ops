@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import threading
@@ -18,6 +20,125 @@ from . import agiso as _agiso
 logger = logging.getLogger(__name__)
 TRANSIENT_HTTP_STATUSES = {500, 502, 503, 504}
 _KEY_PARAM_RE = re.compile(r"(key=)[^&\s\"']+", re.IGNORECASE)
+CANBOSO_RATE_LIMIT_WINDOW_SECONDS = 61.0
+CANBOSO_GLOBAL_QUOTA_PER_WINDOW = 48
+CANBOSO_ENDPOINT_QUOTAS_PER_WINDOW: dict[str, int] = {
+    "products": 22,
+    "balance": 22,
+    "orders": 22,
+    "purchase": 48,
+}
+CANBOSO_PENALTY_FALLBACK_SECONDS: dict[int, int] = {
+    0: 12,
+    1: 60,
+    2: 300,
+    3: 900,
+    4: 3600,
+    5: 21600,
+}
+_RETRY_SECONDS_RE = re.compile(r"(\d+)\s*(?:giây|giay|seconds?|secs?)\b", re.IGNORECASE)
+
+
+def _header_get(headers: Any, name: str) -> Optional[str]:
+    if not headers:
+        return None
+    direct = headers.get(name)
+    if direct is not None:
+        return str(direct)
+    target = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == target and value is not None:
+            return str(value)
+    return None
+
+
+def _parse_positive_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _parse_non_negative_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _canboso_endpoint_bucket(path: str) -> str:
+    normalized = (path or "").split("?", 1)[0].rstrip("/").lower()
+    if normalized.endswith("/products"):
+        return "products"
+    if normalized.endswith("/balance"):
+        return "balance"
+    if normalized.endswith("/orders"):
+        return "orders"
+    if normalized.endswith("/purchase"):
+        return "purchase"
+    return "other"
+
+
+def _canboso_cooldown_key(scope: str, penalty_level: Optional[int], retry_after: int) -> str:
+    if (penalty_level is not None and penalty_level >= 1) or retry_after > 15:
+        return "*"
+    normalized = (scope or "").strip().lower()
+    scope_map = {
+        "products_buyer": "products",
+        "balance_buyer": "balance",
+        "orders_buyer": "orders",
+        "purchase_buyer": "purchase",
+    }
+    return scope_map.get(normalized, "*")
+
+
+def _parse_canboso_429(response: Any) -> tuple[int, str, Optional[int]]:
+    headers = getattr(response, "headers", None)
+    header_retry = _parse_positive_int(_header_get(headers, "Retry-After"))
+    header_scope = (_header_get(headers, "X-RateLimit-Scope") or "").strip()
+    header_level = _parse_non_negative_int(_header_get(headers, "X-RateLimit-Penalty-Level"))
+    header_reset = _parse_positive_int(_header_get(headers, "X-RateLimit-Reset"))
+
+    body_retry: Optional[int] = None
+    body_scope = ""
+    body_level: Optional[int] = None
+    body_message = ""
+    try:
+        payload = response.json()
+        if isinstance(payload, dict):
+            rate_limit = payload.get("rateLimit")
+            if isinstance(rate_limit, dict):
+                body_retry = _parse_positive_int(rate_limit.get("retryAfter"))
+                body_scope = str(rate_limit.get("scope") or "").strip()
+                body_level = _parse_non_negative_int(rate_limit.get("penaltyLevel"))
+            body_message = str(payload.get("message") or payload.get("error") or "")
+    except Exception:
+        body_message = str(getattr(response, "text", "") or "")
+
+    scope = header_scope or body_scope
+    penalty_level = header_level if header_level is not None else body_level
+
+    explicit_retries = [value for value in (header_retry, body_retry) if value is not None]
+    if explicit_retries:
+        retry_after = max(explicit_retries)
+    elif header_reset is not None and header_reset > int(time.time()):
+        retry_after = max(1, int(math.ceil(header_reset - time.time())))
+    else:
+        matched = _RETRY_SECONDS_RE.search(body_message or str(getattr(response, "text", "") or ""))
+        parsed_from_text = _parse_positive_int(matched.group(1)) if matched else None
+        if parsed_from_text is not None:
+            retry_after = parsed_from_text
+        elif penalty_level is not None:
+            retry_after = CANBOSO_PENALTY_FALLBACK_SECONDS.get(min(penalty_level, 5), 21600)
+        else:
+            retry_after = 12
+    return retry_after, scope, penalty_level
 
 
 def _sanitize_error_text(text: str, secret: str = "", *extra_secrets: str) -> str:
@@ -68,18 +189,128 @@ class CanbosoClient:
         timeout: float = 25.0,
         products_cache_ttl_seconds: float = 60.0,
         max_get_retries: int = 2,
+        rate_limit_window_seconds: float = CANBOSO_RATE_LIMIT_WINDOW_SECONDS,
+        global_quota_per_window: int = CANBOSO_GLOBAL_QUOTA_PER_WINDOW,
+        endpoint_quotas_per_window: Optional[dict[str, int]] = None,
+        max_inline_429_wait_seconds: int = 15,
+        max_rate_limit_wait_seconds: float = 15.0,
     ):
         self.base_url, self.api_secret, self.timeout = base_url.rstrip("/"), api_secret, timeout
         self.products_cache_ttl_seconds = max(0.0, float(products_cache_ttl_seconds))
         self.max_get_retries = max(0, int(max_get_retries))
+        self.rate_limit_window_seconds = max(1.0, float(rate_limit_window_seconds))
+        self.global_quota_per_window = max(0, int(global_quota_per_window))
+        quotas = dict(CANBOSO_ENDPOINT_QUOTAS_PER_WINDOW)
+        if endpoint_quotas_per_window is not None:
+            quotas.update(endpoint_quotas_per_window)
+        self.endpoint_quotas_per_window = quotas
+        self.max_inline_429_wait_seconds = max(0, int(max_inline_429_wait_seconds))
+        self.max_rate_limit_wait_seconds = max(0.0, float(max_rate_limit_wait_seconds))
         self._products_cache: Optional[tuple[float, dict[str, Any]]] = None
         self._products_lock = threading.Lock()
+        self._rate_limit_lock = threading.Lock()
+        self._global_timestamps: deque[float] = deque()
+        self._endpoint_timestamps: dict[str, deque[float]] = {}
+        self._cooldown_until: dict[str, float] = {}
+        self._timeout_count = 0
 
-    def _request(self, method: str, path: str, _retry_429: bool = True, **kwargs: Any) -> dict[str, Any]:
+    @property
+    def timeout_count(self) -> int:
+        with self._rate_limit_lock:
+            return self._timeout_count
+
+    def cooldown_remaining(self, endpoint: Optional[str] = None) -> float:
+        now = time.monotonic()
+        with self._rate_limit_lock:
+            deadlines = [self._cooldown_until.get("*", 0.0)]
+            if endpoint:
+                deadlines.append(self._cooldown_until.get(endpoint, 0.0))
+            else:
+                deadlines.extend(self._cooldown_until.values())
+            remaining = max(deadlines, default=0.0) - now
+            return remaining if remaining > 0 else 0.0
+
+    def _record_cooldown(self, key: str, seconds: float) -> float:
+        if seconds <= 0:
+            return 0.0
+        deadline = time.monotonic() + float(seconds)
+        with self._rate_limit_lock:
+            current = self._cooldown_until.get(key, 0.0)
+            if deadline > current:
+                self._cooldown_until[key] = deadline
+            return self._cooldown_until[key]
+
+    def _check_cooldown(self, bucket: str, bypass_until: Optional[tuple[str, float]] = None) -> None:
+        now = time.monotonic()
+        with self._rate_limit_lock:
+            max_remaining = 0.0
+            for key in ("*", bucket):
+                deadline = self._cooldown_until.get(key, 0.0)
+                if bypass_until is not None and bypass_until[0] == key and deadline <= bypass_until[1]:
+                    continue
+                remaining = deadline - now
+                if remaining > max_remaining:
+                    max_remaining = remaining
+        if max_remaining > 0:
+            wait_sec = max(1, int(math.ceil(max_remaining)))
+            raise UpstreamError(
+                429,
+                f"upstream HTTP 429: canboso cooldown active ({wait_sec}s remaining)",
+                retry_after=wait_sec,
+            )
+
+    def _acquire_rate_limit_slot(self, bucket: str, bypass_cooldown: Optional[tuple[str, float]] = None) -> None:
+        while True:
+            self._check_cooldown(bucket, bypass_until=bypass_cooldown)
+            wait_seconds = 0.0
+            now = time.monotonic()
+            cutoff = now - self.rate_limit_window_seconds
+            with self._rate_limit_lock:
+                while self._global_timestamps and self._global_timestamps[0] <= cutoff:
+                    self._global_timestamps.popleft()
+                ep_queue = self._endpoint_timestamps.setdefault(bucket, deque())
+                while ep_queue and ep_queue[0] <= cutoff:
+                    ep_queue.popleft()
+                if self.global_quota_per_window > 0 and len(self._global_timestamps) >= self.global_quota_per_window:
+                    wait_seconds = max(wait_seconds, self._global_timestamps[0] + self.rate_limit_window_seconds - now)
+                ep_limit = self.endpoint_quotas_per_window.get(bucket, 0)
+                if ep_limit > 0 and len(ep_queue) >= ep_limit:
+                    wait_seconds = max(wait_seconds, ep_queue[0] + self.rate_limit_window_seconds - now)
+                if wait_seconds <= 0:
+                    self._global_timestamps.append(now)
+                    if ep_limit > 0:
+                        ep_queue.append(now)
+                    return
+            if wait_seconds > self.max_rate_limit_wait_seconds:
+                retry_after = max(1, int(math.ceil(wait_seconds)))
+                raise UpstreamError(
+                    429,
+                    f"upstream HTTP 429: local rate-limit budget exhausted for {bucket} ({retry_after}s)",
+                    retry_after=retry_after,
+                )
+            time.sleep(wait_seconds)
+            if time.monotonic() <= now:
+                retry_after = max(1, int(math.ceil(wait_seconds)))
+                raise UpstreamError(
+                    429,
+                    f"upstream HTTP 429: local rate-limit budget exhausted for {bucket} ({retry_after}s)",
+                    retry_after=retry_after,
+                )
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        _retry_429: bool = True,
+        _bypass_cooldown: Optional[tuple[str, float]] = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         headers = dict(kwargs.pop("headers", {}))
+        bucket = _canboso_endpoint_bucket(path)
         is_get = method.upper() == "GET"
         max_attempts = 1 + (self.max_get_retries if is_get else 0)
         for attempt in range(max_attempts):
+            self._acquire_rate_limit_slot(bucket, bypass_cooldown=_bypass_cooldown)
             try:
                 r = httpx.request(method, self.base_url + path, headers=headers, timeout=self.timeout, **kwargs)
             except httpx.TimeoutException as e:
@@ -88,6 +319,8 @@ class CanbosoClient:
                     logger.warning("canboso %s %s timed out (attempt %s/%s), retrying in %.1fs", method, path, attempt + 1, max_attempts, backoff)
                     time.sleep(backoff)
                     continue
+                with self._rate_limit_lock:
+                    self._timeout_count += 1
                 raise UpstreamTimeout(f"{method} {path} timed out after {self.timeout:g}s") from e
             except httpx.HTTPError as e:
                 if attempt + 1 < max_attempts:
@@ -96,11 +329,37 @@ class CanbosoClient:
                     time.sleep(backoff)
                     continue
                 raise UpstreamError(503, f"upstream network error ({type(e).__name__})") from e
-            retry = r.headers.get("Retry-After")
-            retry_after = int(retry) if retry and retry.isdigit() else None
-            if r.status_code == 429 and _retry_429:
-                time.sleep(min(max(retry_after or 1, 1), 60))
-                return self._request(method, path, _retry_429=False, headers=headers, **kwargs)
+            if r.status_code == 429:
+                retry_after, scope, penalty_level = _parse_canboso_429(r)
+                cooldown_key = _canboso_cooldown_key(scope, penalty_level, retry_after)
+                deadline = self._record_cooldown(cooldown_key, retry_after)
+                logger.warning(
+                    "canboso %s %s rate-limited HTTP 429 scope=%s penalty_level=%s retry_after=%ss",
+                    method,
+                    path,
+                    scope or "unknown",
+                    penalty_level if penalty_level is not None else "unknown",
+                    retry_after,
+                )
+                can_inline_retry = (
+                    _retry_429
+                    and retry_after <= self.max_inline_429_wait_seconds
+                    and (penalty_level is None or penalty_level == 0)
+                )
+                if can_inline_retry:
+                    time.sleep(retry_after)
+                    return self._request(
+                        method,
+                        path,
+                        _retry_429=False,
+                        _bypass_cooldown=(cooldown_key, deadline),
+                        headers=headers,
+                        **kwargs,
+                    )
+                detail = _extract_response_error_detail(r, self.api_secret)
+                message = f"upstream HTTP 429: {detail}" if detail else f"upstream HTTP 429 (retry after {retry_after}s)"
+                raise UpstreamError(429, message, retry_after=retry_after)
+            retry_after = _parse_positive_int(_header_get(getattr(r, "headers", None), "Retry-After"))
             if r.status_code in TRANSIENT_HTTP_STATUSES and attempt + 1 < max_attempts:
                 backoff = 0.5 * (attempt + 1)
                 logger.warning("canboso %s %s returned HTTP %s (attempt %s/%s), retrying in %.1fs", method, path, r.status_code, attempt + 1, max_attempts, backoff)

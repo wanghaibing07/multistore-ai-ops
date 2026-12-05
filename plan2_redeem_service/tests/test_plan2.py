@@ -3525,3 +3525,229 @@ def test_public_support_wechat_surfaces_in_manual_review_and_degrades_when_empty
         assert "support_demo_wx" in body_configured["buyer_notice"]
         assert "人工处理" in body_configured["buyer_notice"]
 
+
+def test_canboso_429_long_penalty_sets_shared_cooldown_without_sleeping(monkeypatch):
+    now = [1000.0]
+    calls = []
+    sleeps = []
+
+    class Response:
+        def __init__(self, status_code, headers=None, payload=None):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self._payload = payload or {}
+            self.text = json.dumps(self._payload, ensure_ascii=False)
+
+        def json(self):
+            return self._payload
+
+    responses = [
+        Response(
+            429,
+            headers={
+                "X-RateLimit-Scope": "orders_buyer",
+                "X-RateLimit-Penalty-Level": "2",
+            },
+            payload={
+                "success": False,
+                "code": "RATE_LIMITED",
+                "message": "Too many requests. Please try again later.",
+                "rateLimit": {"scope": "orders_buyer", "penaltyLevel": 2, "retryAfter": 300},
+            },
+        ),
+        Response(200, payload={"success": True, "balanceUsd": 88.5}),
+    ]
+
+    def fake_request(method, url, **kwargs):
+        calls.append((method, url))
+        return responses.pop(0)
+
+    monkeypatch.setattr("backend.gateways.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("backend.gateways.time.sleep", lambda value: sleeps.append(value))
+    monkeypatch.setattr("httpx.request", fake_request)
+
+    client_ = CanbosoClient("https://canboso.com", "buyer-secret")
+    with pytest.raises(UpstreamError) as exc_info:
+        client_.get_order("ORDER-1")
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.retry_after == 300
+    assert sleeps == []
+    assert len(calls) == 1
+    assert client_.cooldown_remaining("orders") == pytest.approx(300.0)
+    assert client_.cooldown_remaining("balance") == pytest.approx(300.0)
+
+    # During active cooldown, other endpoints fail fast without hitting upstream.
+    with pytest.raises(UpstreamError) as blocked_exc:
+        client_.get_balance()
+    assert blocked_exc.value.status_code == 429
+    assert blocked_exc.value.retry_after == 300
+    assert len(calls) == 1
+
+    # Once cooldown expires, requests resume cleanly.
+    now[0] += 301.0
+    assert client_.cooldown_remaining("orders") == 0.0
+    assert client_.get_balance() == {"success": True, "balanceUsd": 88.5}
+    assert len(calls) == 2
+
+
+def test_canboso_429_parses_vietnamese_edge_wait_and_retries_once(monkeypatch):
+    sleeps = []
+
+    class Response:
+        def __init__(self, status_code, headers=None, payload=None):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self._payload = payload or {}
+            self.text = json.dumps(self._payload, ensure_ascii=False)
+
+        def json(self):
+            return self._payload
+
+    responses = [
+        Response(
+            429,
+            headers={
+                "X-RateLimit-Scope": "nginx_ip",
+                "X-RateLimit-Penalty-Level": "0",
+            },
+            payload={"success": False, "message": "Quá nhiều yêu cầu, vui lòng thử lại sau 12 giây"},
+        ),
+        Response(200, payload={"success": True, "orders": []}),
+    ]
+    monkeypatch.setattr("httpx.request", lambda *args, **kwargs: responses.pop(0))
+    monkeypatch.setattr("backend.gateways.time.sleep", lambda value: sleeps.append(value))
+
+    client_ = CanbosoClient("https://canboso.com", "buyer-secret")
+    assert client_.get_order("ORDER-EDGE") == {"success": True, "orders": []}
+    assert sleeps == [12]
+
+
+def test_canboso_sliding_window_enforces_endpoint_and_global_quotas(monkeypatch):
+    now = [500.0]
+    calls = []
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def json(self):
+            return {"success": True}
+
+    def fake_request(method, url, **kwargs):
+        calls.append(url)
+        return Response()
+
+    monkeypatch.setattr("backend.gateways.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("httpx.request", fake_request)
+
+    client_ = CanbosoClient(
+        "https://canboso.com",
+        "buyer-secret",
+        rate_limit_window_seconds=60.0,
+        global_quota_per_window=3,
+        endpoint_quotas_per_window={"orders": 2, "balance": 2},
+        max_rate_limit_wait_seconds=5.0,
+    )
+    client_.get_order("ORDER-1")
+    client_.get_order("ORDER-2")
+    with pytest.raises(UpstreamError) as ep_exc:
+        client_.get_order("ORDER-3")
+    assert ep_exc.value.status_code == 429
+    assert len(calls) == 2
+
+    # Different endpoint still has 1 global slot left.
+    client_.get_balance()
+    assert len(calls) == 3
+    with pytest.raises(UpstreamError) as global_exc:
+        client_.get_balance()
+    assert global_exc.value.status_code == 429
+    assert len(calls) == 3
+
+    now[0] += 61.0
+    client_.get_order("ORDER-4")
+    assert len(calls) == 4
+
+
+def test_poll_sweep_paces_orders_aborts_on_cooldown_or_timeouts_and_guards_refresh(tmp_path, monkeypatch):
+    import asyncio
+
+    class ControlledCanboso(DryRunCanboso):
+        def __init__(self):
+            super().__init__()
+            self.order_calls: list[str] = []
+            self.cooldown_sec = 0.0
+            self.timeout_count = 0
+            self.mode = "ok"
+
+        def cooldown_remaining(self, endpoint=None):
+            return self.cooldown_sec
+
+        def get_order(self, order_code: str):
+            self.order_calls.append(order_code)
+            if self.mode == "cooldown_after_first":
+                self.cooldown_sec = 120.0
+                raise UpstreamError(429, "upstream HTTP 429: rate limited", retry_after=120)
+            if self.mode == "timeout":
+                self.timeout_count += 1
+                raise UpstreamTimeout("GET /api/v2/telegram-buyer/orders timed out after 25s")
+            return super().get_order(order_code)
+
+    canboso = ControlledCanboso()
+    settings = Settings(
+        execution_mode="dry_run",
+        db_path=str(tmp_path / "poll-pacing.sqlite3"),
+        storage_dir=str(tmp_path / "private"),
+        admin_token="test-admin",
+        poll_order_delay_seconds=3.0,
+    )
+    app = create_app(settings, canboso=canboso, channel=DryRun16688())
+
+    with client(app) as c:
+        codes = []
+        for idx in range(3):
+            code = issue(c, sku="ultra_shared_slot", channel="taobao")
+            resp = c.post(
+                f"/api/v1/public/codes/{code}/redeem",
+                json={"buyer_email": f"pace{idx}@gmail.com", "preflight_confirmed": True},
+            )
+            assert resp.status_code == 200
+            assert resp.json()["status"] == "waiting_fulfillment"
+            codes.append(code)
+
+        # 1) Normal sweep paces orders with poll_order_delay_seconds between orders.
+        async_sleeps: list[float] = []
+
+        async def fake_async_sleep(delay):
+            async_sleeps.append(delay)
+
+        monkeypatch.setattr("backend.app.asyncio.sleep", fake_async_sleep)
+        canboso.order_calls.clear()
+        summary = asyncio.run(app.state.run_poll_sweep())
+        assert summary == {"total": 3, "polled": 3, "aborted": False}
+        assert len(canboso.order_calls) == 3
+        assert async_sleeps == [3.0, 3.0]
+
+        # 2) Rate-limit cooldown stops sweep after the first order and guards public_refresh.
+        async_sleeps.clear()
+        canboso.order_calls.clear()
+        canboso.mode = "cooldown_after_first"
+        summary_cd = asyncio.run(app.state.run_poll_sweep())
+        assert summary_cd == {"total": 3, "polled": 1, "aborted": True}
+        assert len(canboso.order_calls) == 1
+        assert async_sleeps == []
+
+        refresh_resp = c.post(f"/api/v1/public/codes/{codes[1]}/refresh")
+        assert refresh_resp.status_code == 200
+        assert refresh_resp.json()["cooldown_seconds"] == 120
+        assert len(canboso.order_calls) == 1
+
+        # 3) Two consecutive timeouts abort the rest of the sweep.
+        async_sleeps.clear()
+        canboso.order_calls.clear()
+        canboso.cooldown_sec = 0.0
+        canboso.mode = "timeout"
+        summary_to = asyncio.run(app.state.run_poll_sweep())
+        assert summary_to == {"total": 3, "polled": 2, "aborted": True}
+        assert len(canboso.order_calls) == 2
+        assert async_sleeps == [3.0]
+

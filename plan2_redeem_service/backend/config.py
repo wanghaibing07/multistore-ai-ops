@@ -68,6 +68,7 @@ class Settings:
     smtp_from: str = ""
     merchant_email: str = ""
     poll_interval_seconds: int = 1200
+    poll_order_delay_seconds: float = 3.0
     purchasing_stuck_timeout_seconds: int = 300
     low_balance_auto_recovery_enabled: bool = True
     low_balance_recovery_interval_seconds: int = 60
@@ -117,6 +118,7 @@ class Settings:
         converters = {
             "smtp_port": int,
             "poll_interval_seconds": int,
+            "poll_order_delay_seconds": _parse_float_or_default(3.0),
             "purchasing_stuck_timeout_seconds": int,
             "low_balance_auto_recovery_enabled": _parse_bool,
             "low_balance_recovery_interval_seconds": _parse_int_or_default(60),

@@ -23,6 +23,7 @@ smtp_password: replace-me
 smtp_from: merchant@example.com
 merchant_email: merchant@example.com
 poll_interval_seconds: 1200
+poll_order_delay_seconds: 3
 tg_warranty_enabled: false
 tg_transport: auto
 tg_api_id: 0

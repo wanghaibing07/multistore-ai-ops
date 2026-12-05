@@ -179,22 +179,71 @@ def create_app(
     mailer = mailer or Mailer(settings)
     service = Service(ledger, settings, canboso, channel, mailer, agiso=agiso, tg_forwarder=tg_forwarder)
 
+    async def run_poll_sweep() -> dict[str, int | bool]:
+        try:
+            recovered = await asyncio.to_thread(service.recover_stuck_purchasing)
+            if recovered:
+                logger.warning("recovered stuck purchasing codes=%s", ",".join(recovered))
+        except Exception as exc:
+            logger.warning("stuck purchasing recovery failed error=%s", type(exc).__name__)
+        rows, _ = ledger.list_codes("status='waiting_fulfillment'", (), 500, 0)
+        polled = 0
+        stopped_reason = ""
+        consecutive_timeouts = 0
+        cooldown_fn = getattr(canboso, "cooldown_remaining", None)
+        order_delay = max(0.0, float(settings.poll_order_delay_seconds))
+        for idx, row in enumerate(rows):
+            if callable(cooldown_fn):
+                remaining = float(cooldown_fn("orders") or 0.0)
+                if remaining > 0:
+                    stopped_reason = "cooldown"
+                    logger.warning(
+                        "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
+                        remaining,
+                        polled,
+                        len(rows),
+                    )
+                    break
+            if idx > 0 and order_delay > 0:
+                await asyncio.sleep(order_delay)
+                if callable(cooldown_fn):
+                    remaining = float(cooldown_fn("orders") or 0.0)
+                    if remaining > 0:
+                        stopped_reason = "cooldown"
+                        logger.warning(
+                            "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
+                            remaining,
+                            polled,
+                            len(rows),
+                        )
+                        break
+            timeouts_before = int(getattr(canboso, "timeout_count", 0) or 0)
+            try:
+                await asyncio.to_thread(service.poll, row["code"])
+                polled += 1
+            except Exception as exc:
+                logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
+                service.alert(row["code"], "UPSTREAM_ERROR")
+            timeouts_after = int(getattr(canboso, "timeout_count", 0) or 0)
+            if timeouts_after > timeouts_before:
+                consecutive_timeouts += 1
+                if consecutive_timeouts >= 2:
+                    stopped_reason = "timeout"
+                    logger.warning(
+                        "background poll aborted after %s consecutive canboso timeouts processed=%s/%s",
+                        consecutive_timeouts,
+                        polled,
+                        len(rows),
+                    )
+                    break
+            else:
+                consecutive_timeouts = 0
+        return {"total": len(rows), "polled": polled, "aborted": bool(stopped_reason)}
+
     async def poller() -> None:
         await asyncio.sleep(10)
         while True:
-            try:
-                recovered = await asyncio.to_thread(service.recover_stuck_purchasing)
-                if recovered:
-                    logger.warning("recovered stuck purchasing codes=%s", ",".join(recovered))
-            except Exception as exc:
-                logger.warning("stuck purchasing recovery failed error=%s", type(exc).__name__)
-            rows, _ = ledger.list_codes("status='waiting_fulfillment'", (), 500, 0)
-            for row in rows:
-                try:
-                    await asyncio.to_thread(service.poll, row["code"])
-                except Exception as exc:
-                    logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
-                    service.alert(row["code"], "UPSTREAM_ERROR")
+            await run_poll_sweep()
             await asyncio.sleep(max(10, settings.poll_interval_seconds))
 
     async def agiso_poller() -> None:
@@ -280,6 +329,7 @@ def create_app(
     app = FastAPI(title="Plan 2 Redeem Service", version="1.0.0", lifespan=lifespan)
     app.state.settings, app.state.ledger, app.state.service, app.state.mailer, app.state.agiso = settings, ledger, service, mailer, agiso
     app.state.tg_forwarder = service.tg_forwarder
+    app.state.run_poll_sweep = run_poll_sweep
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(_, exc: HTTPException) -> JSONResponse:
@@ -485,6 +535,13 @@ def create_app(
             return result
         if row["status"] != "waiting_fulfillment":
             return svc.public_row(row)
+        cooldown_fn = getattr(svc.canboso, "cooldown_remaining", None)
+        if callable(cooldown_fn):
+            upstream_cooldown = float(cooldown_fn("orders") or 0.0)
+            if upstream_cooldown > 0:
+                result = svc.public_row(row)
+                result["cooldown_seconds"] = min(300, max(1, int(math.ceil(upstream_cooldown))))
+                return result
         if row.get("last_polled_at"):
             from datetime import datetime, timezone
             try:
@@ -496,7 +553,8 @@ def create_app(
             except ValueError:
                 pass
         result = svc.poll(code)
-        result["cooldown_seconds"] = 0
+        post_cooldown = float(cooldown_fn("orders") or 0.0) if callable(cooldown_fn) else 0.0
+        result["cooldown_seconds"] = min(300, max(1, int(math.ceil(post_cooldown)))) if post_cooldown > 0 else 0
         return result
 
     @app.post("/api/v1/public/codes/{code}/warranty")
