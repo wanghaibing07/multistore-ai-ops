@@ -331,6 +331,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const paymentExampleDialogRef = useRef<HTMLDialogElement | null>(null);
   const [paymentConfirmOpen, setPaymentConfirmOpen] = useState(false);
   const paymentConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [warrantyConfirmOpen, setWarrantyConfirmOpen] = useState(false);
+  const [warrantyConfirmPaymentChecked, setWarrantyConfirmPaymentChecked] = useState(false);
+  const [warrantyConfirmInviteChecked, setWarrantyConfirmInviteChecked] = useState(false);
+  const warrantyConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const previousStatusRef = useRef<CodeStatus | null>(prefetchedForCode?.status ?? null);
 
   const fetchRecord = useCallback(
@@ -377,6 +381,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   useEffect(() => {
     setPaymentExampleOpen(false);
     setPaymentConfirmOpen(false);
+    setWarrantyConfirmOpen(false);
+    setWarrantyConfirmPaymentChecked(false);
+    setWarrantyConfirmInviteChecked(false);
     setGenericSlotChecks({});
   }, [code]);
 
@@ -425,6 +432,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   };
 
   const paymentConfirmBusy = submittingRedeem;
+  const warrantyConfirmBusy = submittingWarranty;
+  const warrantyConfirmReady = warrantyConfirmPaymentChecked && warrantyConfirmInviteChecked;
 
   useEffect(() => {
     const dialog = paymentConfirmDialogRef.current;
@@ -472,6 +481,69 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const handlePaymentConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
     if (paymentConfirmBusy) return;
     const dialog = paymentConfirmDialogRef.current;
+    if (!dialog || event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const clickedOutside =
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom;
+    if (clickedOutside) {
+      dialog.close();
+    }
+  };
+
+  useEffect(() => {
+    const dialog = warrantyConfirmDialogRef.current;
+    if (!dialog) return;
+    if (warrantyConfirmOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [warrantyConfirmOpen]);
+
+  useEffect(() => {
+    const dialog = warrantyConfirmDialogRef.current;
+    if (!dialog) return;
+    const handleCancel = (event: Event) => {
+      if (warrantyConfirmBusy) {
+        event.preventDefault();
+      }
+    };
+    const handleClose = () => {
+      setWarrantyConfirmOpen(false);
+      setWarrantyConfirmPaymentChecked(false);
+      setWarrantyConfirmInviteChecked(false);
+    };
+    dialog.addEventListener("cancel", handleCancel);
+    dialog.addEventListener("close", handleClose);
+    return () => {
+      dialog.removeEventListener("cancel", handleCancel);
+      dialog.removeEventListener("close", handleClose);
+    };
+  }, [warrantyConfirmBusy]);
+
+  useEffect(() => {
+    if (!warrantyConfirmOpen || warrantyConfirmBusy) return;
+    const canSubmitWarranty =
+      record?.status === "delivered_pending_warranty" ||
+      (record?.status === "completed" && editingWarranty);
+    if (!canSubmitWarranty) {
+      setWarrantyConfirmOpen(false);
+    }
+  }, [editingWarranty, record?.status, warrantyConfirmBusy, warrantyConfirmOpen]);
+
+  const handleCloseWarrantyConfirm = () => {
+    if (warrantyConfirmBusy) return;
+    warrantyConfirmDialogRef.current?.close();
+  };
+
+  const handleWarrantyConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
+    if (warrantyConfirmBusy) return;
+    const dialog = warrantyConfirmDialogRef.current;
     if (!dialog || event.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();
     const clickedOutside =
@@ -859,18 +931,20 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     adminEmail.trim().length > 0 &&
     adminEmail.trim().toLowerCase() === storeEmail.trim().toLowerCase();
 
-  const handleWarrantySubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const executeWarrantySubmit = async () => {
     if (submittingWarranty) return;
     setWarrantyError(null);
     if (warrantyUsesStoreEmail) {
+      setWarrantyConfirmOpen(false);
       setWarrantyError("你填成了商店套餐邮箱，这里要填你自己建家庭组用的常用邮箱。");
       return;
     }
     if (!warrantyEmailCheck.valid) {
+      setWarrantyConfirmOpen(false);
       setWarrantyError(warrantyEmailCheck.error || "请检查一下常用邮箱拼写对不对。");
       return;
     }
+    if (!warrantyConfirmReady) return;
 
     setSubmittingWarranty(true);
     try {
@@ -880,6 +954,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         admin_email_confirm: warrantyEmailCheck.normalized,
         ...(trimmedNote ? { note: trimmedNote } : {}),
       });
+      setWarrantyConfirmOpen(false);
       setRecord(updated);
       setEditingWarranty(false);
       if (isExclusiveAwaitingActivation(updated, false)) {
@@ -892,12 +967,35 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         pushToast("主邮箱已提交登记，系统正在为你排入交付队列", "success");
       }
     } catch (err) {
+      setWarrantyConfirmOpen(false);
       const message = err instanceof Error ? err.message : "提交登记没成功，请稍后再试。";
       setWarrantyError(message);
       pushToast(message, "error");
     } finally {
       setSubmittingWarranty(false);
     }
+  };
+
+  const handleWarrantySubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (submittingWarranty) return;
+    setWarrantyError(null);
+    if (warrantyUsesStoreEmail) {
+      setWarrantyError("你填成了商店套餐邮箱，这里要填你自己建家庭组用的常用邮箱。");
+      return;
+    }
+    if (!warrantyEmailCheck.valid) {
+      setWarrantyError(warrantyEmailCheck.error || "请检查一下常用邮箱拼写对不对。");
+      return;
+    }
+    setWarrantyConfirmPaymentChecked(false);
+    setWarrantyConfirmInviteChecked(false);
+    setWarrantyConfirmOpen(true);
+  };
+
+  const handleConfirmWarrantySubmit = () => {
+    if (!warrantyConfirmOpen || !warrantyConfirmReady) return;
+    void executeWarrantySubmit();
   };
 
   const warrantySubmitted =
@@ -3040,6 +3138,162 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 <>
                   <CastoriceIcon name="check" size={17} />
                   <span>已确认关闭，领会员邮箱</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={warrantyConfirmDialogRef}
+        className="native-dialog payment-confirm-dialog warranty-confirm-dialog"
+        aria-labelledby="warranty-confirm-dialog-title"
+        aria-describedby="warranty-confirm-dialog-desc"
+        onClick={handleWarrantyConfirmBackdropClick}
+      >
+        <div className="payment-confirm-accent-bar" aria-hidden="true" />
+        <div className="dialog-body payment-confirm-body warranty-confirm-body">
+          <div className="dialog-header payment-confirm-header">
+            <div className="payment-confirm-title-wrap">
+              <span className="payment-confirm-badge-icon" aria-hidden="true">
+                <CastoriceIcon name="alert" size={22} />
+              </span>
+              <div className="payment-confirm-heading-group">
+                <span className="payment-confirm-eyebrow">整组独享 · 提交前核对</span>
+                <h3 id="warranty-confirm-dialog-title" className="card-title payment-confirm-title">
+                  提交前请确认以下两项
+                </h3>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon payment-confirm-close"
+              aria-label="关闭提交确认弹窗"
+              disabled={warrantyConfirmBusy}
+              onClick={handleCloseWarrantyConfirm}
+            >
+              <CastoriceIcon name="close" size={18} />
+            </button>
+          </div>
+
+          <p id="warranty-confirm-dialog-desc" className="payment-confirm-desc">
+            未关闭付款资料或还没发出家庭组邀请，都会导致会员邮箱无法进组、需要重新排队。请逐项核对并勾选后再提交。
+          </p>
+
+          <div className="payment-confirm-visual">
+            <div className="payment-confirm-visual-head">
+              <div className="payment-confirm-visual-label">
+                <span className="payment-confirm-status-pill">关闭完成示例</span>
+                <span>看到「添加支付方式」即关闭完成</span>
+              </div>
+              <a
+                href="https://payments.google.com/gp/w/home/settings"
+                target="_blank"
+                rel="noreferrer"
+                className="payment-confirm-ext-link"
+              >
+                <span>去关闭付款资料</span>
+                <CastoriceIcon name="external" size={12} />
+              </a>
+            </div>
+            <div className="payment-confirm-image-stage">
+              {warrantyConfirmOpen ? (
+                <img
+                  src={paymentClosedExampleUrl}
+                  alt="Google 付款资料关闭完成后显示的添加支付方式页面示例"
+                  width={532}
+                  height={477}
+                  decoding="sync"
+                  className="payment-confirm-img warranty-confirm-img"
+                />
+              ) : null}
+            </div>
+          </div>
+
+          <div className="warranty-confirm-checklist">
+            <label
+              className={`check-card warranty-confirm-check ${warrantyConfirmPaymentChecked ? "is-checked" : ""}`}
+            >
+              <input
+                type="checkbox"
+                checked={warrantyConfirmPaymentChecked}
+                disabled={warrantyConfirmBusy}
+                onChange={(event) => setWarrantyConfirmPaymentChecked(event.target.checked)}
+              />
+              <div className="check-card-body">
+                <strong>我已关闭主邮箱的 Google 付款资料</strong>
+                <div className="warranty-confirm-check-detail">
+                  常用主邮箱{" "}
+                  <code className="warranty-confirm-email-pill">{warrantyEmailCheck.normalized}</code>{" "}
+                  打开付款设置已显示「添加支付方式」（不会删除账号数据）。
+                </div>
+              </div>
+            </label>
+
+            <label
+              className={`check-card warranty-confirm-check ${warrantyConfirmInviteChecked ? "is-checked" : ""}`}
+            >
+              <input
+                type="checkbox"
+                checked={warrantyConfirmInviteChecked}
+                disabled={warrantyConfirmBusy}
+                onChange={(event) => setWarrantyConfirmInviteChecked(event.target.checked)}
+              />
+              <div className="check-card-body">
+                <strong>我已建好家庭组，并已向会员邮箱发送邀请</strong>
+                <div className="warranty-confirm-check-detail">
+                  {storeEmail ? (
+                    <>
+                      已邀请会员邮箱{" "}
+                      <code className="warranty-confirm-email-pill">{storeEmail}</code>{" "}
+                      加入家庭组。
+                    </>
+                  ) : (
+                    <>已邀请本页领取的会员邮箱加入 Google 家庭组。</>
+                  )}{" "}
+                  <a
+                    href="https://g.co/yourfamily"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="warranty-confirm-inline-link"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <span>去家庭组检查</span>
+                    <CastoriceIcon name="external" size={12} />
+                  </a>
+                </div>
+              </div>
+            </label>
+          </div>
+
+          <div className="dialog-actions payment-confirm-actions">
+            <button
+              type="button"
+              className="btn btn-secondary payment-confirm-cancel"
+              disabled={warrantyConfirmBusy}
+              onClick={handleCloseWarrantyConfirm}
+            >
+              返回检查
+            </button>
+            <button
+              type="button"
+              className={`btn btn-primary payment-confirm-submit ${warrantyConfirmBusy ? "is-loading" : ""}`}
+              disabled={!warrantyConfirmReady || warrantyConfirmBusy}
+              aria-busy={warrantyConfirmBusy}
+              onClick={handleConfirmWarrantySubmit}
+            >
+              {warrantyConfirmBusy ? (
+                <>
+                  <CastoriceIcon name="refresh" size={16} spin />
+                  <span>{editingWarranty ? "正在保存登记..." : "正在提交登记..."}</span>
+                </>
+              ) : (
+                <>
+                  <CastoriceIcon name="check" size={17} />
+                  <span>
+                    {editingWarranty ? "确认已关闭并已邀请，保存登记" : "确认已关闭并已邀请，立即提交"}
+                  </span>
                 </>
               )}
             </button>

@@ -1040,11 +1040,78 @@
   padding-inline: 18px;
 }
 
+.buyer-page dialog.native-dialog.warranty-confirm-dialog {
+  width: min(560px, calc(100vw - 28px));
+}
+
+.buyer-page .warranty-confirm-body {
+  gap: 12px;
+}
+
+.buyer-page .warranty-confirm-img {
+  max-height: 220px;
+}
+
+.buyer-page .warranty-confirm-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.buyer-page .warranty-confirm-check {
+  padding: 11px 13px;
+  min-height: 0;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(138, 102, 196, 0.24);
+}
+
+.buyer-page .warranty-confirm-check.is-checked {
+  background: rgba(243, 232, 255, 0.72);
+  border-color: rgba(168, 85, 247, 0.48);
+}
+
+.buyer-page .warranty-confirm-check-detail {
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.52;
+  color: #4a4060;
+}
+
+.buyer-page .warranty-confirm-email-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(168, 85, 247, 0.11);
+  border: 1px solid rgba(147, 51, 234, 0.22);
+  color: #581c87;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.buyer-page .warranty-confirm-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #7e22ce;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .buyer-page .btn-primary {
   background: linear-gradient(108deg, #a855f7 0%, #c946df 50%, #ec4899 100%);
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.32);
   box-shadow: 0 10px 24px -10px rgba(168, 85, 247, 0.56);
+  transition:
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    transform 120ms ease-out,
+    opacity 150ms ease-out;
 }
 
 .buyer-page .btn-primary:disabled,
@@ -1905,6 +1972,15 @@ html[data-vt-fallback] .redeem-card-morph {
 
   .buyer-page .payment-confirm-img {
     max-height: 210px;
+  }
+
+  .buyer-page .warranty-confirm-img {
+    max-height: 168px;
+  }
+
+  .buyer-page .warranty-confirm-check {
+    padding: 10px 11px;
+    gap: 10px;
   }
 
   .buyer-page .payment-confirm-actions {
