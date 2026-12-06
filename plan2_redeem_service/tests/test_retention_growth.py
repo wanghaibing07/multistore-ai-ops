@@ -330,19 +330,17 @@ def test_public_endpoints_never_leak_valid_promo_and_empty_config_degrades_clean
         exc_public = _issue_code(client, "ultra_exclusive_admin", channel="taobao", goods_no=None)
         exc_redeem = client.post(
             f"/api/v1/public/codes/{exc_public}/redeem",
-            json={"preflight_confirmed": True},
+            json={
+                "buyer_email": "clean.admin@gmail.com",
+                "buyer_email_confirm": "clean.admin@gmail.com",
+                "preflight_confirmed": True,
+            },
         )
         assert exc_redeem.status_code == 200
-        exc_warranty = client.post(
-            f"/api/v1/public/codes/{exc_public}/warranty",
-            data={
-                "admin_email": "clean.admin@gmail.com",
-                "admin_email_confirm": "clean.admin@gmail.com",
-            },
-            files={"screenshot": ("proof.png", b"png-bytes", "image/png")},
-        )
-        assert exc_warranty.status_code == 200
-        for resp in (exc_redeem, exc_warranty):
+        assert exc_redeem.json()["status"] == "waiting_fulfillment"
+        exc_refresh = client.post(f"/api/v1/public/codes/{exc_public}/refresh")
+        assert exc_refresh.status_code == 200
+        for resp in (client.get(f"/api/v1/public/codes/{exc_public}"), exc_redeem, exc_refresh):
             body = resp.json()
             assert "promo" not in body
             dumped = json.dumps(body, ensure_ascii=False)

@@ -39,7 +39,7 @@ flowchart TD
         AGISO["淘宝阿奇索 Webhook / 轮询"] --> API2
         API2 --> SVC2["RedeemService + CAS 状态机"]
         SVC2 --> DB2[("redeem.sqlite3（WAL）")]
-        SVC2 --> APICAN2["Canboso API（slot / account）"]
+        SVC2 --> APICAN2["Canboso API（slot / upgrade_account / account）"]
         SVC2 --> API16688B["16688 核销校验与自动补货"]
         SVC2 --> TGFWD["Telegram 双通道保修转发"]
         DB2 -. "reconciliation-export（零明文）" .-> API1
@@ -144,11 +144,11 @@ flowchart LR
 ```mermaid
 flowchart LR
     UN["unused（待核销）"] -->|"claim_for_purchase（BEGIN IMMEDIATE CAS）"| PU["purchasing（调用 Canboso）"]
-    PU -->|"成品号即时交付（direct_account_delivered）"| CMP["completed（履约完成）"]
-    PU -->|"共享车位 / 异步成品号已受理"| WF["waiting_fulfillment（每 20 分钟轮询）"]
-    PU -->|"独享整组秒发商店邮箱"| DPW["delivered_pending_warranty（待提交保修）"]
+    PU -->|"成品号即时交付 / 独享即时完成或自动保修"| CMP["completed（履约完成）"]
+    PU -->|"共享车位 / 独享直连排队 / 异步成品号已受理"| WF["waiting_fulfillment（每 20 分钟轮询）"]
+    PU -->|"独享旧机制或无邮箱过渡单下发商店邮箱"| DPW["delivered_pending_warranty（兼容待提交保修）"]
     PU -->|"熔断 / 余额不足 / 空交付 / 上游异常"| NMR["needs_manual_review（人工处理）"]
-    WF -->|"上游完成并拿到凭据"| CMP
+    WF -->|"上游完成（车位/独享进组/成品号出凭据）"| CMP
     WF -->|"超 24h 未完 / 空交付 / 上游异常"| NMR
     DPW -->|"买家免截图提交保修邮箱"| CMP
     NMR -->|"LOW_BALANCE 充值后自动退回待提货"| UN
@@ -158,8 +158,9 @@ flowchart LR
 ```
 
 - `STATUSES` 枚举中保留了 `validating` 占位态，运行期核销抢占由 `claim_for_purchase()` 在 `BEGIN IMMEDIATE` 事务中直接完成 `unused -> purchasing` 的原子 CAS，避免同一兑换码在并发请求下向 Canboso 重复扣款。
+- **`ultra_exclusive_admin`（`U20E`）前置邀请与实时适配机制**：公开查询 `GET /api/v1/public/codes/{code}` 由 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL`（`Settings.exclusive_admin_invite_email`）下发 `exclusive_invite_email`（`delivery_on_hold` 时隐藏，示例占位符 `store-ultra@example.com`）。买家按 4 步完成关闭付款资料（不删卡）、创建家庭组、邀请店铺会员邮箱后，在提货页勾选确认项（首条为「我已经建好家庭组了」）并提交管理员 Gmail（`POST /api/v1/public/codes/{code}/redeem` 必填 `buyer_email`，校验不能等于店铺邀请邮箱，否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。履约下单与后台重试均根据 Canboso 商品实时 `productType` / `purchaseRequirements` 自动适配载荷：`slot` 传 `customer_email`、`upgrade_account` 传 `customer_accounts: [email]`，受理后进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后直接落为 `completed`（`exclusive_fulfillment_completed`，无单独店铺凭据且无需再手工登记保修）；过渡期若商品仍为 `account` 且拿到店铺凭据，则回退原下单并自动用 `buyer_email` 登记保修与触发 Telegram 转发（`exclusive_auto_warranty_submitted`）。历史已完成旧单（含 `delivery` + `warranty`）和存量 `delivered_pending_warranty` 旧单保持完整兼容。
 - **预检风控、空交付防护与余额不足自动恢复**：上游预检校验 `max_cost_usd`、钱包余额与库存；成品号直发若上游成单但未返回凭据（`UPSTREAM_EMPTY_DELIVERY`）自动转入 `needs_manual_review`。对尚未生成上游单号的 `LOW_BALANCE` 预检失败单，默认开启 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（后台每 60 秒轮询 + 买家刷新触发），检测到余额充足且通过价格与库存校验后自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它无上游单号的预检失败单亦可通过 `reset-unused` 手动退回 `unused`。
-- **后台运营闭环与零明文对账**：支持 `revoke`（存在活跃上游单默认 `409` 拦截防误废）、`retry`（复用幂等键 / `force_new_order` / `new_buyer_email`）、`exclusive-activated`（独享家庭组进组生效标记）、`upstream-refund`（登记上游 USD 实退核算净损耗）及 `GET /api/v1/admin/reconciliation-export`（JSON/CSV 零明文对账导出，供根目录账本对接）。
+- **后台运营闭环与零明文对账**：支持 `revoke`（存在活跃上游单默认 `409` 拦截防误废）、`retry`（复用幂等键 / `force_new_order`；对 `slot` 类 SKU 与 `ultra_exclusive_admin` 支持在 `force_new_order=true` 时修改 `new_buyer_email`）、`exclusive-activated`（历史/过渡期独享家庭组进组生效标记）、`upstream-refund`（登记上游 USD 实退核算净损耗）及 `GET /api/v1/admin/reconciliation-export`（JSON/CSV 零明文对账导出，供根目录账本对接）。
 
 ### 淘宝阿奇索与 16688 渠道联动（`backend/agiso.py`、`backend/service.py`）
 
@@ -169,7 +170,7 @@ flowchart LR
 
 ### 独享整组双通道 Telegram 保修报备（`backend/telegram_forwarder.py`）
 
-独享整组（`ultra_exclusive_admin`）支持免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息：
+独享整组（`ultra_exclusive_admin`）在过渡期 `account` 回退自动保修（`exclusive_auto_warranty_submitted`）以及存量 `delivered_pending_warranty` 旧单免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息（新机制 `slot` / `upgrade_account` 直连队列完成的订单直接以 `exclusive_fulfillment_completed` 完结，不再走该保修转发流程）：
 
 - **通道一（`telethon`）**：基于 MTProto `StringSession` 直连发送，支持纯数字 `peerId` 或 `@username`。
 - **通道二（`PlaywrightTelegramWebForwarder`）**：基于持久化 Chromium Profile 操作 Telegram Web K，强制校验纯数字 `peerId` 防误发，配合 Profile 文件锁（`_profile_file_lock`）与 `systemd ProtectHome=true` 路径回退策略避免会话冲突。

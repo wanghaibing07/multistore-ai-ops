@@ -137,7 +137,7 @@ SKUS = {
         "product_id": "6ae03419c0080f9e15f695a8",
         "reference_price_usd": 67.50,
         "max_cost_usd": 72.0,
-        "eta_text": "秒发会员邮箱；提交管理员邮箱登记质保后一般 3-7 小时内完成确认，最晚 24 小时",
+        "eta_text": "按步骤关闭付款资料并邀请店铺会员邮箱后，提交常用管理员 Gmail 排队进组；一般 3-7 小时内完成交付，最晚 24 小时",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "ultra_exclusive",
     },
@@ -794,15 +794,23 @@ class Service:
         sku = self.ledger.get_sku(row["sku_key"])
         if not preflight:
             return {}, "PREFLIGHT_REQUIRED"
+        is_exclusive = is_exclusive_admin_sku(sku["sku_key"])
         payload: dict[str, Any] = {"product_id": sku["product_id"], "quantity": 1}
         normalized: Optional[str] = None
-        if sku["product_type"] == "slot":
+        if sku["product_type"] == "slot" or is_exclusive:
             normalized = (buyer_email or "").strip().lower()
             if not is_valid_email(normalized):
                 return {}, "INVALID_EMAIL"
             if confirm is not None and confirm.strip() != "" and normalized != confirm.strip().lower():
                 return {}, "EMAIL_MISMATCH"
-            payload["customer_email"] = normalized
+            if is_exclusive:
+                store_invite_email = self._exclusive_invite_email().lower()
+                if not store_invite_email:
+                    return {}, "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
+                if normalized == store_invite_email:
+                    return {}, "WARRANTY_SAME_AS_STORE_EMAIL"
+            if sku["product_type"] == "slot":
+                payload["customer_email"] = normalized
         trade_no = ""
         marketplace_unavailable = False
         verification_revision = 0
@@ -828,8 +836,9 @@ class Service:
             }.get(state, "CODE_NOT_FOUND")
         if marketplace_unavailable:
             self._alert_16688_paused()
+        live_item: Optional[dict[str, Any]] = None
         try:
-            preflight_ok, reason, cost = self.upstream_preflight(sku)
+            preflight_ok, reason, cost, live_item = self._upstream_preflight_with_item(sku)
             error_message = self._preflight_error_message(reason, sku, cost)
         except (UpstreamTimeout, UpstreamError, ValueError, TypeError) as exc:
             logger.warning("upstream preflight failed code=%s sku=%s error_type=%s detail=%s", code, sku["sku_key"], type(exc).__name__, exc)
@@ -839,6 +848,11 @@ class Service:
             self.ledger.transition(code, "needs_manual_review", reason, {"last_error_code": reason, "last_error_message": error_message}, ("purchasing",))
             self.alert(code, reason)
             return self.public_row(self.ledger.get_code(code)), None
+        if is_exclusive:
+            resolved_payload = self._build_purchase_payload(sku, live_item, normalized)
+            if resolved_payload != payload:
+                self.ledger.update_request_payload(code, resolved_payload)
+                claimed = {**claimed, "request_payload_json": json.dumps(resolved_payload, ensure_ascii=False)}
         return self._purchase(code, claimed, sku, cost), None
 
     def _is_confirmed_16688_replacement(self, row: dict[str, Any]) -> bool:
@@ -866,22 +880,101 @@ class Service:
             return trade_no, False, ""
         return "", False, "CHANNEL16688_VERIFICATION_FAILED"
 
-    def upstream_preflight(self, sku: dict[str, Any], override: bool = False) -> tuple[bool, str, float]:
+    def _exclusive_invite_email(self) -> str:
+        configured = (self.settings.exclusive_admin_invite_email or "").strip()
+        if configured:
+            return configured
+        if self.settings.execution_mode == "dry_run":
+            return "store-ultra@example.com"
+        return ""
+
+    @staticmethod
+    def _exclusive_live_input_mode(sku: dict[str, Any], live_item: Optional[dict[str, Any]]) -> str:
+        live_type = str((live_item or {}).get("productType") or sku["product_type"]).strip().lower()
+        reqs = (live_item or {}).get("purchaseRequirements")
+        reqs = reqs if isinstance(reqs, dict) else {}
+        if live_type == "slot" or bool(reqs.get("customerEmail")):
+            return "slot"
+        if live_type == "upgrade_account" or bool(reqs.get("customerAccounts")):
+            return "upgrade_account"
+        return "account"
+
+    @staticmethod
+    def _is_direct_exclusive_payload(raw_payload_json: Optional[str]) -> bool:
+        if not raw_payload_json:
+            return False
+        try:
+            payload = json.loads(raw_payload_json)
+        except Exception:
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if str(payload.get("customer_email") or "").strip():
+            return True
+        accounts = payload.get("customer_accounts")
+        return isinstance(accounts, list) and any(str(item or "").strip() for item in accounts)
+
+    def _build_purchase_payload(
+        self,
+        sku: dict[str, Any],
+        live_item: Optional[dict[str, Any]],
+        buyer_email: Optional[str],
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"product_id": sku["product_id"], "quantity": 1}
+        email = (buyer_email or "").strip().lower()
+        if sku["product_type"] == "slot":
+            if email:
+                payload["customer_email"] = email
+            return payload
+        if is_exclusive_admin_sku(sku["sku_key"]):
+            mode = self._exclusive_live_input_mode(sku, live_item)
+            if mode == "slot" and email:
+                payload["customer_email"] = email
+            elif mode == "upgrade_account" and email:
+                payload["customer_accounts"] = [email]
+        return payload
+
+    def _build_auto_warranty_record(self, upstream_order_code: str, admin_email: str) -> tuple[dict[str, Any], bool]:
+        tg_ready = bool(self.tg_forwarder and getattr(self.tg_forwarder, "is_ready", False))
+        submitted = {
+            "status": "submitted",
+            "admin_email": admin_email,
+            "submitted_at": now_iso(),
+            "registered_at": None,
+            "note": "",
+            "has_screenshot": False,
+            "screenshot_path": None,
+            "forward_template": format_warranty_forward_template(upstream_order_code, admin_email),
+            "auto_forwarded": False,
+            "tg_forward_status": "pending" if tg_ready else "disabled",
+            "tg_message_id": None,
+            "tg_sent_at": None,
+            "tg_error": None,
+        }
+        return submitted, tg_ready
+
+    def _upstream_preflight_with_item(
+        self, sku: dict[str, Any], override: bool = False
+    ) -> tuple[bool, str, float, Optional[dict[str, Any]]]:
         catalog = self.canboso.list_products()
         item = next((p for p in catalog.get("products", []) if p.get("productId") == sku["product_id"]), None)
         if not item:
-            return False, "UPSTREAM_ERROR", 0
+            return False, "UPSTREAM_ERROR", 0, None
         available = (item.get("availability") or {}).get("available")
         if available == 0:
-            return False, "UPSTREAM_OUT_OF_STOCK", 0
+            return False, "UPSTREAM_OUT_OF_STOCK", 0, item
         price = float((item.get("price") or {}).get("amount", 0))
         if price <= 0 or (not override and price > float(sku["max_cost_usd"])):
-            return False, "PRICE_LIMIT_EXCEEDED", price
+            return False, "PRICE_LIMIT_EXCEEDED", price, item
         balance_data = self.canboso.get_balance()
         balance = float(balance_data.get("balanceUsd", balance_data.get("balance", 0)))
         if balance < price:
-            return False, "LOW_BALANCE", price
-        return True, "OK", price
+            return False, "LOW_BALANCE", price, item
+        return True, "OK", price, item
+
+    def upstream_preflight(self, sku: dict[str, Any], override: bool = False) -> tuple[bool, str, float]:
+        ok, reason, price, _ = self._upstream_preflight_with_item(sku, override)
+        return ok, reason, price
 
     def _purchase(self, code: str, row: dict[str, Any], sku: dict[str, Any], cost: float) -> dict[str, Any]:
         try:
@@ -911,6 +1004,8 @@ class Service:
             "upstream_status": status,
             "cost_usd": cost if confirmed_cost is None else confirmed_cost,
         }
+        auto_warranty: Optional[dict[str, Any]] = None
+        auto_warranty_tg_ready = False
         if status in CANBOSO_CANCELLED_STATUSES:
             target, reason = "needs_manual_review", "canboso_purchase_cancelled"
             updates.update(self._canboso_cancellation(status))
@@ -919,14 +1014,44 @@ class Service:
             delivery = self._safe_delivery(self._extract_order_delivery(result), sku_key=sku_key)
             has_credentials = self._has_delivery_credentials(delivery)
             if is_exclusive_admin_sku(sku_key):
-                if status in {"completed", "delivered"} or has_credentials:
-                    updates.update({
-                        "delivery_json": json.dumps(delivery, ensure_ascii=False),
-                        "completed_at": None,
-                        "last_error_code": None,
-                        "last_error_message": None,
-                    })
-                    target, reason = "delivered_pending_warranty", "exclusive_delivered"
+                if has_credentials:
+                    buyer_email_value = str(row.get("buyer_email") or "").strip().lower()
+                    if is_valid_email(buyer_email_value):
+                        auto_warranty, auto_warranty_tg_ready = self._build_auto_warranty_record(
+                            str(order["orderCode"]),
+                            buyer_email_value,
+                        )
+                        updates.update({
+                            "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                            "warranty_json": json.dumps(auto_warranty, ensure_ascii=False),
+                            "completed_at": now_iso(),
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        target, reason = "completed", "exclusive_auto_warranty_submitted"
+                    else:
+                        updates.update({
+                            "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                            "completed_at": None,
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        target, reason = "delivered_pending_warranty", "exclusive_delivered"
+                elif status in {"completed", "delivered"}:
+                    if self._is_direct_exclusive_payload(row.get("request_payload_json")):
+                        updates.update({
+                            "delivery_json": None,
+                            "completed_at": now_iso(),
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        target, reason = "completed", "exclusive_fulfillment_completed"
+                    else:
+                        updates.update({
+                            "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
+                            "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                        })
+                        target, reason = "needs_manual_review", "exclusive_account_empty_delivery"
                 else:
                     updates.update({"last_error_code": None, "last_error_message": None})
                     target, reason = "waiting_fulfillment", "exclusive_order_accepted"
@@ -953,8 +1078,14 @@ class Service:
             target, reason = "waiting_fulfillment", "shared_order_accepted"
         if not self.ledger.transition(code, target, reason, updates, ("purchasing",)):
             logger.error("Canboso accepted purchase but order could not be recorded")
-        elif target == "needs_manual_review" and reason == "direct_account_empty_delivery":
+        elif target == "needs_manual_review" and reason in {"direct_account_empty_delivery", "exclusive_account_empty_delivery"}:
             self.alert(code, "UPSTREAM_ERROR")
+        elif auto_warranty is not None:
+            if auto_warranty_tg_ready:
+                with self._warranty_lock(code):
+                    self._forward_warranty_locked(code)
+            else:
+                self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
         return self.public_row(self.ledger.get_code(code))
 
     def replay(
@@ -989,17 +1120,32 @@ class Service:
             except ValueError:
                 orig_payload = {}
         target_email: Optional[str] = None
-        if sku["product_type"] == "slot":
+        is_exclusive = is_exclusive_admin_sku(sku["sku_key"])
+        if sku["product_type"] == "slot" or is_exclusive:
             if force_new_order and new_buyer_email.strip():
                 target_email = new_buyer_email.strip().lower()
                 if not is_valid_email(target_email):
                     return self.admin_detail(row), "INVALID_EMAIL"
             else:
-                target_email = str(orig_payload.get("customer_email") or row.get("buyer_email") or "").strip().lower() or None
-                if force_new_order and not is_valid_email(target_email or ""):
+                orig_accounts = orig_payload.get("customer_accounts")
+                first_account = (
+                    str(orig_accounts[0]).strip().lower()
+                    if isinstance(orig_accounts, list) and orig_accounts
+                    else ""
+                )
+                target_email = (
+                    str(orig_payload.get("customer_email") or first_account or row.get("buyer_email") or "").strip().lower()
+                    or None
+                )
+                if force_new_order and sku["product_type"] == "slot" and not is_valid_email(target_email or ""):
                     return self.admin_detail(row), "INVALID_EMAIL"
+            if is_exclusive and target_email:
+                store_invite_email = self._exclusive_invite_email().lower()
+                if store_invite_email and target_email == store_invite_email:
+                    return self.admin_detail(row), "WARRANTY_SAME_AS_STORE_EMAIL"
+        live_item: Optional[dict[str, Any]] = None
         try:
-            ok, reason, cost = self.upstream_preflight(sku, override)
+            ok, reason, cost, live_item = self._upstream_preflight_with_item(sku, override)
             error_message = self._preflight_error_message(reason, sku, cost)
         except (UpstreamTimeout, UpstreamError, ValueError, TypeError) as exc:
             logger.warning("admin retry preflight failed code=%s sku=%s error_type=%s detail=%s", code, sku["sku_key"], type(exc).__name__, exc)
@@ -1009,6 +1155,23 @@ class Service:
             self.ledger.transition(code, "needs_manual_review", f"admin_retry_failed:{reason}", {"last_error_code": reason, "last_error_message": error_message}, ("needs_manual_review",))
             self.alert(code, reason)
             return self.admin_detail(self.ledger.get_code(code)), reason
+        pre_purchase_only = (not row.get("upstream_order_code")) and (
+            row.get("last_error_code")
+            in {
+                "LOW_BALANCE",
+                "UPSTREAM_OUT_OF_STOCK",
+                "PRICE_LIMIT_EXCEEDED",
+                "CHANNEL16688_UNAVAILABLE",
+                "CHANNEL16688_ORDER_UNVERIFIED",
+            }
+        )
+        if (
+            (force_new_order or pre_purchase_only)
+            and is_exclusive
+            and self._exclusive_live_input_mode(sku, live_item) in {"slot", "upgrade_account"}
+            and not is_valid_email(target_email or "")
+        ):
+            return self.admin_detail(row), "INVALID_EMAIL"
         verified_trade_no = ""
         manually_verified = False
         live_verified = False
@@ -1071,11 +1234,9 @@ class Service:
         if note.strip():
             audit_reason += f":{note.strip()[:200]}"
         if force_new_order:
-            new_payload: dict[str, Any] = {"product_id": sku["product_id"], "quantity": 1}
-            if sku["product_type"] == "slot" and target_email:
-                new_payload["customer_email"] = target_email
+            new_payload = self._build_purchase_payload(sku, live_item, target_email)
             new_idem_key = f"redeem:{code}:reorder:{uuid.uuid4().hex[:12]}"
-            resolved_buyer_email = target_email if sku["product_type"] == "slot" else row.get("buyer_email")
+            resolved_buyer_email = target_email if (sku["product_type"] == "slot" or is_exclusive) else row.get("buyer_email")
             resolved_buyer_masked = mask_email(resolved_buyer_email) if resolved_buyer_email else row.get("buyer_email_masked")
             claim_error = self.ledger.claim_purchase_retry(
                 code,
@@ -1098,6 +1259,17 @@ class Service:
             )
         if claim_error:
             return self.admin_detail(self.ledger.get_code(code)), claim_error
+        if (
+            not force_new_order
+            and is_exclusive
+            and pre_purchase_only
+            and not orig_payload.get("customer_email")
+            and not orig_payload.get("customer_accounts")
+            and is_valid_email(target_email or "")
+        ):
+            resolved_payload = self._build_purchase_payload(sku, live_item, target_email)
+            if resolved_payload != orig_payload:
+                self.ledger.update_request_payload(code, resolved_payload)
         self._purchase(code, self.ledger.get_code(code), sku, cost)
         updated = self.ledger.get_code(code)
         if updated["status"] == "needs_manual_review" or not updated["upstream_order_code"]:
@@ -1199,21 +1371,75 @@ class Service:
         if status in {"completed", "delivered"} or item.get("deliveredAt") or has_fresh_direct_credentials:
             if sku and sku["product_type"] == "account":
                 if is_exclusive_admin_sku(row["sku_key"]):
-                    if not row.get("delivery_json"):
-                        delivery = self._safe_delivery(
-                            self._extract_order_delivery(item),
-                            sku_key=row["sku_key"],
-                        )
-                        updates["delivery_json"] = json.dumps(delivery, ensure_ascii=False)
-                    has_warranty = bool(row.get("warranty_json"))
-                    target = "completed" if has_warranty else "delivered_pending_warranty"
-                    updates.update({
-                        "completed_at": (row.get("completed_at") or now_iso()) if has_warranty else None,
-                        "last_error_code": None,
-                        "last_error_message": None,
-                    })
-                    reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
-                    self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                    existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
+                    fresh_delivery = self._safe_delivery(
+                        self._extract_order_delivery(item),
+                        sku_key=row["sku_key"],
+                    )
+                    has_existing_credentials = self._has_delivery_credentials(existing_delivery)
+                    has_fresh_credentials = self._has_delivery_credentials(fresh_delivery)
+                    if has_existing_credentials or has_fresh_credentials:
+                        if not has_existing_credentials:
+                            updates["delivery_json"] = json.dumps(fresh_delivery, ensure_ascii=False)
+                        has_warranty = bool(row.get("warranty_json"))
+                        buyer_email_value = str(row.get("buyer_email") or "").strip().lower()
+                        auto_warranty: Optional[dict[str, Any]] = None
+                        tg_ready = False
+                        if has_warranty:
+                            target = "completed"
+                            updates.update({
+                                "completed_at": row.get("completed_at") or now_iso(),
+                                "last_error_code": None,
+                                "last_error_message": None,
+                            })
+                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
+                        elif is_valid_email(buyer_email_value):
+                            auto_warranty, tg_ready = self._build_auto_warranty_record(
+                                str(row.get("upstream_order_code") or ""),
+                                buyer_email_value,
+                            )
+                            target = "completed"
+                            updates.update({
+                                "warranty_json": json.dumps(auto_warranty, ensure_ascii=False),
+                                "completed_at": row.get("completed_at") or now_iso(),
+                                "last_error_code": None,
+                                "last_error_message": None,
+                            })
+                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_auto_warranty_submitted"
+                        else:
+                            target = "delivered_pending_warranty"
+                            updates.update({
+                                "completed_at": None,
+                                "last_error_code": None,
+                                "last_error_message": None,
+                            })
+                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
+                        changed = self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        if changed and auto_warranty is not None:
+                            if tg_ready:
+                                with self._warranty_lock(code):
+                                    self._forward_warranty_locked(code)
+                            else:
+                                self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
+                    else:
+                        if self._is_direct_exclusive_payload(row.get("request_payload_json")):
+                            updates.update({
+                                "completed_at": row.get("completed_at") or now_iso(),
+                                "delivery_json": None,
+                                "last_error_code": None,
+                                "last_error_message": None,
+                            })
+                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_fulfillment_completed"
+                            self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        else:
+                            updates.update({
+                                "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
+                                "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                            })
+                            reason = "admin_poll_empty_delivery" if is_manual_poll else "exclusive_account_empty_delivery"
+                            self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                            if not is_manual_poll:
+                                self.alert(code, "UPSTREAM_ERROR")
                 else:
                     existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
                     delivery = fresh_direct_delivery if has_fresh_direct_credentials else existing_delivery
@@ -1490,6 +1716,8 @@ class Service:
                 return {}, "WARRANTY_NOT_APPLICABLE"
             if row["status"] not in {"delivered_pending_warranty", "completed"} or self._channel16688_delivery_on_hold(row):
                 return {}, "WARRANTY_NOT_ALLOWED"
+            if row["status"] == "completed" and not row.get("delivery_json") and not row.get("warranty_json"):
+                return {}, "WARRANTY_LOCKED"
             old_warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
             if old_warranty.get("status") == "registered_upstream" or bool(old_warranty.get("activated_at")):
                 return {}, "WARRANTY_LOCKED"
@@ -1500,7 +1728,8 @@ class Service:
                 return {}, "EMAIL_MISMATCH"
             delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else {}
             store_email = str(delivery.get("account_text") or "").strip().lower() if isinstance(delivery, dict) else ""
-            if store_email and email == store_email:
+            configured_invite_email = self._exclusive_invite_email().lower()
+            if (store_email and email == store_email) or (configured_invite_email and email == configured_invite_email):
                 return {}, "WARRANTY_SAME_AS_STORE_EMAIL"
 
             old_path = row.get("screenshot_path")
@@ -2557,7 +2786,10 @@ class Service:
                 "has_screenshot": bool(raw_warranty.get("has_screenshot")),
                 "note": raw_warranty.get("note"),
             }
-        elif is_exclusive_admin_sku(row["sku_key"]) and row["status"] in {"delivered_pending_warranty", "completed"}:
+        elif is_exclusive_admin_sku(row["sku_key"]) and (
+            row["status"] == "delivered_pending_warranty"
+            or (row["status"] == "completed" and delivery is not None)
+        ):
             warranty = {
                 "status": "pending",
                 "admin_email_masked": None,
@@ -2597,7 +2829,11 @@ class Service:
                 if support_wechat
                 else "这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要帮助时请带 16688 订单号联系客服。"
             )
-        elif row["channel"] == "16688" and sku["product_type"] == "slot" and display_email:
+        elif (
+            row["channel"] == "16688"
+            and (sku["product_type"] == "slot" or is_exclusive_admin_sku(row["sku_key"]))
+            and display_email
+        ):
             local, domain = display_email.rsplit("@", 1)
             display_email = f"{local[:1]}***@{domain}"
         warranty_submitted_at = (
@@ -2652,6 +2888,13 @@ class Service:
             "channel": row["channel"],
             "status": status,
             "buyer_email_masked": display_email,
+            "exclusive_invite_email": (
+                None
+                if delivery_on_hold
+                else (self._exclusive_invite_email() or None)
+            )
+            if is_exclusive_admin_sku(row["sku_key"])
+            else None,
             "delivery": delivery,
             "warranty": warranty,
             "fulfillment": {

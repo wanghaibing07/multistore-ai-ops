@@ -306,7 +306,7 @@ def test_agiso_delivery_message_distinguishes_direct_account_from_exclusive():
         "https://xiaomaoai.me/r/U20E-1234-5678",
         sku_key="ultra_exclusive_admin",
     )
-    assert "点链接自助秒领会员邮箱：" in excl_msg
+    assert "点链接查店铺邮箱并填管理员 Gmail 提货：" in excl_msg
     assert EXCLUSIVE_DELIVERY_GUIDE in excl_msg
 
     mixed_msg = format_trade_delivery_message(
@@ -428,40 +428,41 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         assert body_cc["warranty"] is None
         assert any(c["value"] == "capcut-pro-demo@example.com" for c in body_cc["delivery"]["credentials"])
 
-        # 2) Exclusive admin lifecycle: deliver store email -> warranty submit -> pending_warranty_ack -> ack -> activated -> 30d retention
+        # 2) Exclusive admin lifecycle (new upfront-invite slot flow -> poll -> completed -> 30d retention)
         u20e_code = _issue(client, "ultra_exclusive_admin")
-        r_u20e = client.post(f"/api/v1/public/codes/{u20e_code}/redeem", json={"preflight_confirmed": True})
+        r_u20e = client.post(
+            f"/api/v1/public/codes/{u20e_code}/redeem",
+            json={
+                "buyer_email": "owner30d@gmail.com",
+                "buyer_email_confirm": "owner30d@gmail.com",
+                "preflight_confirmed": True,
+            },
+        )
         assert r_u20e.status_code == 200, r_u20e.text
         body_u20e = r_u20e.json()
-        assert body_u20e["status"] == "delivered_pending_warranty"
-        assert body_u20e["warranty"]["status"] == "pending"
-        assert body_u20e["delivery"]["account_text"] == "store-ultra@example.com"
+        assert body_u20e["status"] == "waiting_fulfillment"
+        assert body_u20e["exclusive_invite_email"] == "store-ultra@example.com"
+        assert body_u20e["delivery"] is None
+        assert body_u20e["warranty"] is None
 
-        w_resp = client.post(
-            f"/api/v1/public/codes/{u20e_code}/warranty",
-            data={"admin_email": "owner30d@gmail.com", "admin_email_confirm": "owner30d@gmail.com"},
-        )
-        assert w_resp.status_code == 200, w_resp.text
-        assert w_resp.json()["status"] == "completed"
-        assert w_resp.json()["warranty"]["status"] == "submitted"
+        u20e_order_code = app.state.ledger.get_code(u20e_code)["upstream_order_code"]
+        assert u20e_order_code
+        canboso.orders[u20e_order_code]["status"] = "completed"
+        canboso.orders[u20e_order_code]["deliveredAt"] = "2026-12-06T12:00:00+08:00"
+        poll_resp = client.post(f"/api/v1/admin/codes/{u20e_code}/poll", headers=ADMIN)
+        assert poll_resp.status_code == 200, poll_resp.text
+        assert poll_resp.json()["status"] == "completed"
+        assert poll_resp.json()["delivery"] is None
+        assert poll_resp.json()["warranty"] is None
 
-        ov_after_submit = client.get("/api/v1/admin/overview", headers=ADMIN).json()
-        assert ov_after_submit["counts"]["pending_warranty_ack"] == 1
+        ov_after_complete = client.get("/api/v1/admin/overview", headers=ADMIN).json()
+        assert ov_after_complete["counts"]["pending_warranty_ack"] == 0
 
-        ack_resp = client.post(f"/api/v1/admin/codes/{u20e_code}/warranty-ack", headers=ADMIN, json={"note": "registered 30d"})
-        assert ack_resp.status_code == 200, ack_resp.text
-        assert ack_resp.json()["warranty"]["status"] == "registered_upstream"
-
-        act_resp = client.post(
-            f"/api/v1/admin/codes/{u20e_code}/exclusive-activated",
-            headers=ADMIN,
-            json={"activated": True, "note": "family active"},
-        )
-        assert act_resp.status_code == 200, act_resp.text
-        assert act_resp.json()["warranty"]["activated_at"] is not None
         pub_u20e = client.get(f"/api/v1/public/codes/{u20e_code}")
         assert pub_u20e.status_code == 200
-        assert pub_u20e.json()["fulfillment"]["exclusive_activated_at"] is not None
+        assert pub_u20e.json()["status"] == "completed"
+        assert pub_u20e.json()["delivery"] is None
+        assert pub_u20e.json()["warranty"] is None
 
         # Backdate completed_at to confirm 30-day cycle & expired copy
         with closing(app.state.ledger.connect()) as conn:

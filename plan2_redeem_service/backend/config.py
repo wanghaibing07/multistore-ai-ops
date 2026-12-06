@@ -74,6 +74,7 @@ class Settings:
     low_balance_recovery_interval_seconds: int = 60
     shared_sla_eta_text: str = "一般 3-7 小时内发家庭组邀请，最晚 24 小时"
     exclusive_sla_eta_text: str = "一般 3-7 小时内完成交付，最晚 24 小时"
+    exclusive_admin_invite_email: str = ""
     support_contact_hint: str = "有问题请把订单号和兑换码发给客服。"
     support_wechat: str = ""
     public_shop_url: str = ""

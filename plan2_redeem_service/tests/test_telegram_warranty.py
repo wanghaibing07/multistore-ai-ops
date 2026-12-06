@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,13 +40,32 @@ def _issue_and_redeem_exclusive(c: TestClient) -> tuple[str, str]:
     )
     assert issued.status_code == 201, issued.text
     code = issued.json()["code"]
-    redeemed = c.post(
-        f"/api/v1/public/codes/{code}/redeem",
-        json={"preflight_confirmed": True},
+    delivery = {
+        "account_text": "store-ultra@example.com",
+        "credentials": [{"label": "店铺会员邮箱", "value": "store-ultra@example.com"}],
+    }
+    changed = c.app.state.ledger.transition(
+        code,
+        "delivered_pending_warranty",
+        "exclusive_delivered",
+        {
+            "upstream_order_code": f"DRY-ORD-{code.replace('-', '')}",
+            "upstream_status": "completed",
+            "cost_usd": 67.5,
+            "delivery_json": json.dumps(delivery, ensure_ascii=False),
+            "request_payload_json": json.dumps(
+                {"product_id": "6ae03419c0080f9e15f695a8", "quantity": 1},
+                ensure_ascii=False,
+            ),
+            "idempotency_key": f"redeem:{code}",
+        },
+        ("unused",),
     )
-    assert redeemed.status_code == 200, redeemed.text
-    assert redeemed.json()["status"] == "delivered_pending_warranty"
-    store_email = redeemed.json()["delivery"]["account_text"]
+    assert changed
+    pub = c.get(f"/api/v1/public/codes/{code}")
+    assert pub.status_code == 200, pub.text
+    assert pub.json()["status"] == "delivered_pending_warranty"
+    store_email = pub.json()["delivery"]["account_text"]
     return code, store_email
 
 

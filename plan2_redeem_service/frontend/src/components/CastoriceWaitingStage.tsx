@@ -148,6 +148,10 @@ function resolveWaitingStageMode(
     return "none";
   }
 
+  if (flow === "exclusive_admin" && record.status === "waiting_fulfillment") {
+    return "tea";
+  }
+
   if (isExclusiveAwaitingActivation(record, exclusiveDismissed)) {
     return "exclusive_wait";
   }
@@ -169,7 +173,10 @@ function isTerminalCompletedRecord(record: PublicCodeResponse): boolean {
     return false;
   }
   if (isExclusiveUltraSku(record.sku_key)) {
-    return Boolean(record.fulfillment.exclusive_activated_at);
+    return (
+      Boolean(record.fulfillment.exclusive_activated_at) ||
+      (!record.warranty && !record.delivery)
+    );
   }
   return true;
 }
@@ -270,10 +277,10 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
 
   if (record.status === "validating") {
     return {
-      nodes: ["核对兑换码", "分配会员邮箱", "建组登记排队"],
+      nodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
       activeNode: 0,
       progressPct: 18,
-      caption: "正在核对兑换码，马上分配独立会员邮箱…",
+      caption: "正在核对兑换码，马上提交管理员 Gmail 进入队列…",
       statusPill: null,
       spriteSrc: COURIER_RUN_ASSET,
       spriteAlt: "Q 版瑕蝶捧信火速派送",
@@ -283,10 +290,10 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
 
   if (record.status === "purchasing") {
     return {
-      nodes: ["核对兑换码", "分配会员邮箱", "建组登记排队"],
+      nodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
       activeNode: 1,
       progressPct: 50,
-      caption: "正在申请独立会员邮箱，请稍等片刻",
+      caption: "正在提交管理员 Gmail 进入进组队列，请稍等片刻",
       statusPill: null,
       spriteSrc: COURIER_RUN_ASSET,
       spriteAlt: "Q 版瑕蝶捧信火速派送",
@@ -296,11 +303,11 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
 
   if (record.status === "waiting_fulfillment") {
     return {
-      nodes: ["核对兑换码", "排队分配邮箱", "建组登记排队"],
+      nodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
       activeNode: 1,
       progressPct: 56,
-      caption: "已进入分配队列，正在排队分配独立会员邮箱 · 一般 3-7 小时，最晚 24 小时",
-      statusPill: "排队取号中",
+      caption: "已进入进组队列，一般 3-7 小时进组生效，最晚 24 小时",
+      statusPill: "排队进组中",
       spriteSrc: EXCLUSIVE_CHECK_ASSET,
       spriteAlt: "Q 版瑕蝶核对排队出号进度",
       isExclusiveCheckSprite: true,

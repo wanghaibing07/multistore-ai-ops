@@ -27,6 +27,7 @@ import type {
   AdminUpstreamRefundRequest,
   ApiErrorEnvelope,
   PublicCodeResponse,
+  RedeemDirectAccountRequest,
   RedeemExclusiveRequest,
   RedeemSlotRequest,
   SkuKey,
@@ -104,7 +105,7 @@ export async function getPublicCode(code: string): Promise<PublicCodeResponse> {
 
 export async function redeemPublicCode(
   code: string,
-  payload: RedeemSlotRequest | RedeemExclusiveRequest
+  payload: RedeemSlotRequest | RedeemExclusiveRequest | RedeemDirectAccountRequest
 ): Promise<PublicCodeResponse> {
   return requestJson<PublicCodeResponse>(
     `/api/v1/public/codes/${encodeURIComponent(code)}/redeem`,

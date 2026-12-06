@@ -140,6 +140,7 @@ def status_for(code: str) -> int:
         "TG_FORWARD_FAILED": 503,
         "SMTP_NOT_CONFIGURED": 503,
         "SMTP_ERROR": 503,
+        "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED": 503,
     }.get(code, 503)
 
 
@@ -514,6 +515,8 @@ def create_app(
                 "INVALID_EMAIL": "请填正确的邮箱地址",
                 "EMAIL_MISMATCH": "两次填的邮箱不一样，请核对后再提交",
                 "PREFLIGHT_REQUIRED": "请先勾选上面的确认项再提交",
+                "WARRANTY_SAME_AS_STORE_EMAIL": "请填写你自己的常用管理员 Gmail，不要填店铺会员邮箱",
+                "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED": "店铺会员邮箱暂未配置完成，请稍后重试或联系客服",
             }
             return error(err_code, messages.get(err_code, "现在暂时处理不了，请稍后再试或联系客服"), status_for(err_code))
         return result
@@ -876,6 +879,7 @@ def create_app(
                 "RETRY_NOT_AVAILABLE": "这笔单已有上游订单、正在处理，或没有可重试的原始请求，请核对详情",
                 "UPSTREAM_ORDER_ACTIVE": "原上游订单尚未取消，禁止重下新单（防止重复扣款）；请先点“同步上游状态”确认已取消",
                 "INVALID_EMAIL": "新的收件邮箱格式不对，请检查后再试",
+                "WARRANTY_SAME_AS_STORE_EMAIL": "新买家邮箱不能填店铺会员邮箱，请填买家自己的常用管理员 Gmail",
                 "ORDER_NOT_ELIGIBLE": "16688 单号或订单状态不符合领货条件，已拦截重试",
                 "CHANNEL16688_OPENAPI_PAUSED": "16688 暂停 OpenAPI，请在商家后台核验订单后再试",
                 "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED": "请和买家核对收邀请邮箱，并确认它与原请求一致。邮箱不一致时请停止续单。",

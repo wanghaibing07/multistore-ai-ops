@@ -43,6 +43,41 @@ def issue_16688_batch(c, count=1):
     return response.json()["codes"]
 
 
+def seed_legacy_exclusive_pending_warranty(
+    app,
+    code: str,
+    *,
+    store_email: str = "store-ultra@example.com",
+    order_code: str | None = None,
+) -> str:
+    resolved_order = order_code or f"DRY-ORD-{code.replace('-', '')}"
+    delivery = {
+        "account_text": store_email,
+        "credentials": [{"label": "店铺会员邮箱", "value": store_email}],
+        "raw_lines": [store_email],
+        "delivered_at": now_iso(),
+    }
+    changed = app.state.ledger.transition(
+        code,
+        "delivered_pending_warranty",
+        "exclusive_delivered",
+        {
+            "upstream_order_code": resolved_order,
+            "upstream_status": "completed",
+            "cost_usd": 67.5,
+            "delivery_json": json.dumps(delivery, ensure_ascii=False),
+            "request_payload_json": json.dumps(
+                {"product_id": SKUS["ultra_exclusive_admin"]["product_id"], "quantity": 1},
+                ensure_ascii=False,
+            ),
+            "idempotency_key": f"redeem:{code}",
+        },
+        ("unused",),
+    )
+    assert changed
+    return resolved_order
+
+
 def test_poll_interval_defaults_to_twenty_minutes_and_supports_env_override(monkeypatch):
     monkeypatch.delenv("PLAN2_CONFIG_FILE", raising=False)
     monkeypatch.delenv("PLAN2_POLL_INTERVAL_SECONDS", raising=False)
@@ -114,7 +149,10 @@ def test_admin_retry_preserves_cancelled_purchase_during_concurrent_revoke(compo
     with client(app) as c:
         code = issue(c, sku="ultra_exclusive_admin")
         canboso.balance = 0
-        assert c.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True}).json()["status"] == "needs_manual_review"
+        assert c.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "cancelled.owner@gmail.com", "preflight_confirmed": True},
+        ).json()["status"] == "needs_manual_review"
         canboso.balance = 1000
         monkeypatch.setattr(canboso, "purchase", purchase)
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
@@ -156,16 +194,25 @@ def test_any_valid_email_domain_is_accepted_for_redeem_and_warranty(components):
             assert app.state.ledger.get_code(code)["buyer_email"] == raw_email.lower()
 
         exclusive_code = issue(c, sku="ultra_exclusive_admin")
-        delivered = c.post(f"/api/v1/public/codes/{exclusive_code}/redeem", json={"preflight_confirmed": True})
+        delivered = c.post(
+            f"/api/v1/public/codes/{exclusive_code}/redeem",
+            json={"buyer_email": "Owner@163.com", "buyer_email_confirm": "owner@163.com", "preflight_confirmed": True},
+        )
         assert delivered.status_code == 200
+        assert delivered.json()["status"] == "waiting_fulfillment"
+        assert delivered.json()["buyer_email_masked"] == "owner@163.com"
+        assert app.state.ledger.get_code(exclusive_code)["buyer_email"] == "owner@163.com"
+
+        legacy_exclusive_code = issue(c, sku="ultra_exclusive_admin")
+        seed_legacy_exclusive_pending_warranty(app, legacy_exclusive_code)
         warranty_resp = c.post(
-            f"/api/v1/public/codes/{exclusive_code}/warranty",
+            f"/api/v1/public/codes/{legacy_exclusive_code}/warranty",
             data={"admin_email": "Owner@163.com", "admin_email_confirm": "owner@163.com", "note": "non-gmail"},
             files={"screenshot": ("proof.png", b"png-bytes", "image/png")},
         )
         assert warranty_resp.status_code == 200
         assert warranty_resp.json()["warranty"]["admin_email_masked"] == "owner@163.com"
-        assert app.state.ledger.get_code(exclusive_code)["buyer_email"] == "owner@163.com"
+        assert app.state.ledger.get_code(legacy_exclusive_code)["buyer_email"] == "owner@163.com"
 
 
 def test_invalid_email_syntax_is_rejected_for_redeem_and_warranty(components):
@@ -194,7 +241,14 @@ def test_invalid_email_syntax_is_rejected_for_redeem_and_warranty(components):
             assert response.json()["error_code"] == "INVALID_EMAIL"
 
         exclusive_code = issue(c, sku="ultra_exclusive_admin")
-        assert c.post(f"/api/v1/public/codes/{exclusive_code}/redeem", json={"preflight_confirmed": True}).status_code == 200
+        for bad_email in ["", *invalid_emails]:
+            response = c.post(
+                f"/api/v1/public/codes/{exclusive_code}/redeem",
+                json={"buyer_email": bad_email, "buyer_email_confirm": bad_email, "preflight_confirmed": True},
+            )
+            assert response.status_code == 422, bad_email
+            assert response.json()["error_code"] == "INVALID_EMAIL"
+        seed_legacy_exclusive_pending_warranty(app, exclusive_code)
         for bad_email in invalid_emails:
             response = c.post(
                 f"/api/v1/public/codes/{exclusive_code}/warranty",
@@ -223,11 +277,14 @@ def test_timeout_after_charge_replay_reuses_idempotency_key(tmp_path):
     app = create_app(settings, canboso=canboso, channel=__import__("tests.conftest", fromlist=["Fake16688"]).Fake16688(), mailer=Mailer(settings))
     c = client(app)
     code = issue(c, sku="ultra_exclusive_admin")
-    first = c.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
+    first = c.post(
+        f"/api/v1/public/codes/{code}/redeem",
+        json={"buyer_email": "timeout.owner@gmail.com", "preflight_confirmed": True},
+    )
     assert first.json()["status"] == "needs_manual_review"
     original_key = app.state.ledger.get_code(code)["idempotency_key"]
     retry = c.post(f"/api/v1/admin/codes/{code}/retry", headers=ADMIN, json={})
-    assert retry.json()["status"] == "delivered_pending_warranty"
+    assert retry.json()["status"] == "waiting_fulfillment"
     assert app.state.ledger.get_code(code)["idempotency_key"] == original_key
     assert canboso.charge_count == 1
 
@@ -360,8 +417,7 @@ def test_exclusive_delivery_warranty_and_screenshot_auth(components):
     app, _, _, _, mailer = components
     c = client(app)
     code = issue(c, sku="ultra_exclusive_admin")
-    delivered = c.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
-    assert delivered.json()["status"] == "delivered_pending_warranty"
+    seed_legacy_exclusive_pending_warranty(app, code)
     assert mailer.sent == []
     warranty = c.post(f"/api/v1/public/codes/{code}/warranty", data={"admin_email": "owner@gmail.com", "admin_email_confirm": "owner@gmail.com", "note": "已建组"}, files={"screenshot": ("invite.png", b"png-bytes", "image/png")})
     assert warranty.status_code == 200 and warranty.json()["status"] == "completed"
@@ -391,7 +447,7 @@ def test_empty_screenshot_and_unknown_api_are_rejected(components):
     app, _, _, _, _ = components
     with client(app) as c:
         code = issue(c, sku="ultra_exclusive_admin")
-        c.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
+        seed_legacy_exclusive_pending_warranty(app, code)
         empty = c.post(f"/api/v1/public/codes/{code}/warranty", data={"admin_email": "owner@gmail.com", "admin_email_confirm": "owner@gmail.com"}, files={"screenshot": ("empty.png", b"", "image/png")})
         assert empty.status_code == 422 and empty.json()["error_code"] == "SCREENSHOT_EMPTY"
         missing = c.get("/api/v1/does-not-exist")
@@ -868,12 +924,17 @@ def test_smtp_failure_does_not_break_purchase_warranty_or_overview(components, m
         assert ov.status_code == 200 and ov.json()["canboso"]["is_low_balance"] is True
 
         code = issue(c, sku_key="ultra_exclusive_admin")
-        red = c.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
-        assert red.status_code == 200 and red.json()["status"] == "delivered_pending_warranty"
-        assert red.json()["delivery"]["account_text"] == "store-ultra@example.com"
+        red = c.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "smtp.owner@gmail.com", "preflight_confirmed": True},
+        )
+        assert red.status_code == 200 and red.json()["status"] == "waiting_fulfillment"
+        assert red.json()["exclusive_invite_email"] == "store-ultra@example.com"
 
+        legacy_code = issue(c, sku_key="ultra_exclusive_admin")
+        seed_legacy_exclusive_pending_warranty(app, legacy_code)
         war = c.post(
-            f"/api/v1/public/codes/{code}/warranty",
+            f"/api/v1/public/codes/{legacy_code}/warranty",
             data={"admin_email": "owner@gmail.com", "admin_email_confirm": "owner@gmail.com", "note": "ok"},
             files={"screenshot": ("proof.png", b"\x89PNG\r\n\x1a\nfake", "image/png")},
         )
@@ -932,9 +993,7 @@ def test_single_email_warranty_optional_confirm_and_privacy(components):
     app, _, _, _, _ = components
     with client(app) as c:
         code = issue(c, sku="ultra_exclusive_admin")
-        delivered = c.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
-        assert delivered.status_code == 200
-        upstream_order = app.state.ledger.get_code(code)["upstream_order_code"]
+        upstream_order = seed_legacy_exclusive_pending_warranty(app, code)
 
         mismatch = c.post(
             f"/api/v1/public/codes/{code}/warranty",
@@ -987,8 +1046,7 @@ def test_vietnamese_forward_template_and_legacy_exclusive_compat_and_search(comp
     app, _, _, _, mailer = components
     with client(app) as c:
         new_code = issue(c, sku="ultra_exclusive_admin")
-        c.post(f"/api/v1/public/codes/{new_code}/redeem", json={"preflight_confirmed": True})
-        new_order = app.state.ledger.get_code(new_code)["upstream_order_code"]
+        new_order = seed_legacy_exclusive_pending_warranty(app, new_code)
         war = c.post(
             f"/api/v1/public/codes/{new_code}/warranty",
             data={"admin_email": "new.owner@gmail.com", "note": "已建组"},
@@ -1140,25 +1198,21 @@ def test_issue_wangwang_message_contains_link_and_code_for_both_skus(components)
         assert "VEO3" not in excl_resp["item"]["sku_title"]
         assert excl_resp["wangwang_message"] == (
             "感谢下单 Google Ultra x20 独享整组（管理员版）！\n"
-            f"点链接自助秒领会员邮箱：{excl_resp['redeem_url']}\n"
+            f"点链接查店铺邮箱并填管理员 Gmail 提货：{excl_resp['redeem_url']}\n"
             f"兑换码：{excl_resp['code']}\n"
             "\n"
             "【先看这里】\n"
-            "淘宝显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领会员邮箱。\n"
+            "淘宝显示已发货，就是兑换码和提货链接已经发给你了，点上面的链接就能查看店铺会员邮箱并提交管理员 Gmail 排队。\n"
             "\n"
-            "【开通前先查这 3 件事】\n"
-            "1. 先关掉 Google 付款资料：https://payments.google.com/gp/w/home/settings\n"
-            "2. 先退出原来的 Google 家庭组：https://g.co/yourfamily\n"
-            "3. 准备一个你自己常用的稳定 Gmail 当组长，且这个号最近 12 个月里没加过、没退过、也没被重拉过其他家庭组（Google 规定每 12 个月只能换 1 次家庭组）。\n"
-            "\n"
-            "【3 步开通（很简单）】\n"
-            "1. 点上面的提货链接，立刻领到我们给的会员邮箱。\n"
-            "2. 用你自己的常用 Gmail 建一个 Google 家庭组，把这个会员邮箱拉进去；对方同意后你就开通 Ultra 会员了，自己还能再拉 4 个人一起用。\n"
-            "3. 发完邀请后，记得回到这个提货页填写你当组长的常用邮箱，系统会自动为你登记 30 天质保（免传截图；如果遇延迟一般 3-7 小时内处理，最晚 24 小时）。\n"
+            "【4 步开通（很简单）】\n"
+            "1. 准备你常用的稳定 Gmail 当管理员，先关掉 Google 付款资料（只关闭付款资料，不要删卡）：https://payments.google.com/gp/w/home/settings\n"
+            "2. 确认近 12 个月未换过家庭组，并创建你的 Google 家庭组：https://g.co/yourfamily\n"
+            "3. 点上面的提货链接复制店铺会员邮箱，在你的家庭组里向该邮箱发送邀请。\n"
+            "4. 回到提货页填写你自己的常用管理员 Gmail 提交排队（一般 3-7 小时内进组生效，最晚 24 小时，无需二次登记；生效后自己还能再拉 4 个人一起用）。\n"
             "\n"
             "【质保和退换说明】\n"
             "1. 千万别踢掉我们给的会员邮箱！踢掉就会立刻掉会员，而且没法保修。\n"
-            "2. 质保 30 天（从领到邮箱那天开始算），如果不是你自己的原因掉会员，免费给你保修；领完邮箱后，不是商品本身问题不支持全额退款。\n"
+            "2. 质保 30 天（从成功开通那天开始算），如果不是你自己的原因掉会员，免费给你保修；提交排队后，不是商品本身问题不支持全额退款。\n"
             "3. 如果是你自己的 Gmail 被封或登不上，没法保修。\n"
             "4. 如果因为自己的号被封、登不上、12 个月换组限制，或不小心踢掉了我们给的会员邮箱导致用不了/掉会员，补救或换号要收 79.9 元手续费，而且不保证一定能恢复。"
         )
@@ -1178,7 +1232,7 @@ def test_issue_wangwang_message_contains_link_and_code_for_both_skus(components)
         )
         assert "Google Ultra x20 独享整组（管理员版）" in merged_msg
         assert "点链接自助填 Gmail 提货（不用在旺旺发邮箱）：" in merged_msg
-        assert "点链接自助秒领会员邮箱：" in merged_msg
+        assert "点链接查店铺邮箱并填管理员 Gmail 提货：" in merged_msg
         assert "https://payments.google.com/gp/w/home/settings" in merged_msg
         assert "https://g.co/yourfamily" in merged_msg
         assert "49.9 元手续费" in merged_msg
@@ -1515,19 +1569,11 @@ def test_admin_manual_attention_unifies_exception_and_warranty_states(components
 
         # 2. Exclusive order delivered, waiting for buyer warranty -> delivered_pending_warranty
         pending_warranty_code = issue(c, sku="ultra_exclusive_admin")
-        pending_resp = c.post(
-            f"/api/v1/public/codes/{pending_warranty_code}/redeem",
-            json={"preflight_confirmed": True},
-        )
-        assert pending_resp.status_code == 200 and pending_resp.json()["status"] == "delivered_pending_warranty"
+        seed_legacy_exclusive_pending_warranty(app, pending_warranty_code)
 
         # 3. Exclusive order with buyer warranty submitted, waiting for merchant ack -> pending_warranty_ack
         pending_ack_code = issue(c, sku="ultra_exclusive_admin")
-        ack_redeem = c.post(
-            f"/api/v1/public/codes/{pending_ack_code}/redeem",
-            json={"preflight_confirmed": True},
-        )
-        assert ack_redeem.status_code == 200 and ack_redeem.json()["status"] == "delivered_pending_warranty"
+        seed_legacy_exclusive_pending_warranty(app, pending_ack_code)
         ack_war = c.post(
             f"/api/v1/public/codes/{pending_ack_code}/warranty",
             data={"admin_email": "exclusive.owner@gmail.com", "admin_email_confirm": "exclusive.owner@gmail.com", "note": "invited"},
@@ -2456,7 +2502,7 @@ def test_reset_unused_allows_buyer_resubmit_after_low_balance_and_preserves_orde
         canboso.balance = 10.0
         exc_first = http_client.post(
             f"/api/v1/public/codes/{exclusive_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "reset.exc@gmail.com", "preflight_confirmed": True},
         )
         assert exc_first.status_code == 200
         assert exc_first.json()["status"] == "needs_manual_review"
@@ -2476,11 +2522,11 @@ def test_reset_unused_allows_buyer_resubmit_after_low_balance_and_preserves_orde
         canboso.balance = 500.0
         exc_resubmit = http_client.post(
             f"/api/v1/public/codes/{exclusive_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "reset.exc2@gmail.com", "preflight_confirmed": True},
         )
         assert exc_resubmit.status_code == 200
-        assert exc_resubmit.json()["status"] == "delivered_pending_warranty"
-        assert exc_resubmit.json()["delivery"]["account_text"]
+        assert exc_resubmit.json()["status"] == "waiting_fulfillment"
+        assert exc_resubmit.json()["exclusive_invite_email"] == "store-ultra@example.com"
         exc_final = http_client.get(f"/api/v1/admin/codes/{exclusive_code}", headers=ADMIN).json()
         assert exc_final["external_order_id"] == "TB-001"
         assert exc_final["upstream_order_code"] is not None
@@ -2611,7 +2657,7 @@ def test_reset_unused_blocks_purchase_attempts_active_orders_and_disputes(compon
         canboso.balance = 5.0
         rej_first = http_client.post(
             f"/api/v1/public/codes/{rejected_16688_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "rej16688@gmail.com", "preflight_confirmed": True},
         )
         assert rej_first.status_code == 200
         assert rej_first.json()["status"] == "needs_manual_review"
@@ -2672,12 +2718,10 @@ def test_exclusive_waiting_fulfillment_metadata_and_activation_toggle(components
         assert bad_sku.json()["error_code"] == "WARRANTY_NOT_APPLICABLE"
 
         code = issue(http_client, sku="ultra_exclusive_admin")
-        redeemed = http_client.post(
-            f"/api/v1/public/codes/{code}/redeem",
-            json={"preflight_confirmed": True},
-        )
-        assert redeemed.status_code == 200
-        body = redeemed.json()
+        seed_legacy_exclusive_pending_warranty(app, code)
+        pub = http_client.get(f"/api/v1/public/codes/{code}")
+        assert pub.status_code == 200
+        body = pub.json()
         assert body["status"] == "delivered_pending_warranty"
         assert body["fulfillment"]["eta_text"] == "一般 3-7 小时内完成交付，最晚 24 小时"
         assert body["fulfillment"]["warranty_submitted_at"] is None
@@ -2761,7 +2805,7 @@ def test_exclusive_pending_upstream_enters_waiting_fulfillment_and_polls_to_deli
         monkeypatch.setattr(canboso, "purchase", pending_purchase)
         redeemed = http_client.post(
             f"/api/v1/public/codes/{code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "pending.owner@gmail.com", "preflight_confirmed": True},
         )
         assert redeemed.status_code == 200
         body = redeemed.json()
@@ -2782,8 +2826,12 @@ def test_exclusive_pending_upstream_enters_waiting_fulfillment_and_polls_to_deli
         polled = http_client.post(f"/api/v1/admin/codes/{code}/poll", headers=ADMIN)
         assert polled.status_code == 200
         polled_body = polled.json()
-        assert polled_body["status"] == "delivered_pending_warranty"
+        assert polled_body["status"] == "completed"
         assert polled_body["delivery"]["account_text"] == "store-ultra@gmail.com"
+        assert polled_body["warranty"]["status"] == "submitted"
+        assert polled_body["warranty"]["admin_email"] == "pending.owner@gmail.com"
+        pub_polled = http_client.get(f"/api/v1/public/codes/{code}").json()
+        assert pub_polled["warranty"]["admin_email_masked"] == "pending.owner@gmail.com"
 
 
 def test_random_credit_shared_slot_issue_redeem_and_delivery_message(components):
@@ -2939,7 +2987,7 @@ def test_low_balance_auto_recovery_fifo_budget_zero_calls_and_repeat_cycle(compo
         # 三个码按先后顺序提交并全部因 LOW_BALANCE 进人工处理
         assert http_client.post(
             f"/api/v1/public/codes/{exclusive_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "fifo.exc@gmail.com", "preflight_confirmed": True},
         ).json()["status"] == "needs_manual_review"
         assert http_client.post(
             f"/api/v1/public/codes/{shared_first}/redeem",
@@ -3023,10 +3071,10 @@ def test_low_balance_auto_recovery_fifo_budget_zero_calls_and_repeat_cycle(compo
 
         resub_excl = http_client.post(
             f"/api/v1/public/codes/{exclusive_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "fifo.exc.final@gmail.com", "preflight_confirmed": True},
         )
         assert resub_excl.status_code == 200
-        assert resub_excl.json()["status"] == "delivered_pending_warranty"
+        assert resub_excl.json()["status"] == "waiting_fulfillment"
 
 
 def test_low_balance_auto_recovery_blocks_non_low_balance_and_unsafe_codes(components, monkeypatch):
@@ -3108,7 +3156,7 @@ def test_low_balance_auto_recovery_blocks_non_low_balance_and_unsafe_codes(compo
         canboso.balance = 1.0
         assert http_client.post(
             f"/api/v1/public/codes/{rejected_16688_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "rej.auto@gmail.com", "preflight_confirmed": True},
         ).json()["status"] == "needs_manual_review"
         ledger.transition(
             rejected_16688_code,
@@ -3140,7 +3188,7 @@ def test_low_balance_auto_recovery_blocks_non_low_balance_and_unsafe_codes(compo
         blocked_by_sku_code = issue(http_client, sku="ultra_exclusive_admin")
         assert http_client.post(
             f"/api/v1/public/codes/{blocked_by_sku_code}/redeem",
-            json={"preflight_confirmed": True},
+            json={"buyer_email": "blocked.sku@gmail.com", "preflight_confirmed": True},
         ).json()["status"] == "needs_manual_review"
 
         canboso.balance = 500.0
@@ -3750,4 +3798,282 @@ def test_poll_sweep_paces_orders_aborts_on_cooldown_or_timeouts_and_guards_refre
         assert summary_to == {"total": 3, "polled": 2, "aborted": True}
         assert len(canboso.order_calls) == 2
         assert async_sleeps == [3.0]
+
+
+def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("PLAN2_CONFIG_FILE", raising=False)
+    monkeypatch.setenv("PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL", "  shop-invite@example.com  ")
+    env_settings = Settings.from_env()
+    assert env_settings.exclusive_admin_invite_email.strip() == "shop-invite@example.com"
+
+    from backend.telegram_forwarder import DryRunTelegramForwarder
+    from tests.conftest import Fake16688
+
+    settings = Settings(
+        db_path=str(tmp_path / "vn4.sqlite3"),
+        storage_dir=str(tmp_path / "private"),
+        admin_token="test-admin",
+        public_base_url="http://testserver",
+        execution_mode="dry_run",
+        merchant_email="merchant@example.com",
+        exclusive_admin_invite_email="shop-invite@example.com",
+        tg_warranty_enabled=True,
+        tg_admin_target="100001",
+    )
+    canboso = DryRunCanboso(initial_balance=2000.0)
+    captured_payloads: list[dict] = []
+    orig_purchase = canboso.purchase
+
+    def spy_purchase(key, payload):
+        captured_payloads.append(dict(payload))
+        return orig_purchase(key, payload)
+
+    canboso.purchase = spy_purchase
+    tg = DryRunTelegramForwarder(enabled=True, target="100001")
+    app = create_app(settings, canboso=canboso, channel=Fake16688(), mailer=Mailer(settings), tg_forwarder=tg)
+    excl_pid = SKUS["ultra_exclusive_admin"]["product_id"]
+
+    with client(app) as c:
+        # 1) Slot mode: exposes exclusive_invite_email, rejects missing/store email, sends customer_email, completes without delivery/warranty
+        slot_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        pub0 = c.get(f"/api/v1/public/codes/{slot_code}").json()
+        assert pub0["exclusive_invite_email"] == "shop-invite@example.com"
+
+        missing = c.post(f"/api/v1/public/codes/{slot_code}/redeem", json={"preflight_confirmed": True})
+        assert missing.status_code == 422 and missing.json()["error_code"] == "INVALID_EMAIL"
+
+        same_store = c.post(
+            f"/api/v1/public/codes/{slot_code}/redeem",
+            json={"buyer_email": "  SHOP-INVITE@example.com ", "preflight_confirmed": True},
+        )
+        assert same_store.status_code == 400 and same_store.json()["error_code"] == "WARRANTY_SAME_AS_STORE_EMAIL"
+
+        redeem_slot = c.post(
+            f"/api/v1/public/codes/{slot_code}/redeem",
+            json={"buyer_email": "MyAdmin@gmail.com", "buyer_email_confirm": "myadmin@gmail.com", "preflight_confirmed": True},
+        )
+        assert redeem_slot.status_code == 200, redeem_slot.text
+        slot_body = redeem_slot.json()
+        assert slot_body["status"] == "waiting_fulfillment"
+        assert slot_body["exclusive_invite_email"] == "shop-invite@example.com"
+        assert slot_body["delivery"] is None
+        assert slot_body["warranty"] is None
+        assert captured_payloads[-1] == {
+            "product_id": excl_pid,
+            "quantity": 1,
+            "customer_email": "myadmin@gmail.com",
+        }
+
+        slot_order = app.state.ledger.get_code(slot_code)["upstream_order_code"]
+        canboso.orders[slot_order]["status"] = "completed"
+        canboso.orders[slot_order]["deliveredAt"] = now_iso()
+        poll_slot = c.post(f"/api/v1/admin/codes/{slot_code}/poll", headers=ADMIN)
+        assert poll_slot.status_code == 200
+        assert poll_slot.json()["status"] == "completed"
+        assert poll_slot.json()["delivery"] is None
+        assert poll_slot.json()["warranty"] is None
+        assert any(ev["reason"] == "exclusive_fulfillment_completed" for ev in poll_slot.json()["audit_events"])
+        assert tg.sent == []
+        blocked_warranty = c.post(
+            f"/api/v1/public/codes/{slot_code}/warranty",
+            data={"admin_email": "someone.else@gmail.com"},
+        )
+        assert blocked_warranty.status_code == 409
+        assert blocked_warranty.json()["error_code"] == "WARRANTY_LOCKED"
+        assert app.state.ledger.get_code(slot_code)["warranty_json"] is None
+
+        # 2) upgrade_account mode + 16688 email masking
+        canboso.products[excl_pid]["productType"] = "upgrade_account"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerAccounts": True}
+        canboso.products[excl_pid]["availability"] = {"available": None}
+        upg_batch = c.post(
+            "/api/v1/admin/codes/batch",
+            headers=ADMIN,
+            json={"sku_key": "ultra_exclusive_admin", "channel": "16688", "goods_no": "G-UPG", "count": 1},
+        )
+        assert upg_batch.status_code == 201
+        upg_code = upg_batch.json()["codes"][0]
+        redeem_upg = c.post(
+            f"/api/v1/public/codes/{upg_code}/redeem",
+            json={"buyer_email": "UpgradeOwner@gmail.com", "preflight_confirmed": True},
+        )
+        assert redeem_upg.status_code == 200, redeem_upg.text
+        assert redeem_upg.json()["status"] == "waiting_fulfillment"
+        assert redeem_upg.json()["buyer_email_masked"] == "u***@gmail.com"
+        assert captured_payloads[-1] == {
+            "product_id": excl_pid,
+            "quantity": 1,
+            "customer_accounts": ["upgradeowner@gmail.com"],
+        }
+
+        # 3) Transitional account mode: sends {product_id, quantity}, receives credentials, auto-submits warranty + TG forward
+        canboso.products[excl_pid]["productType"] = "account"
+        canboso.products[excl_pid]["purchaseRequirements"] = {}
+        canboso.products[excl_pid]["availability"] = {"available": 20}
+        trans_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        redeem_trans = c.post(
+            f"/api/v1/public/codes/{trans_code}/redeem",
+            json={"buyer_email": "TransOwner@gmail.com", "preflight_confirmed": True},
+        )
+        assert redeem_trans.status_code == 200, redeem_trans.text
+        trans_body = redeem_trans.json()
+        assert trans_body["status"] == "completed"
+        assert trans_body["delivery"]["account_text"] == "store-ultra@example.com"
+        assert trans_body["warranty"]["status"] == "registered_upstream"
+        assert trans_body["warranty"]["admin_email_masked"] == "transowner@gmail.com"
+        assert captured_payloads[-1] == {"product_id": excl_pid, "quantity": 1}
+        assert len(tg.sent) == 1
+        assert "transowner@gmail.com" in tg.sent[0]["text"]
+
+        # 4) Pre-purchase retry adapts payload when Canboso flips account -> slot after LOW_BALANCE
+        flip_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        canboso.balance = 1.0
+        low_resp = c.post(
+            f"/api/v1/public/codes/{flip_code}/redeem",
+            json={"buyer_email": "FlipOwner@gmail.com", "preflight_confirmed": True},
+        )
+        assert low_resp.status_code == 200 and low_resp.json()["status"] == "needs_manual_review"
+        canboso.balance = 2000.0
+        canboso.products[excl_pid]["productType"] = "slot"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
+        canboso.products[excl_pid]["availability"] = {"available": None}
+        flip_retry = c.post(f"/api/v1/admin/codes/{flip_code}/retry", headers=ADMIN, json={})
+        assert flip_retry.status_code == 200, flip_retry.text
+        assert flip_retry.json()["status"] == "waiting_fulfillment"
+        assert captured_payloads[-1] == {
+            "product_id": excl_pid,
+            "quantity": 1,
+            "customer_email": "flipowner@gmail.com",
+        }
+
+        # 5) Admin retry with force_new_order + new_buyer_email on exclusive_admin (and rejects store invite email)
+        retry_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        r_init = c.post(
+            f"/api/v1/public/codes/{retry_code}/redeem",
+            json={"buyer_email": "old.owner@gmail.com", "preflight_confirmed": True},
+        )
+        assert r_init.status_code == 200
+        old_order = app.state.ledger.get_code(retry_code)["upstream_order_code"]
+        canboso.orders[old_order]["status"] = "cancelled"
+        c.post(f"/api/v1/admin/codes/{retry_code}/poll", headers=ADMIN)
+        assert app.state.ledger.get_code(retry_code)["status"] == "needs_manual_review"
+
+        bad_retry = c.post(
+            f"/api/v1/admin/codes/{retry_code}/retry",
+            headers=ADMIN,
+            json={"force_new_order": True, "new_buyer_email": "SHOP-INVITE@example.com"},
+        )
+        assert bad_retry.status_code == 400
+        assert bad_retry.json()["error_code"] == "WARRANTY_SAME_AS_STORE_EMAIL"
+
+        good_retry = c.post(
+            f"/api/v1/admin/codes/{retry_code}/retry",
+            headers=ADMIN,
+            json={"force_new_order": True, "new_buyer_email": "New.Owner@gmail.com"},
+        )
+        assert good_retry.status_code == 200, good_retry.text
+        assert good_retry.json()["status"] == "waiting_fulfillment"
+        assert good_retry.json()["buyer_email"] == "new.owner@gmail.com"
+        assert captured_payloads[-1] == {
+            "product_id": excl_pid,
+            "quantity": 1,
+            "customer_email": "new.owner@gmail.com",
+        }
+
+        # 6) 16688 delivery_on_hold hides exclusive_invite_email
+        hold_code = issue(c, sku="ultra_exclusive_admin", channel="16688", goods_no="G-HOLD")
+        app.state.ledger.transition(
+            hold_code,
+            "needs_manual_review",
+            "16688_recipient_disputed",
+            {"last_error_code": "CHANNEL16688_RECIPIENT_DISPUTED"},
+            ("unused",),
+        )
+        hold_pub = c.get(f"/api/v1/public/codes/{hold_code}").json()
+        assert hold_pub["exclusive_invite_email"] is None
+
+        # 7) Transitional account mode empty delivery goes to needs_manual_review (UPSTREAM_EMPTY_DELIVERY)
+        canboso.products[excl_pid]["productType"] = "account"
+        canboso.products[excl_pid]["purchaseRequirements"] = {}
+        canboso.products[excl_pid]["availability"] = {"available": 20}
+        empty_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        saved_purchase = canboso.purchase
+
+        def empty_account_purchase(key, payload):
+            order_code = "ORD-EXCL-EMPTY"
+            canboso.orders[order_code] = {
+                "orderCode": order_code,
+                "status": "completed",
+                "payment": {"amountUsd": 67.47},
+                "delivery": {},
+            }
+            return {
+                "order": {"orderCode": order_code, "status": "completed"},
+                "payment": {"amountUsd": 67.47},
+                "delivery": {},
+            }
+
+        canboso.purchase = empty_account_purchase
+        empty_resp = c.post(
+            f"/api/v1/public/codes/{empty_code}/redeem",
+            json={"buyer_email": "empty.owner@gmail.com", "preflight_confirmed": True},
+        )
+        canboso.purchase = saved_purchase
+        assert empty_resp.status_code == 200
+        assert empty_resp.json()["status"] == "needs_manual_review"
+        assert app.state.ledger.get_code(empty_code)["last_error_code"] == "UPSTREAM_EMPTY_DELIVERY"
+
+        # 8) Pre-purchase retry on legacy email-less row after Canboso flips to slot returns 422 INVALID_EMAIL
+        canboso.products[excl_pid]["productType"] = "slot"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
+        canboso.products[excl_pid]["availability"] = {"available": None}
+        legacy_pre = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        app.state.ledger.claim_for_purchase(
+            legacy_pre,
+            {"product_id": excl_pid, "quantity": 1},
+            None,
+            None,
+        )
+        app.state.ledger.transition(
+            legacy_pre,
+            "needs_manual_review",
+            "LOW_BALANCE",
+            {"last_error_code": "LOW_BALANCE", "last_error_message": "余额不足"},
+            ("purchasing",),
+        )
+        legacy_retry = c.post(f"/api/v1/admin/codes/{legacy_pre}/retry", headers=ADMIN, json={})
+        assert legacy_retry.status_code == 422
+        assert legacy_retry.json()["error_code"] == "INVALID_EMAIL"
+
+    # 9) Live mode without PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL hard-blocks redeem without locking code or calling upstream
+    live_calls = 0
+    live_canboso = DryRunCanboso(initial_balance=2000.0)
+    orig_live_purchase = live_canboso.purchase
+
+    def count_live_purchase(key, payload):
+        nonlocal live_calls
+        live_calls += 1
+        return orig_live_purchase(key, payload)
+
+    live_canboso.purchase = count_live_purchase
+    live_settings = Settings(
+        db_path=str(tmp_path / "vn4-live-missing-email.sqlite3"),
+        storage_dir=str(tmp_path / "private-live"),
+        admin_token="test-admin",
+        public_base_url="http://testserver",
+        execution_mode="live",
+        exclusive_admin_invite_email="",
+    )
+    live_app = create_app(live_settings, canboso=live_canboso, channel=Fake16688(), mailer=Mailer(live_settings))
+    with client(live_app) as lc:
+        live_code = issue(lc, sku="ultra_exclusive_admin", channel="taobao")
+        assert lc.get(f"/api/v1/public/codes/{live_code}").json()["exclusive_invite_email"] is None
+        blocked = lc.post(
+            f"/api/v1/public/codes/{live_code}/redeem",
+            json={"buyer_email": "buyer.live@gmail.com", "preflight_confirmed": True},
+        )
+        assert blocked.status_code == 503
+        assert blocked.json()["error_code"] == "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
+        assert live_app.state.ledger.get_code(live_code)["status"] == "unused"
+        assert live_calls == 0
 

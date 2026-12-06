@@ -568,7 +568,7 @@ export function AdminOrderDrawer({
   const forceNewOrderRequired = canReorder && !canIdempotentRetry;
   const effectiveForceNewOrder = forceNewOrderRequired || (canReorder && forceNewOrder);
   const canEditNewBuyerEmail = Boolean(
-    detail && effectiveForceNewOrder && detail.product_type === "slot"
+    detail && effectiveForceNewOrder && (detail.product_type === "slot" || isExclusive)
   );
   const trimmedNewBuyerEmail = newBuyerEmail.trim();
   const newBuyerEmailValidation =
@@ -741,7 +741,10 @@ export function AdminOrderDrawer({
                               className={`kv-value ${exclusiveStoreEmail ? "mono" : "muted"}`}
                               style={exclusiveStoreEmail ? undefined : { color: "var(--ink-3)" }}
                             >
-                              {exclusiveStoreEmail || "还没出货"}
+                              {exclusiveStoreEmail ||
+                                (detail.status === "completed"
+                                  ? "已按直连队列进组（无单独号密）"
+                                  : "待进组（邀请店铺统一邮箱）")}
                             </span>
                             {exclusiveStoreEmail && (
                               <CopyButton

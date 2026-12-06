@@ -105,6 +105,7 @@ export interface PublicCodeResponse {
   channel: Channel;
   status: CodeStatus;
   buyer_email_masked: string | null;
+  exclusive_invite_email?: string | null;
   delivery: DeliveryPayload | null;
   warranty: PublicWarrantyInfo | null;
   fulfillment: PublicFulfillmentInfo;
@@ -123,6 +124,12 @@ export interface RedeemSlotRequest {
 }
 
 export interface RedeemExclusiveRequest {
+  buyer_email: string;
+  buyer_email_confirm?: string;
+  preflight_confirmed: true;
+}
+
+export interface RedeemDirectAccountRequest {
   preflight_confirmed: true;
 }
 

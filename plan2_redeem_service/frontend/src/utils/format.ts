@@ -135,7 +135,10 @@ export function getOrderDisplayStatusMeta(item: {
   }
   if (isExclusiveUltraSku(item.sku_key)) {
     if (item.status === "validating" || item.status === "purchasing") {
-      return { label: "正在出货", tone: "info" };
+      return { label: "正在提交排队", tone: "info" };
+    }
+    if (item.status === "waiting_fulfillment") {
+      return { label: "排队进组中", tone: "warning" };
     }
     if (item.status === "delivered_pending_warranty") {
       return { label: "已发商店邮箱 · 待交保修", tone: "info" };
@@ -300,15 +303,25 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
       return { title: "发出商店邮箱", detail: "上游已秒发商店套餐邮箱，等买家建家庭组并交保修" };
     case "exclusive_order_accepted":
       return {
-        title: "上游已接单（独享）",
-        detail: "正在排队出号，一般 3-7 小时最晚 24 小时",
+        title: "上游已接单（独享排队）",
+        detail: "管理员邮箱已提交进入排队，一般 3-7 小时最晚 24 小时",
+      };
+    case "exclusive_fulfillment_completed":
+      return {
+        title: "独享进组已完成",
+        detail: "上游确认已完成家庭组开通，订单已完成",
+      };
+    case "exclusive_auto_warranty_submitted":
+      return {
+        title: "已自动登记管理员邮箱",
+        detail: "系统已用买家提交的管理员邮箱自动完成质保登记与报备",
       };
     case "shared_order_accepted":
       return { title: "上游已接单", detail: "已进入排队开通流程（通常数小时内完成，最晚 24 小时）" };
     case "shared_poll":
       return { title: "刷新过一次进度", detail: "上游仍在排队处理中，系统会继续自动跟踪" };
     case "exclusive_poll":
-      return { title: "刷新过一次进度", detail: "上游还在排队分配独立会员邮箱中，继续等就行" };
+      return { title: "刷新过一次进度", detail: "上游仍在安排进组处理中，继续等就行" };
     case "shared_fulfillment_completed":
       return { title: "邀请已发出", detail: "上游确认已发送开通邀请，订单已完成" };
     case "direct_account_delivered":

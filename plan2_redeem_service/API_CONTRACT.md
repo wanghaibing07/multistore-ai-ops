@@ -45,7 +45,7 @@
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
   2. `generic_slot`（`gpt_business_slot_1m` / `adobe_cc_slot_1m`）：非 Google 的通用邮箱邀请席位链路，接受任意合法域名邮箱（不限 `@gmail.com`），提交后进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
-  3. `exclusive_admin`（`ultra_exclusive_admin`）：Google Ultra 独享整组（发商店邮箱 + 保修登记 + 可选进组生效标记）。
+  3. `exclusive_admin`（`ultra_exclusive_admin`，前缀 `U20E`）：Google Ultra 独享整组管理员版。新机制改为“前置建组 + 前置邀请店铺邮箱 + 提货页直连提交管理员 Gmail”（4 步：关闭付款资料且不要删卡 -> 创建家庭组 -> 邀请店铺会员邮箱 -> 提交管理员 Gmail）：公开查询返回 `exclusive_invite_email`（来自 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email`，`delivery_on_hold` 时为 `null`）；核销要求传入 `buyer_email` 并校验不等于店铺邀请邮箱（否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）；下单按 Canboso 实时 `productType` / `purchaseRequirements` 自动适配（`slot` 传 `customer_email`、`upgrade_account` 传 `customer_accounts: [email]`），受理后进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独 `delivery`/`warranty` 且无需再手工登记保修）；过渡期若商品仍为 `account` 且拿到店铺凭据，则自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直落 `completed`。存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记）与存量 `delivered_pending_warranty` 旧单保持兼容。
   4. `direct_account`（其余 17 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步配号如 `gpt_pro_100` 先进入 `waiting_fulfillment` 轮询）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
 
 ### 2.2 渠道 (`channel`)
@@ -57,21 +57,22 @@
 - `unused`：未使用，等待买家提交核销
 - `validating`：枚举保留态（`backend/db.py` 已定义，当前运行期由 `claim_for_purchase()` 通过 CAS 从 `unused` 直接原子跃迁至 `purchasing`）
 - `purchasing`：正在调用 Canboso 下单（`Idempotency-Key` 已落库，防双花）
-- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h），或异步成品号（如 `gpt_pro_100`）等待配号交付
-- `delivered_pending_warranty`：独享整组已秒发商店套餐邮箱，待买家建家庭组邀请并回填保修信息
-- `completed`：履约完成（共享车位上游状态变为 `completed`/`delivered`；独享整组买家已提交保修登记；成品号直发已返回非空交付凭据）
+- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h）、独享整组新机制直连进组排队中（前端显示「排队进组中」，3-7h，最晚 24h），或异步成品号（如 `gpt_pro_100`）等待配号交付
+- `delivered_pending_warranty`：（历史与过渡兼容态）独享整组旧机制下已发商店套餐邮箱且未携带/未提交保修邮箱，待买家建家庭组邀请并回填保修信息
+- `completed`：履约完成（共享车位上游状态变为 `completed`/`delivered`；独享整组新机制上游进组完成 `exclusive_fulfillment_completed`，或过渡期/旧单已完成保修登记含自动保修 `exclusive_auto_warranty_submitted`；成品号直发已返回非空交付凭据）
 - `needs_manual_review`：触发异常需商家人工介入（价格熔断、余额不足、上游断货/报错、成品号空交付 `UPSTREAM_EMPTY_DELIVERY`、24h 超时等；对买家隐藏内部敏感原因）。其中尚未生成上游单号的 `LOW_BALANCE` 预检失败单，在 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（默认开启，后台每 60 秒轮询 + 买家刷新触发）且余额、价格与库存校验通过后，会自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它无上游单号的预检失败单也可手动通过 `reset-unused` 退回 `unused`。
 - `revoked`：兑换码已作废（退款、投诉或商家手动作废）
 
 ### 2.4 保修状态 (`warranty.status`，仅独享整组 `ultra_exclusive_admin`)
+- 新机制直连队列完成的独享整组单（`exclusive_fulfillment_completed`）无单独店铺凭据，`warranty` 返回 `null`（无需再手工登记保修）；以下状态适用于过渡期 `account` 回退自动保修单（`exclusive_auto_warranty_submitted`）与历史旧机制独享单：
 - `pending`：等待买家提交家庭组组长邮箱（免截图）
 - `submitted`：买家已提交保修信息，等待人工或后台重试向 Canboso 管理员报备（TG 未启用或自动发送失败兜底态）
 - `registered_upstream`：已向 Canboso 管理员完成报备（Telegram 自动报备成功或商家在后台手工标记）
 
 ### 2.5 通知策略（硬性要求）
 - 仅在需要商家人工介入时发送邮件通知（正常拉人完成、独享自动出货成功不发邮件打扰）：
-  1. 共享车位**超过 24 小时**仍未完成（**严禁在 6 小时发送提醒邮件**）
-  2. 独享整组买家提交保修信息：未启用 TG 自动报备时发邮件通知人工转发；启用 TG 自动报备成功时发简洁结果通知，失败时立即发告警邮件兜底（附单号、买家邮箱、脱敏错误与越南语话术）
+  1. 共享车位或独享整组直连排队（`waiting_fulfillment`）**超过 24 小时**仍未完成（**严禁在 6 小时发送提醒邮件**）
+  2. 独享整组保修登记（过渡期自动保修 `exclusive_auto_warranty_submitted` 或历史旧单手工提交）：未启用 TG 自动报备时发邮件通知人工转发；启用 TG 自动报备成功时发简洁结果通知，失败时立即发告警邮件兜底（附单号、买家邮箱、脱敏错误与转发模板）
   3. 异常报警：单笔价格超熔断上限、Canboso 余额低于阈值、上游断货/报错、订单进入 `needs_manual_review`
 
 ## 3. 通用约定
@@ -105,6 +106,7 @@
   "channel": "taobao",
   "status": "unused",
   "buyer_email_masked": null,
+  "exclusive_invite_email": null,
   "delivery": null,
   "warranty": null,
   "fulfillment": {
@@ -123,15 +125,18 @@
 ```
 - `support_wechat` 由 `PLAN2_SUPPORT_WECHAT` 配置驱动（默认空串）；配置后，买家页提货提交报错以及 `needs_manual_review`（含 `buyer_notice`）会直接引导买家添加该客服微信并提供一键复制，与内部运营 `promo.public_support_wechat` 隔离。
 - 只读透传元数据：`PublicCodeResponse` 额外透传 `fulfillment_flow`（`google_ultra_slot | generic_slot | exclusive_admin | direct_account`）与 `delivery_format`（`slot_invite | store_email | email_pass | invite_link | adobe_3field | api_relay | voucher`），完全向后兼容原有全部字段；`fulfillment.eta_text` 优先取 SKU 元数据中的 `eta_text`（`google_ultra_slot` 与 `exclusive_admin` 保留读取后台动态 SLA 配置的覆盖行为）。
-- 独享整组已出货时，`delivery` 与 `warranty` 结构：
+- `exclusive_invite_email`（`string | null`）：仅对 `ultra_exclusive_admin` 返回，读取配置项 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL`（`Settings.exclusive_admin_invite_email`；`dry_run` 未显式配置时默认返回 `store-ultra@example.com`，`live` 未配置时返回 `null`）。当订单处于 `delivery_on_hold`（如 16688 历史争议挂起）或属于其他 SKU 时，一律返回 `null`。
+- 独享整组（`ultra_exclusive_admin`）`delivery` 与 `warranty` 结构分两种形态兼容：
+  - **新机制直连队列单（`slot` / `upgrade_account`）**：`waiting_fulfillment`（前端显示「排队进组中」）与完成后 `completed`（`exclusive_fulfillment_completed`）均不产生单独商店号密，`delivery` 与 `warranty` 均为 `null`（前端直接展示「已进组生效」）。
+  - **历史旧单与过渡期 `account` 回退单**：保留原有 `delivery` 与 `warranty` 结构（下例使用占位邮箱 `store-ultra@example.com`）：
 ```json
 {
   "delivery": {
-    "account_text": "store-ultra-01@gmail.com",
+    "account_text": "store-ultra@example.com",
     "credentials": [
-      { "label": "商店套餐邮箱", "value": "store-ultra-01@gmail.com" }
+      { "label": "商店套餐邮箱", "value": "store-ultra@example.com" }
     ],
-    "raw_lines": ["store-ultra-01@gmail.com"],
+    "raw_lines": ["store-ultra@example.com"],
     "delivered_at": "2026-11-23T06:05:12+08:00"
   },
   "warranty": {
@@ -148,43 +153,53 @@
 ### 4.2 买家提交核销
 `POST /api/v1/public/codes/{code}/redeem`
 
-- 请求体（`google_ultra_slot` 与 `generic_slot`，即 `product_type == "slot"`）：
+- 请求体（`google_ultra_slot`、`generic_slot` 与 `exclusive_admin`）：
 ```json
 {
   "buyer_email": "alice@gmail.com",
   "preflight_confirmed": true
 }
 ```
-- 说明：`buyer_email` 接受任意合法域名邮箱（不限于 `@gmail.com`）；`buyer_email_confirm` 为选填兼容字段（`string | null`），不传或传空字符串时跳过二次邮箱比对，仅在显式传了非空值且与 `buyer_email` 不一致时返回 `422 EMAIL_MISMATCH`。
-- 请求体（`exclusive_admin` 与 `direct_account`，即 `product_type == "account"`）：
+- 说明：
+  - `buyer_email` 必填且需为合法邮箱；`buyer_email_confirm` 为选填兼容字段（`string | null`），不传或传空字符串时跳过二次邮箱比对，仅在显式传了非空值且与 `buyer_email` 不一致时返回 `422 EMAIL_MISMATCH`。
+  - 对 `exclusive_admin`（`ultra_exclusive_admin`）：买家需先按 4 步完成关闭付款资料（不删卡）、创建家庭组、邀请店铺会员邮箱并勾选确认项（首条为「我已经建好家庭组了」），再提交自己的常用管理员 Gmail 作为 `buyer_email`；服务端强制校验 `buyer_email` 不得等于店铺邀请邮箱（`exclusive_invite_email`，忽略大小写），相同则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`。
+  - `exclusive_admin` 下单时按 Canboso 商品实时 `productType` / `purchaseRequirements` 自动适配载荷：`slot` 传 `customer_email`、`upgrade_account` 传 `customer_accounts: [email]`；过渡期若商品仍为 `account`，则回退原 `account` 下单，拿到店铺凭据后自动用 `buyer_email` 写入保修并触发 Telegram 转发（`exclusive_auto_warranty_submitted`）。
+- 请求体（`direct_account`）：
 ```json
 {
   "preflight_confirmed": true
 }
 ```
-- `200 OK`：返回最新 `PublicCodeResponse`（`google_ultra_slot` / `generic_slot` 进入 `waiting_fulfillment`，`exclusive_admin` 进入 `delivered_pending_warranty`，`direct_account` 现货拿到交付凭据即直接 `completed`、异步配号进入 `waiting_fulfillment`；若触发熔断/余额不足/上游异常则进入 `needs_manual_review` 并返回友好 `buyer_notice`）。
-- 两类 16688 商品均凭兑换码提货，老客户端传入的 `channel_order_no` 为兼容字段。16688 共享车位的公开响应仅返回掩码邮箱，历史争议码隐藏原履约信息。
+- `200 OK`：返回最新 `PublicCodeResponse`：
+  - `google_ultra_slot` / `generic_slot`：进入 `waiting_fulfillment`；
+  - `exclusive_admin`：新机制（`slot` / `upgrade_account`）通常进入 `waiting_fulfillment`（前端显示「排队进组中」），若上游即时完成且无单独凭据则直接落为 `completed`（`exclusive_fulfillment_completed`）；过渡期 `account` 拿到店铺凭据且 `buyer_email` 合法时自动登记保修并触发 TG 转发，直接落为 `completed`（`exclusive_auto_warranty_submitted`），无合法邮箱时兼容落为 `delivered_pending_warranty`；
+  - `direct_account`：现货拿到交付凭据即直接 `completed`，异步配号进入 `waiting_fulfillment`；
+  - 若触发熔断/余额不足/上游异常则进入 `needs_manual_review` 并返回友好 `buyer_notice`。
+- 两类 16688 商品均凭兑换码提货，老客户端传入的 `channel_order_no` 为兼容字段。16688 渠道的 `slot` 类商品与 `ultra_exclusive_admin` 公开响应均仅返回掩码邮箱（`x***@domain`），历史争议码（`delivery_on_hold`）隐藏原履约信息且不返回 `exclusive_invite_email`。
 - 常见错误码：
+  - `400` `WARRANTY_SAME_AS_STORE_EMAIL`（`ultra_exclusive_admin` 传入的 `buyer_email` 与店铺邀请邮箱相同）
   - `404` `CODE_NOT_FOUND`
   - `409` `CODE_REVOKED` / `CODE_ALREADY_REDEEMED` / `ORDER_NOT_ELIGIBLE` / `CONCURRENT_IN_PROGRESS`
   - `422` `INVALID_EMAIL` / `EMAIL_MISMATCH` / `PREFLIGHT_REQUIRED`
+  - `503` `EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED`（`live` 模式下 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` 未配置时禁止锁码下单）
 
 ### 4.3 买家手动刷新上游进度
 `POST /api/v1/public/codes/{code}/refresh`
 
-- 仅对 `waiting_fulfillment` 实际触发一次限流后的 Canboso 订单查询（单码冷却 15 秒，冷却期内直接返回当前库内状态）。
+- 仅对 `waiting_fulfillment`（含车位、`ultra_exclusive_admin` 新机制排队进组及异步成品号）实际触发一次限流后的 Canboso 订单查询（单码冷却 15 秒，冷却期内直接返回当前库内状态）。对 `ultra_exclusive_admin`，若上游完成且无单独凭据则转 `completed`（`exclusive_fulfillment_completed`）；若过渡期返回店铺凭据且已有合法 `buyer_email`，则自动登记保修与 TG 转发并转 `completed`（`exclusive_auto_warranty_submitted`），无邮箱旧单则兼容转 `delivered_pending_warranty`。
 - `200 OK`：返回 `PublicCodeResponse`（可附加 `cooldown_seconds: int`）。
 
 ### 4.4 独享整组保修登记提交
 `POST /api/v1/public/codes/{code}/warranty`
 
+- 适用范围：主要用于兼容存量 `delivered_pending_warranty` 旧单、待报备旧单（`completed` 且 `warranty.status == "submitted"`）以及过渡期无 `buyer_email` 的旧式订单；新机制直连队列完成的独享整组单（`exclusive_fulfillment_completed`，无 `delivery`/`warranty`）无需再手工调用此接口。
 - 同时兼容 `Content-Type: application/json` 与 `Content-Type: multipart/form-data`：
   - `admin_email`：必填，合法邮箱，支持 Gmail 及其他常见/自定义域名邮箱（提交后会同步写入 `codes.buyer_email` 与 `codes.buyer_email_masked`；展示字段直接返回完整邮箱，不做脱敏/模糊处理）
   - `admin_email_confirm`：选填（向后兼容）；不传或传空时跳过二次比对，仅在显式传了非空值且与 `admin_email` 不一致时返回 `422 EMAIL_MISMATCH`
   - `screenshot`：**可选**（免截图默认不传；向后兼容 multipart 传图：`image/jpeg`, `image/png`, `image/webp`，最大 5MB；若显式上传了空文件仍返回 `422 SCREENSHOT_EMPTY`）
   - `note`：选填，最多 300 字
-- 防误填校验：若 `admin_email` 与交付给买家的商店套餐邮箱（`delivery.account_text`）相同（忽略大小写与前后空白），返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`。
-- 允许在 `delivered_pending_warranty`（首次提交）或 `completed` 且 `warranty.status == "submitted"`（报备前修改重提）时提交；若已 `registered_upstream` 返回 `409 WARRANTY_LOCKED`。
+- 防误填校验：若 `admin_email` 与交付给买家的商店套餐邮箱（`delivery.account_text`）或当前配置的店铺邀请邮箱（`exclusive_invite_email`）相同（忽略大小写与前后空白），返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`。
+- 允许在 `delivered_pending_warranty`（首次提交）或 `completed` 且 `warranty.status == "submitted"`（报备前修改重提）时提交；若已 `registered_upstream`，或属于新版直连已完成订单（`completed` 且 `delivery=null`、`warranty=null`），一律返回 `409 WARRANTY_LOCKED`。
 - 自动报备与兜底：
   - 若后端已启用且配置就绪 Telegram 自动报备，系统会按固定越南语模板自动向 Canboso 管理员发送私聊报备；发送成功直接流转为 `warranty.status = "registered_upstream"` 并写入 `warranty_auto_forwarded` 审计；发送失败不会让买家接口报错，仍返回 `200 OK` 且保持 `warranty.status = "submitted"`，同时记录脱敏错误并发送邮件告警，订单保留在后台 `pending_warranty_ack` / `manual_attention` 队列待重试或人工处理。
   - 若未启用 TG 自动报备，返回 `200 OK`（`status = "completed"`, `warranty.status = "submitted"`），发送保修通知邮件。
@@ -261,6 +276,7 @@
 - 计数口径说明：
   - `manual_attention`：管理台「需人工处理」统一计数，包含异常停单（`needs_manual_review`）、独享待交保修（`delivered_pending_warranty`）与独享买家已交保修待报备（`pending_warranty_ack`，即 `status="completed"` 且 `warranty.status="submitted"`）。
   - `completed`：排除 `pending_warranty_ack`，仅统计共享车位已完成或独享已向官方报备（`warranty.status="registered_upstream"`）的订单，避免与 `manual_attention` 重复计数。
+  - （注：独享整组新机制直连队列完成且 `warranty` 为空的 `completed` 订单，以及直发成品号 `completed` 订单，均计入 `completed`。）
   - `needs_manual_review` 与 `delivered_pending_warranty` 继续保留底层原始状态计数。
 
 ### 5.2 强制刷新上游余额与 SKU 行情
@@ -375,7 +391,7 @@
 ```
 - 独享单适配说明：
   - `buyer_email` 优先取 `codes.buyer_email`，历史单兜底取 `warranty.admin_email`；`buyer_email_masked` 优先返回完整邮箱（不做脱敏），历史单无明文时再兜底旧字段。
-  - `store_email` 从 `delivery_json.account_text` 提取，独享单出货后展示商店套餐邮箱，共享车位或未出货订单为 `null`。
+  - `store_email` 从 `delivery_json.account_text` 提取：历史旧单及过渡期 `account` 独享单出货后展示商店套餐邮箱；新机制直连队列独享单（无单独商店号密）、共享车位或未出货订单为 `null`（管理端订单抽屉对新机制已完成独享单显示「已按直连队列进组（无单独号密）」）。
 
 ### 5.6 兑换码详情（含完整事件流、交付凭据与保修信息）
 `GET /api/v1/admin/codes/{code}`
@@ -396,10 +412,10 @@
 - `POST /api/v1/admin/codes/{code}/poll`：立即查一次 Canboso 订单状态。上游终止的订单转待人工，保留订单号和采购记录，退款以钱包入账为准。
 - `POST /api/v1/admin/codes/{code}/revoke`：请求 `{ "reason": "买家退款", "force": false }`，作废兑换码并返回最新 `AdminCodeDetail`。已完成的单返回 `409 CANNOT_REVOKE_COMPLETED`；若已存在活跃（未取消）上游单且 `force=false`，默认返回 `409 UPSTREAM_ORDER_ACTIVE` 防误废，核实上游退款或确认需本地强制作废时传 `"force": true`。
 - `POST /api/v1/admin/codes/{code}/reset-unused`：请求 `{ "note": "" }`（`note` 最长 200 字符），仅允许将尚未生成上游单号的预检失败单（如余额不足、缺货、超限价）退回 `unused` 状态，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 CONCURRENT_IN_PROGRESS`、`409 UPSTREAM_ORDER_EXISTS`、`409 RESET_NOT_AVAILABLE`。
-- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254，已废弃仅保留兼容，不再强制校验）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（可选更换收件邮箱，格式非法返回 `422 INVALID_EMAIL`）。对尚无上游单号的订单默认复用已落库 `Idempotency-Key`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
+- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254，已废弃仅保留兼容，不再强制校验）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（在 `force_new_order=true` 时支持对 `slot` 类 SKU 与 `ultra_exclusive_admin` 更换买家/管理员邮箱，格式非法返回 `422 INVALID_EMAIL`；对 `ultra_exclusive_admin` 若新邮箱或目标邮箱等于店铺邀请邮箱 `exclusive_invite_email`，返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。重试 `ultra_exclusive_admin` 时同样按 Canboso 实时 `productType` / `purchaseRequirements` 自动适配 `customer_email`（`slot`）、`customer_accounts: [email]`（`upgrade_account`）或 `account` 下单载荷（`force_new_order=true` 且实时模式为 `slot`/`upgrade_account` 时要求邮箱合法）。对尚无上游单号的订单默认复用已落库 `Idempotency-Key`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
 - `POST /api/v1/admin/codes/{code}/upstream-refund`：请求 `{ "upstream_refund_usd": 13.47, "note": "" }`（`upstream_refund_usd >= 0`，`note` 最长 300 字符），为已有关联上游采购单号的记录登记上游实退金额（USD）以核算净损耗，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 NO_UPSTREAM_ORDER`。
 - `POST /api/v1/admin/codes/{code}/warranty-ack`：请求 `{ "note": "已发Canboso管理员" }`，将独享保修状态标记为 `registered_upstream`，返回最新 `AdminCodeDetail`。
-- `POST /api/v1/admin/codes/{code}/exclusive-activated`：请求 `{ "activated": true, "note": "" }`（`note` 最长 200 字符），仅适用于独享整组（`ultra_exclusive_admin`），维护 `fulfillment.exclusive_activated_at` 进组生效标记，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 WARRANTY_NOT_APPLICABLE`、`409 WARRANTY_NOT_ALLOWED`。
+- `POST /api/v1/admin/codes/{code}/exclusive-activated`：请求 `{ "activated": true, "note": "" }`（`note` 最长 200 字符），适用于含 `warranty.admin_email` 的独享整组（`ultra_exclusive_admin`）历史旧单与过渡期自动保修单，维护 `fulfillment.exclusive_activated_at` 进组生效标记，返回最新 `AdminCodeDetail`（新机制直连队列完成的独享单已直接视为生效，无需调用此接口）。错误码：`404 CODE_NOT_FOUND`、`409 WARRANTY_NOT_APPLICABLE`、`409 WARRANTY_NOT_ALLOWED`。
 - `POST /api/v1/admin/codes/{code}/warranty-forward`：管理员手动触发 / 重试 Telegram 私聊保修报备（带单号锁幂等防重发）。成功返回 `200 AdminCodeDetail`（状态流转为 `registered_upstream`）；未配置/未就绪返回 `503 TG_NOT_CONFIGURED`，发送失败返回 `503 TG_FORWARD_FAILED`（返回脱敏错误并记录 `warranty_tg_forward_failed` 审计），已报备返回 `409 WARRANTY_LOCKED`。
 
 ### 5.9 风控配置与邮件测试
@@ -436,6 +452,7 @@
   - `aopic=256`（申请退款）/ `aopic=65536`（退款成功）：按 `Oid` 精确匹配（避免多子单混合订单跨子单误伤）；`unused` 码自动作废且不发邮件，已使用/履约中/已完成码（或未开启自动作废时）不作废并发送人工核对告警邮件。
   - `aopic=32768`（撤销退款/退款关闭）：仅当开启 `PLAN2_AGISO_AUTO_RESTORE_ON_REFUND_CLOSE`、该子单未发生 `aopic=65536` 退款成功、兑换码从未提交提货/无上游单号、且最近一次作废确由同订单/同退款单 `aopic=256` 自动触发（`last_error_code=REFUNDED`）时，安全恢复为 `unused` 并恢复 `agiso_deliveries` 状态；其余人工作废或异常情况不自动恢复并发送人工核对告警邮件。
   - `aopic=2048`（阿奇索卡密池自动发货成功）：`PLAN2_CODE_RE` 由全部 24 个 SKU 的 `code_prefix`（含 `U20F`/`CNVA`/`GPTB`/`ADBA`/`ADBS`/`CL10`/`CL50`/`CL1H`/`CL2H`/`EL13`/`EL30`/`EL1M`）与历史兼容前缀动态编译生成，从已发卡密中提取兑换码并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；自动发货指引文案严格按各 SKU 的 `agiso_guide_key` 独立分流（含 `ultra_exclusive_slot` 专用模板 `google_ultra_antigravity_slot`，防止 `generic_slot` 或新直发品类混入 Google 家庭组/ChatGPT/Gmail 串台词，ElevenLabs 文案明确标注通过 Vibi.Pro 兑换激活，且所有买家可见模板严禁出现“上游”“$5”或供应商名称）。发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
+  - 独享整组默认发货引导模板（`agiso_guide_key="ultra_exclusive"`，`backend/agiso.py` 中的 `EXCLUSIVE_DELIVERY_GUIDE`）已同步更新为 4 步前置建组与邀请店铺邮箱流程（关闭付款资料不删卡 -> 建家庭组 -> 提货页复制店铺邮箱发邀请 -> 回提货页提交管理员 Gmail 排队，质保自成功开通日起算 30 天），`link_label` 更新为「`点链接查店铺邮箱并填管理员 Gmail 提货：`」。
 
 ### 6.2 阿奇索集成状态（管理员鉴权）
 `GET /api/v1/admin/agiso/status`
