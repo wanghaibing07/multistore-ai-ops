@@ -2786,6 +2786,9 @@ def test_exclusive_waiting_fulfillment_metadata_and_activation_toggle(components
 
 def test_exclusive_pending_upstream_enters_waiting_fulfillment_and_polls_to_delivery(components, monkeypatch):
     app, _, canboso, _, _ = components
+    excl_pid = SKUS["ultra_exclusive_admin"]["product_id"]
+    canboso.products[excl_pid]["productType"] = "account"
+    canboso.products[excl_pid]["purchaseRequirements"] = {}
     with client(app) as http_client:
         code = issue(http_client, sku="ultra_exclusive_admin")
 
@@ -4076,4 +4079,106 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
         assert blocked.json()["error_code"] == "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
         assert live_app.state.ledger.get_code(live_code)["status"] == "unused"
         assert live_calls == 0
+
+
+def test_exclusive_admin_direct_ignores_stray_delivery_credentials(tmp_path):
+    from backend.telegram_forwarder import DryRunTelegramForwarder
+    from tests.conftest import Fake16688
+
+    settings = Settings(
+        db_path=str(tmp_path / "vn4-direct-stray.sqlite3"),
+        storage_dir=str(tmp_path / "private-stray"),
+        admin_token="test-admin",
+        public_base_url="http://testserver",
+        execution_mode="dry_run",
+        exclusive_admin_invite_email="store-ultra@example.com",
+        tg_warranty_enabled=True,
+        tg_admin_target="100001",
+    )
+    canboso = DryRunCanboso(initial_balance=2000.0)
+    excl_pid = SKUS["ultra_exclusive_admin"]["product_id"]
+    orig_purchase = canboso.purchase
+    next_purchase_mode = {"status": "paid", "with_delivery": True}
+
+    def purchase_with_stray_delivery(key, payload):
+        resp = orig_purchase(key, payload)
+        order_code = resp["order"]["orderCode"]
+        resp["order"]["status"] = next_purchase_mode["status"]
+        canboso.orders[order_code]["status"] = next_purchase_mode["status"]
+        if next_purchase_mode["with_delivery"]:
+            stray = {"accounts": [{"user": "store-ultra@example.com"}]}
+            resp["delivery"] = stray
+            canboso.orders[order_code]["delivery"] = stray
+        return resp
+
+    canboso.purchase = purchase_with_stray_delivery
+    tg = DryRunTelegramForwarder(enabled=True, target="100001")
+    app = create_app(settings, canboso=canboso, channel=Fake16688(), mailer=Mailer(settings), tg_forwarder=tg)
+
+    with client(app) as c:
+        # 1) upgrade_account: status=paid + stray store email must stay waiting_fulfillment and never send TG
+        canboso.products[excl_pid]["productType"] = "upgrade_account"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerAccounts": True}
+        canboso.products[excl_pid]["availability"] = {"available": 100}
+        upg_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        r1 = c.post(
+            f"/api/v1/public/codes/{upg_code}/redeem",
+            json={"buyer_email": "DirectPaid@gmail.com", "preflight_confirmed": True},
+        )
+        assert r1.status_code == 200, r1.text
+        body1 = r1.json()
+        assert body1["status"] == "waiting_fulfillment"
+        assert body1["delivery"] is None
+        assert body1["warranty"] is None
+        assert tg.sent == []
+
+        # 1b) Polling while still paid + stray store email must stay waiting_fulfillment without TG
+        poll_paid = c.post(f"/api/v1/admin/codes/{upg_code}/poll", headers=ADMIN)
+        assert poll_paid.status_code == 200, poll_paid.text
+        ppaid_body = poll_paid.json()
+        assert ppaid_body["status"] == "waiting_fulfillment"
+        assert ppaid_body["delivery"] is None
+        assert ppaid_body["warranty"] is None
+        assert tg.sent == []
+
+        # 2) Poll completion when upstream still returns stray store email must complete cleanly without TG
+        order1 = app.state.ledger.get_code(upg_code)["upstream_order_code"]
+        canboso.orders[order1]["status"] = "completed"
+        canboso.orders[order1]["deliveredAt"] = now_iso()
+        poll1 = c.post(f"/api/v1/admin/codes/{upg_code}/poll", headers=ADMIN)
+        assert poll1.status_code == 200, poll1.text
+        pbody1 = poll1.json()
+        assert pbody1["status"] == "completed"
+        assert pbody1["delivery"] is None
+        assert pbody1["warranty"] is None
+        assert any(ev["reason"] == "exclusive_fulfillment_completed" for ev in pbody1["audit_events"])
+        assert tg.sent == []
+        w1 = c.post(
+            f"/api/v1/public/codes/{upg_code}/warranty",
+            data={"admin_email": "directpaid@gmail.com"},
+        )
+        assert w1.status_code == 409 and w1.json()["error_code"] == "WARRANTY_LOCKED"
+
+        # 3) slot: immediate status=completed + stray store email must complete directly without TG or warranty
+        canboso.products[excl_pid]["productType"] = "slot"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
+        next_purchase_mode["status"] = "completed"
+        slot_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        r2 = c.post(
+            f"/api/v1/public/codes/{slot_code}/redeem",
+            json={"buyer_email": "DirectDone@gmail.com", "preflight_confirmed": True},
+        )
+        assert r2.status_code == 200, r2.text
+        body2 = r2.json()
+        assert body2["status"] == "completed"
+        assert body2["delivery"] is None
+        assert body2["warranty"] is None
+        assert tg.sent == []
+        detail2 = c.get(f"/api/v1/admin/codes/{slot_code}", headers=ADMIN).json()
+        assert any(ev["reason"] == "exclusive_fulfillment_completed" for ev in detail2["audit_events"])
+        w2 = c.post(
+            f"/api/v1/public/codes/{slot_code}/warranty",
+            data={"admin_email": "directdone@gmail.com"},
+        )
+        assert w2.status_code == 409 and w2.json()["error_code"] == "WARRANTY_LOCKED"
 

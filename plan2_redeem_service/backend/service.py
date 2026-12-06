@@ -1014,7 +1014,25 @@ class Service:
             delivery = self._safe_delivery(self._extract_order_delivery(result), sku_key=sku_key)
             has_credentials = self._has_delivery_credentials(delivery)
             if is_exclusive_admin_sku(sku_key):
-                if has_credentials:
+                if self._is_direct_exclusive_payload(row.get("request_payload_json")):
+                    if status in {"completed", "delivered"}:
+                        updates.update({
+                            "delivery_json": None,
+                            "warranty_json": None,
+                            "completed_at": now_iso(),
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        target, reason = "completed", "exclusive_fulfillment_completed"
+                    else:
+                        updates.update({
+                            "delivery_json": None,
+                            "warranty_json": None,
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        target, reason = "waiting_fulfillment", "exclusive_order_accepted"
+                elif has_credentials:
                     buyer_email_value = str(row.get("buyer_email") or "").strip().lower()
                     if is_valid_email(buyer_email_value):
                         auto_warranty, auto_warranty_tg_ready = self._build_auto_warranty_record(
@@ -1038,20 +1056,11 @@ class Service:
                         })
                         target, reason = "delivered_pending_warranty", "exclusive_delivered"
                 elif status in {"completed", "delivered"}:
-                    if self._is_direct_exclusive_payload(row.get("request_payload_json")):
-                        updates.update({
-                            "delivery_json": None,
-                            "completed_at": now_iso(),
-                            "last_error_code": None,
-                            "last_error_message": None,
-                        })
-                        target, reason = "completed", "exclusive_fulfillment_completed"
-                    else:
-                        updates.update({
-                            "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
-                            "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
-                        })
-                        target, reason = "needs_manual_review", "exclusive_account_empty_delivery"
+                    updates.update({
+                        "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
+                        "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                    })
+                    target, reason = "needs_manual_review", "exclusive_account_empty_delivery"
                 else:
                     updates.update({"last_error_code": None, "last_error_message": None})
                     target, reason = "waiting_fulfillment", "exclusive_order_accepted"
@@ -1371,66 +1380,67 @@ class Service:
         if status in {"completed", "delivered"} or item.get("deliveredAt") or has_fresh_direct_credentials:
             if sku and sku["product_type"] == "account":
                 if is_exclusive_admin_sku(row["sku_key"]):
-                    existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
-                    fresh_delivery = self._safe_delivery(
-                        self._extract_order_delivery(item),
-                        sku_key=row["sku_key"],
-                    )
-                    has_existing_credentials = self._has_delivery_credentials(existing_delivery)
-                    has_fresh_credentials = self._has_delivery_credentials(fresh_delivery)
-                    if has_existing_credentials or has_fresh_credentials:
-                        if not has_existing_credentials:
-                            updates["delivery_json"] = json.dumps(fresh_delivery, ensure_ascii=False)
-                        has_warranty = bool(row.get("warranty_json"))
-                        buyer_email_value = str(row.get("buyer_email") or "").strip().lower()
-                        auto_warranty: Optional[dict[str, Any]] = None
-                        tg_ready = False
-                        if has_warranty:
-                            target = "completed"
-                            updates.update({
-                                "completed_at": row.get("completed_at") or now_iso(),
-                                "last_error_code": None,
-                                "last_error_message": None,
-                            })
-                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
-                        elif is_valid_email(buyer_email_value):
-                            auto_warranty, tg_ready = self._build_auto_warranty_record(
-                                str(row.get("upstream_order_code") or ""),
-                                buyer_email_value,
-                            )
-                            target = "completed"
-                            updates.update({
-                                "warranty_json": json.dumps(auto_warranty, ensure_ascii=False),
-                                "completed_at": row.get("completed_at") or now_iso(),
-                                "last_error_code": None,
-                                "last_error_message": None,
-                            })
-                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_auto_warranty_submitted"
-                        else:
-                            target = "delivered_pending_warranty"
-                            updates.update({
-                                "completed_at": None,
-                                "last_error_code": None,
-                                "last_error_message": None,
-                            })
-                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
-                        changed = self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
-                        if changed and auto_warranty is not None:
-                            if tg_ready:
-                                with self._warranty_lock(code):
-                                    self._forward_warranty_locked(code)
-                            else:
-                                self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
+                    if self._is_direct_exclusive_payload(row.get("request_payload_json")):
+                        updates.update({
+                            "completed_at": row.get("completed_at") or now_iso(),
+                            "delivery_json": None,
+                            "warranty_json": None,
+                            "last_error_code": None,
+                            "last_error_message": None,
+                        })
+                        reason = "admin_poll_completed" if is_manual_poll else "exclusive_fulfillment_completed"
+                        self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
                     else:
-                        if self._is_direct_exclusive_payload(row.get("request_payload_json")):
-                            updates.update({
-                                "completed_at": row.get("completed_at") or now_iso(),
-                                "delivery_json": None,
-                                "last_error_code": None,
-                                "last_error_message": None,
-                            })
-                            reason = "admin_poll_completed" if is_manual_poll else "exclusive_fulfillment_completed"
-                            self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
+                        fresh_delivery = self._safe_delivery(
+                            self._extract_order_delivery(item),
+                            sku_key=row["sku_key"],
+                        )
+                        has_existing_credentials = self._has_delivery_credentials(existing_delivery)
+                        has_fresh_credentials = self._has_delivery_credentials(fresh_delivery)
+                        if has_existing_credentials or has_fresh_credentials:
+                            if not has_existing_credentials:
+                                updates["delivery_json"] = json.dumps(fresh_delivery, ensure_ascii=False)
+                            has_warranty = bool(row.get("warranty_json"))
+                            buyer_email_value = str(row.get("buyer_email") or "").strip().lower()
+                            auto_warranty: Optional[dict[str, Any]] = None
+                            tg_ready = False
+                            if has_warranty:
+                                target = "completed"
+                                updates.update({
+                                    "completed_at": row.get("completed_at") or now_iso(),
+                                    "last_error_code": None,
+                                    "last_error_message": None,
+                                })
+                                reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
+                            elif is_valid_email(buyer_email_value):
+                                auto_warranty, tg_ready = self._build_auto_warranty_record(
+                                    str(row.get("upstream_order_code") or ""),
+                                    buyer_email_value,
+                                )
+                                target = "completed"
+                                updates.update({
+                                    "warranty_json": json.dumps(auto_warranty, ensure_ascii=False),
+                                    "completed_at": row.get("completed_at") or now_iso(),
+                                    "last_error_code": None,
+                                    "last_error_message": None,
+                                })
+                                reason = "admin_poll_completed" if is_manual_poll else "exclusive_auto_warranty_submitted"
+                            else:
+                                target = "delivered_pending_warranty"
+                                updates.update({
+                                    "completed_at": None,
+                                    "last_error_code": None,
+                                    "last_error_message": None,
+                                })
+                                reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
+                            changed = self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                            if changed and auto_warranty is not None:
+                                if tg_ready:
+                                    with self._warranty_lock(code):
+                                        self._forward_warranty_locked(code)
+                                else:
+                                    self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
                         else:
                             updates.update({
                                 "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
@@ -1716,7 +1726,10 @@ class Service:
                 return {}, "WARRANTY_NOT_APPLICABLE"
             if row["status"] not in {"delivered_pending_warranty", "completed"} or self._channel16688_delivery_on_hold(row):
                 return {}, "WARRANTY_NOT_ALLOWED"
-            if row["status"] == "completed" and not row.get("delivery_json") and not row.get("warranty_json"):
+            if (
+                (row["status"] == "completed" and not row.get("delivery_json") and not row.get("warranty_json"))
+                or self._is_direct_exclusive_payload(row.get("request_payload_json"))
+            ):
                 return {}, "WARRANTY_LOCKED"
             old_warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
             if old_warranty.get("status") == "registered_upstream" or bool(old_warranty.get("activated_at")):
