@@ -1463,11 +1463,7 @@
 }
 
 .buyer-page .stepper.stepper--four {
-  grid-template-columns:
-    minmax(0, 0.78fr)
-    minmax(0, 1.12fr)
-    minmax(0, 1.38fr)
-    minmax(0, 0.86fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .buyer-page .stepper--four .stepper-item {
