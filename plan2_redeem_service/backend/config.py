@@ -54,6 +54,7 @@ class Settings:
     admin_token: str = "change-me"
     canboso_base_url: str = "https://canboso.com"
     canboso_api_secret: str = ""
+    canboso_proxy_url: str = field(default="", repr=False)
     canboso_timeout_seconds: float = 25.0
     canboso_products_cache_ttl_seconds: float = 60.0
     canboso_get_retries: int = 2

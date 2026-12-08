@@ -164,6 +164,7 @@ def create_app(
             settings.canboso_timeout_seconds,
             settings.canboso_products_cache_ttl_seconds,
             settings.canboso_get_retries,
+            proxy_url=settings.canboso_proxy_url,
         )
     )
     channel = channel or (DryRun16688() if settings.execution_mode == "dry_run" else Channel16688Client(settings.channel16688_base_url, settings.channel16688_api_key, settings.channel16688_api_secret, settings.canboso_timeout_seconds))

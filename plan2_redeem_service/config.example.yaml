@@ -11,6 +11,7 @@ renewal_discount_cny: 30
 admin_token: replace-with-a-long-random-token
 canboso_base_url: https://canboso.com
 canboso_api_secret: replace-me
+canboso_proxy_url: ""
 canboso_timeout_seconds: 15
 canboso_low_balance_threshold_usd: 80
 channel16688_base_url: https://www.16688.com.cn

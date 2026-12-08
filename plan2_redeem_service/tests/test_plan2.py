@@ -4238,3 +4238,68 @@ def test_exclusive_admin_direct_ignores_stray_delivery_credentials(tmp_path):
         )
         assert w2.status_code == 409 and w2.json()["error_code"] == "WARRANTY_LOCKED"
 
+
+def test_canboso_proxy_url_config_and_client_routing(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAN2_CANBOSO_PROXY_URL", "socks5://127.0.0.1:40000")
+    loaded = Settings.from_env()
+    assert loaded.canboso_proxy_url == "socks5://127.0.0.1:40000"
+    assert "socks5://127.0.0.1:40000" not in repr(loaded)
+
+    captured: dict[str, Any] = {}
+
+    class FakeProxyClient:
+        def __init__(self, **init_kwargs):
+            captured["init_kwargs"] = init_kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def request(self, method, url, **req_kwargs):
+            captured["request"] = (method, url, req_kwargs)
+            return httpx.Response(200, json={"success": True, "balance": 123.45, "currency": "USD"})
+
+    def fail_direct_request(*args, **kwargs):
+        raise AssertionError("direct httpx.request should not be called when proxy_url is configured")
+
+    monkeypatch.setattr("httpx.Client", FakeProxyClient)
+    monkeypatch.setattr("httpx.request", fail_direct_request)
+
+    client_with_proxy = CanbosoClient(
+        "https://canboso.com",
+        "buyer-secret",
+        timeout=12.0,
+        proxy_url="socks5://127.0.0.1:40000",
+    )
+    result = client_with_proxy.get_balance()
+    assert result["balance"] == 123.45
+    assert captured["init_kwargs"] == {
+        "proxy": "socks5://127.0.0.1:40000",
+        "timeout": 12.0,
+        "trust_env": False,
+    }
+    assert captured["request"][0] == "GET"
+    assert captured["request"][1] == "https://canboso.com/api/v2/telegram-buyer/balance"
+    assert captured["request"][2]["params"] == {"key": "buyer-secret"}
+
+    live_settings = Settings(
+        execution_mode="live",
+        db_path=str(tmp_path / "live_proxy.sqlite3"),
+        storage_dir=str(tmp_path / "live_private"),
+        canboso_api_secret="buyer-secret",
+        canboso_proxy_url="socks5://127.0.0.1:40000",
+    )
+    created_clients: list[CanbosoClient] = []
+    orig_init = CanbosoClient.__init__
+
+    def spy_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        created_clients.append(self)
+
+    monkeypatch.setattr(CanbosoClient, "__init__", spy_init)
+    create_app(settings=live_settings)
+    assert len(created_clients) == 1
+    assert created_clients[0].proxy_url == "socks5://127.0.0.1:40000"
+

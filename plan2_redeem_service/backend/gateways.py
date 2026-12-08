@@ -194,8 +194,10 @@ class CanbosoClient:
         endpoint_quotas_per_window: Optional[dict[str, int]] = None,
         max_inline_429_wait_seconds: int = 15,
         max_rate_limit_wait_seconds: float = 15.0,
+        proxy_url: str = "",
     ):
         self.base_url, self.api_secret, self.timeout = base_url.rstrip("/"), api_secret, timeout
+        self.proxy_url = (proxy_url or "").strip()
         self.products_cache_ttl_seconds = max(0.0, float(products_cache_ttl_seconds))
         self.max_get_retries = max(0, int(max_get_retries))
         self.rate_limit_window_seconds = max(1.0, float(rate_limit_window_seconds))
@@ -312,7 +314,11 @@ class CanbosoClient:
         for attempt in range(max_attempts):
             self._acquire_rate_limit_slot(bucket, bypass_cooldown=_bypass_cooldown)
             try:
-                r = httpx.request(method, self.base_url + path, headers=headers, timeout=self.timeout, **kwargs)
+                if self.proxy_url:
+                    with httpx.Client(proxy=self.proxy_url, timeout=self.timeout, trust_env=False) as http_client:
+                        r = http_client.request(method, self.base_url + path, headers=headers, **kwargs)
+                else:
+                    r = httpx.request(method, self.base_url + path, headers=headers, timeout=self.timeout, **kwargs)
             except httpx.TimeoutException as e:
                 if attempt + 1 < max_attempts:
                     backoff = 0.5 * (attempt + 1)
