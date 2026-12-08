@@ -8,6 +8,12 @@
 - `plan1_auto_restock/`：16688 自营卡密秒发 + Canboso 低水位自动补库守护进程（`pyproject.toml`、`plan1_auto_restock/`、`tests/`）。
 - `plan2_redeem_service/`：自助提货/兑换码与售后履约服务（后端 `backend/` + `tests/` + `pyproject.toml`；前端 `frontend/` 为 React + Vite，构建产物 `frontend/dist/` 由后端同源托管并随源码同步版本化）。
 
+## 本地会话状态卡（跨会话背景同步）
+
+- 新会话涉及线上业务状态、上游渠道（Canboso / 4 号）现状、SKU 上下架或未决跟进事项时，**启动时先读取 `.local_data/session-context.md`**（若存在）快速对齐背景；历史记录仅作线索，执行决策仍以实时线上核验为准。
+- 每次重大上线、SKU/上游策略变更或长任务收尾时，直接覆盖更新 `.local_data/session-context.md`（控制在 50 行以内）。
+- `.local_data/session-context.md` 属本地运行态文件，已被 `.gitignore` 与 `.githooks/pre-commit` 禁止入库；**严禁提交到 Git，且本地也不得写入密钥、Token、真实 IP 或买家敏感明文**。
+
 ## 云端生产环境与默认运维入口（强制默认）
 
 - `plan2_redeem_service` 的固定生产服务运行在云端主机（SSH 别名 `plan2-prod`，由本机 `~/.ssh/config` 解析；严禁将真实 IP、私钥、`.env` 或管理员 Token 写入任何版本化文件）。
