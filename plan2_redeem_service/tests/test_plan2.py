@@ -199,7 +199,8 @@ def test_any_valid_email_domain_is_accepted_for_redeem_and_warranty(components):
             json={"buyer_email": "Owner@163.com", "buyer_email_confirm": "owner@163.com", "preflight_confirmed": True},
         )
         assert delivered.status_code == 200
-        assert delivered.json()["status"] == "waiting_fulfillment"
+        assert delivered.json()["status"] == "completed"
+        assert delivered.json()["warranty"]["admin_email_masked"] == "owner@163.com"
         assert delivered.json()["buyer_email_masked"] == "owner@163.com"
         assert app.state.ledger.get_code(exclusive_code)["buyer_email"] == "owner@163.com"
 
@@ -284,7 +285,7 @@ def test_timeout_after_charge_replay_reuses_idempotency_key(tmp_path):
     assert first.json()["status"] == "needs_manual_review"
     original_key = app.state.ledger.get_code(code)["idempotency_key"]
     retry = c.post(f"/api/v1/admin/codes/{code}/retry", headers=ADMIN, json={})
-    assert retry.json()["status"] == "waiting_fulfillment"
+    assert retry.json()["status"] == "completed"
     assert app.state.ledger.get_code(code)["idempotency_key"] == original_key
     assert canboso.charge_count == 1
 
@@ -928,7 +929,7 @@ def test_smtp_failure_does_not_break_purchase_warranty_or_overview(components, m
             f"/api/v1/public/codes/{code}/redeem",
             json={"buyer_email": "smtp.owner@gmail.com", "preflight_confirmed": True},
         )
-        assert red.status_code == 200 and red.json()["status"] == "waiting_fulfillment"
+        assert red.status_code == 200 and red.json()["status"] == "completed"
         assert red.json()["exclusive_invite_email"] == "store-ultra@example.com"
 
         legacy_code = issue(c, sku_key="ultra_exclusive_admin")
@@ -2525,7 +2526,7 @@ def test_reset_unused_allows_buyer_resubmit_after_low_balance_and_preserves_orde
             json={"buyer_email": "reset.exc2@gmail.com", "preflight_confirmed": True},
         )
         assert exc_resubmit.status_code == 200
-        assert exc_resubmit.json()["status"] == "waiting_fulfillment"
+        assert exc_resubmit.json()["status"] == "completed"
         assert exc_resubmit.json()["exclusive_invite_email"] == "store-ultra@example.com"
         exc_final = http_client.get(f"/api/v1/admin/codes/{exclusive_code}", headers=ADMIN).json()
         assert exc_final["external_order_id"] == "TB-001"
@@ -2830,14 +2831,16 @@ def test_exclusive_pending_upstream_enters_waiting_fulfillment_and_polls_to_deli
         assert polled.status_code == 200
         polled_body = polled.json()
         assert polled_body["status"] == "completed"
-        assert polled_body["delivery"] is None
-        assert polled_body["warranty"] is None
+        assert polled_body["delivery"]["account_text"] == "store-ultra@gmail.com"
+        assert polled_body["warranty"]["status"] == "submitted"
+        assert polled_body["warranty"]["admin_email"] == "pending.owner@gmail.com"
         assert polled_body["buyer_email"] == "pending.owner@gmail.com"
-        assert any(ev["reason"] == "exclusive_fulfillment_completed" for ev in polled_body["audit_events"])
+        assert any(ev["reason"] == "exclusive_auto_warranty_submitted" for ev in polled_body["audit_events"])
         pub_polled = http_client.get(f"/api/v1/public/codes/{code}").json()
         assert pub_polled["status"] == "completed"
-        assert pub_polled["delivery"] is None
-        assert pub_polled["warranty"] is None
+        assert pub_polled["delivery"]["account_text"] == "store-ultra@gmail.com"
+        assert pub_polled["warranty"]["status"] == "submitted"
+        assert pub_polled["warranty"]["admin_email_masked"] == "pending.owner@gmail.com"
 
         legacy_code = issue(http_client, sku="ultra_exclusive_admin")
         app.state.ledger.transition(
@@ -3110,7 +3113,7 @@ def test_low_balance_auto_recovery_fifo_budget_zero_calls_and_repeat_cycle(compo
             json={"buyer_email": "fifo.exc.final@gmail.com", "preflight_confirmed": True},
         )
         assert resub_excl.status_code == 200
-        assert resub_excl.json()["status"] == "waiting_fulfillment"
+        assert resub_excl.json()["status"] == "completed"
 
 
 def test_low_balance_auto_recovery_blocks_non_low_balance_and_unsafe_codes(components, monkeypatch):
@@ -3871,6 +3874,9 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
 
     with client(app) as c:
         # 1) Slot mode: exposes exclusive_invite_email, rejects missing/store email, sends customer_email, completes without delivery/warranty
+        canboso.products[excl_pid]["productType"] = "slot"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
+        canboso.products[excl_pid]["availability"] = {"available": None}
         slot_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
         pub0 = c.get(f"/api/v1/public/codes/{slot_code}").json()
         assert pub0["exclusive_invite_email"] == "shop-invite@example.com"
@@ -3943,7 +3949,7 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
         }
 
         # 3) Canboso admin_ultra_invite catalog shape (productType=account + empty purchaseRequirements):
-        # still sends customer_email directly, enters waiting_fulfillment without delivery/warranty/TG, and completes cleanly
+        # falls back to account payload (omits customer_email), auto-submits warranty and forwards to TG
         canboso.products[excl_pid]["productType"] = "account"
         canboso.products[excl_pid]["purchaseRequirements"] = {}
         canboso.products[excl_pid]["availability"] = {"available": 340}
@@ -3954,25 +3960,16 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
         )
         assert redeem_trans.status_code == 200, redeem_trans.text
         trans_body = redeem_trans.json()
-        assert trans_body["status"] == "waiting_fulfillment"
-        assert trans_body["delivery"] is None
-        assert trans_body["warranty"] is None
+        assert trans_body["status"] == "completed"
+        assert trans_body["delivery"]["account_text"] == "store-ultra@example.com"
+        assert trans_body["warranty"]["status"] == "registered_upstream"
+        assert trans_body["warranty"]["admin_email_masked"] == "transowner@gmail.com"
         assert captured_payloads[-1] == {
             "product_id": excl_pid,
             "quantity": 1,
-            "customer_email": "transowner@gmail.com",
         }
-        assert tg.sent == []
-        trans_order = app.state.ledger.get_code(trans_code)["upstream_order_code"]
-        canboso.orders[trans_order]["status"] = "completed"
-        canboso.orders[trans_order]["deliveredAt"] = now_iso()
-        poll_trans = c.post(f"/api/v1/admin/codes/{trans_code}/poll", headers=ADMIN)
-        assert poll_trans.status_code == 200
-        assert poll_trans.json()["status"] == "completed"
-        assert poll_trans.json()["delivery"] is None
-        assert poll_trans.json()["warranty"] is None
-        assert any(ev["reason"] == "exclusive_fulfillment_completed" for ev in poll_trans.json()["audit_events"])
-        assert tg.sent == []
+        assert len(tg.sent) == 1
+        assert "transowner@gmail.com" in tg.sent[0]["text"]
 
         # 4) Pre-purchase retry adapts payload when Canboso flips account -> upgrade_account after LOW_BALANCE
         flip_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
@@ -3999,6 +3996,9 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
         canboso.products[excl_pid]["availability"] = {"available": 340}
 
         # 5) Admin retry with force_new_order + new_buyer_email on exclusive_admin (and rejects store invite email)
+        canboso.products[excl_pid]["productType"] = "slot"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
+        canboso.products[excl_pid]["availability"] = {"available": None}
         retry_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
         r_init = c.post(
             f"/api/v1/public/codes/{retry_code}/redeem",
@@ -4044,16 +4044,19 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
         hold_pub = c.get(f"/api/v1/public/codes/{hold_code}").json()
         assert hold_pub["exclusive_invite_email"] is None
 
-        # 7) Direct exclusive admin purchase returning immediate completed with empty delivery completes cleanly (no UPSTREAM_EMPTY_DELIVERY)
+        # 7) Immediate completed with empty delivery must enter needs_manual_review (UPSTREAM_EMPTY_DELIVERY)
+        # in both account fallback mode and direct slot mode, and manual poll must not clear it while still empty
         canboso.products[excl_pid]["productType"] = "account"
         canboso.products[excl_pid]["purchaseRequirements"] = {}
         canboso.products[excl_pid]["availability"] = {"available": 340}
         empty_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
         saved_purchase = canboso.purchase
+        empty_seq = {"n": 0}
 
         def empty_account_purchase(key, payload):
             captured_payloads.append(dict(payload))
-            order_code = "ORD-EXCL-EMPTY"
+            empty_seq["n"] += 1
+            order_code = f"ORD-EXCL-EMPTY-{empty_seq['n']}"
             canboso.orders[order_code] = {
                 "orderCode": order_code,
                 "status": "completed",
@@ -4071,16 +4074,39 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
             f"/api/v1/public/codes/{empty_code}/redeem",
             json={"buyer_email": "empty.owner@gmail.com", "preflight_confirmed": True},
         )
-        canboso.purchase = saved_purchase
         assert empty_resp.status_code == 200
-        assert empty_resp.json()["status"] == "completed"
+        assert empty_resp.json()["status"] == "needs_manual_review"
         assert empty_resp.json()["delivery"] is None
         assert empty_resp.json()["warranty"] is None
+        assert app.state.ledger.get_code(empty_code)["last_error_code"] == "UPSTREAM_EMPTY_DELIVERY"
         assert captured_payloads[-1] == {
             "product_id": excl_pid,
             "quantity": 1,
-            "customer_email": "empty.owner@gmail.com",
         }
+
+        canboso.products[excl_pid]["productType"] = "slot"
+        canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
+        canboso.products[excl_pid]["availability"] = {"available": None}
+        empty_direct_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        empty_direct_resp = c.post(
+            f"/api/v1/public/codes/{empty_direct_code}/redeem",
+            json={"buyer_email": "empty.direct@gmail.com", "preflight_confirmed": True},
+        )
+        canboso.purchase = saved_purchase
+        assert empty_direct_resp.status_code == 200
+        assert empty_direct_resp.json()["status"] == "needs_manual_review"
+        assert empty_direct_resp.json()["delivery"] is None
+        assert empty_direct_resp.json()["warranty"] is None
+        assert app.state.ledger.get_code(empty_direct_code)["last_error_code"] == "UPSTREAM_EMPTY_DELIVERY"
+        assert captured_payloads[-1] == {
+            "product_id": excl_pid,
+            "quantity": 1,
+            "customer_email": "empty.direct@gmail.com",
+        }
+        poll_empty_direct = c.post(f"/api/v1/admin/codes/{empty_direct_code}/poll", headers=ADMIN)
+        assert poll_empty_direct.status_code == 200
+        assert poll_empty_direct.json()["status"] == "needs_manual_review"
+        assert poll_empty_direct.json()["last_error_code"] == "UPSTREAM_EMPTY_DELIVERY"
 
         # 8) Pre-purchase retry on legacy email-less row after Canboso flips to slot returns 422 INVALID_EMAIL
         canboso.products[excl_pid]["productType"] = "slot"
@@ -4215,7 +4241,7 @@ def test_exclusive_admin_direct_ignores_stray_delivery_credentials(tmp_path):
         )
         assert w1.status_code == 409 and w1.json()["error_code"] == "WARRANTY_LOCKED"
 
-        # 3) slot: immediate status=completed + stray store email must complete directly without TG or warranty
+        # 3) slot: immediate 0s status=completed + store email falls back to auto-warranty + TG forward
         canboso.products[excl_pid]["productType"] = "slot"
         canboso.products[excl_pid]["purchaseRequirements"] = {"customerEmail": True}
         next_purchase_mode["status"] = "completed"
@@ -4227,16 +4253,46 @@ def test_exclusive_admin_direct_ignores_stray_delivery_credentials(tmp_path):
         assert r2.status_code == 200, r2.text
         body2 = r2.json()
         assert body2["status"] == "completed"
-        assert body2["delivery"] is None
-        assert body2["warranty"] is None
-        assert tg.sent == []
+        assert body2["delivery"]["account_text"] == "store-ultra@example.com"
+        assert body2["warranty"]["status"] == "registered_upstream"
+        assert len(tg.sent) == 1
+        assert "directdone@gmail.com" in tg.sent[0]["text"]
         detail2 = c.get(f"/api/v1/admin/codes/{slot_code}", headers=ADMIN).json()
-        assert any(ev["reason"] == "exclusive_fulfillment_completed" for ev in detail2["audit_events"])
+        assert any(ev["reason"] == "exclusive_auto_warranty_submitted" for ev in detail2["audit_events"])
         w2 = c.post(
             f"/api/v1/public/codes/{slot_code}/warranty",
             data={"admin_email": "directdone@gmail.com"},
         )
         assert w2.status_code == 409 and w2.json()["error_code"] == "WARRANTY_LOCKED"
+
+        # 4) Direct-payload 0s completed fallback without valid buyer_email enters delivered_pending_warranty and permits manual warranty
+        fallback_code = issue(c, sku="ultra_exclusive_admin", channel="taobao")
+        state, claimed_fb = app.state.ledger.claim_for_purchase(
+            fallback_code,
+            {"product_id": excl_pid, "quantity": 1, "customer_email": "fallback.placeholder@gmail.com"},
+            None,
+            None,
+        )
+        assert state == "claimed"
+        fb_pub = app.state.service._purchase(
+            fallback_code,
+            claimed_fb,
+            app.state.ledger.get_sku("ultra_exclusive_admin"),
+            68.24,
+        )
+        assert fb_pub["status"] == "delivered_pending_warranty"
+        assert fb_pub["delivery"]["account_text"] == "store-ultra@example.com"
+        assert fb_pub["warranty"]["status"] == "pending"
+        assert app.state.ledger.get_code(fallback_code)["warranty_json"] is None
+        w3 = c.post(
+            f"/api/v1/public/codes/{fallback_code}/warranty",
+            data={"admin_email": "ManualFallback@gmail.com", "admin_email_confirm": "manualfallback@gmail.com"},
+        )
+        assert w3.status_code == 200, w3.text
+        assert w3.json()["status"] == "completed"
+        assert w3.json()["warranty"]["status"] == "registered_upstream"
+        assert len(tg.sent) == 2
+        assert "manualfallback@gmail.com" in tg.sent[1]["text"]
 
 
 def test_canboso_proxy_url_config_and_client_routing(monkeypatch, tmp_path):

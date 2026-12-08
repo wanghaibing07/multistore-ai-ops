@@ -337,7 +337,7 @@ def test_public_endpoints_never_leak_valid_promo_and_empty_config_degrades_clean
             },
         )
         assert exc_redeem.status_code == 200
-        assert exc_redeem.json()["status"] == "waiting_fulfillment"
+        assert exc_redeem.json()["status"] == "completed"
         exc_refresh = client.post(f"/api/v1/public/codes/{exc_public}/refresh")
         assert exc_refresh.status_code == 200
         for resp in (client.get(f"/api/v1/public/codes/{exc_public}"), exc_redeem, exc_refresh):

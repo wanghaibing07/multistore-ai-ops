@@ -809,7 +809,7 @@ class Service:
                     return {}, "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
                 if normalized == store_invite_email:
                     return {}, "WARRANTY_SAME_AS_STORE_EMAIL"
-            if sku["product_type"] == "slot" or is_exclusive:
+            if sku["product_type"] == "slot":
                 payload["customer_email"] = normalized
         trade_no = ""
         marketplace_unavailable = False
@@ -893,9 +893,11 @@ class Service:
         live_type = str((live_item or {}).get("productType") or sku["product_type"]).strip().lower()
         reqs = (live_item or {}).get("purchaseRequirements")
         reqs = reqs if isinstance(reqs, dict) else {}
+        if live_type == "slot" or bool(reqs.get("customerEmail")):
+            return "slot"
         if live_type == "upgrade_account" or bool(reqs.get("customerAccounts")):
             return "upgrade_account"
-        return "slot"
+        return "account"
 
     @staticmethod
     def _is_direct_exclusive_payload(raw_payload_json: Optional[str]) -> bool:
@@ -1012,24 +1014,15 @@ class Service:
             delivery = self._safe_delivery(self._extract_order_delivery(result), sku_key=sku_key)
             has_credentials = self._has_delivery_credentials(delivery)
             if is_exclusive_admin_sku(sku_key):
-                if self._is_direct_exclusive_payload(row.get("request_payload_json")):
-                    if status in {"completed", "delivered"}:
-                        updates.update({
-                            "delivery_json": None,
-                            "warranty_json": None,
-                            "completed_at": now_iso(),
-                            "last_error_code": None,
-                            "last_error_message": None,
-                        })
-                        target, reason = "completed", "exclusive_fulfillment_completed"
-                    else:
-                        updates.update({
-                            "delivery_json": None,
-                            "warranty_json": None,
-                            "last_error_code": None,
-                            "last_error_message": None,
-                        })
-                        target, reason = "waiting_fulfillment", "exclusive_order_accepted"
+                is_direct_exclusive = self._is_direct_exclusive_payload(row.get("request_payload_json"))
+                if is_direct_exclusive and status not in {"completed", "delivered"}:
+                    updates.update({
+                        "delivery_json": None,
+                        "warranty_json": None,
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    })
+                    target, reason = "waiting_fulfillment", "exclusive_order_accepted"
                 elif has_credentials:
                     buyer_email_value = str(row.get("buyer_email") or "").strip().lower()
                     if is_valid_email(buyer_email_value):
@@ -1054,9 +1047,14 @@ class Service:
                         })
                         target, reason = "delivered_pending_warranty", "exclusive_delivered"
                 elif status in {"completed", "delivered"}:
+                    empty_delivery_message = (
+                        "上游直传邮箱下单时 0 秒返回已完成且未返回凭据，未进入排队，请核对 Canboso 订单并人工报备"
+                        if is_direct_exclusive
+                        else "上游显示已完成但未返回账号凭据，请核对 Canboso 订单"
+                    )
                     updates.update({
                         "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
-                        "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                        "last_error_message": empty_delivery_message,
                     })
                     target, reason = "needs_manual_review", "exclusive_account_empty_delivery"
                 else:
@@ -1376,7 +1374,13 @@ class Service:
         if status in {"completed", "delivered"} or item.get("deliveredAt") or has_fresh_direct_credentials:
             if sku and sku["product_type"] == "account":
                 if is_exclusive_admin_sku(row["sku_key"]):
-                    if self._is_direct_exclusive_payload(row.get("request_payload_json")):
+                    is_direct_exclusive = self._is_direct_exclusive_payload(row.get("request_payload_json"))
+                    is_direct_empty_review = (
+                        is_direct_exclusive
+                        and row["status"] == "needs_manual_review"
+                        and row.get("last_error_code") == "UPSTREAM_EMPTY_DELIVERY"
+                    )
+                    if is_direct_exclusive and not is_direct_empty_review:
                         updates.update({
                             "completed_at": row.get("completed_at") or now_iso(),
                             "delivery_json": None,
@@ -1438,9 +1442,14 @@ class Service:
                                 else:
                                     self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
                         else:
+                            empty_delivery_message = (
+                                "上游直传邮箱下单时 0 秒返回已完成且未返回凭据，未进入排队，请核对 Canboso 订单并人工报备"
+                                if is_direct_empty_review
+                                else "上游显示已完成但未返回账号凭据，请核对 Canboso 订单"
+                            )
                             updates.update({
                                 "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
-                                "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                                "last_error_message": empty_delivery_message,
                             })
                             reason = "admin_poll_empty_delivery" if is_manual_poll else "exclusive_account_empty_delivery"
                             self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
@@ -1724,7 +1733,11 @@ class Service:
                 return {}, "WARRANTY_NOT_ALLOWED"
             if (
                 (row["status"] == "completed" and not row.get("delivery_json") and not row.get("warranty_json"))
-                or self._is_direct_exclusive_payload(row.get("request_payload_json"))
+                or (
+                    self._is_direct_exclusive_payload(row.get("request_payload_json"))
+                    and not row.get("delivery_json")
+                    and not row.get("warranty_json")
+                )
             ):
                 return {}, "WARRANTY_LOCKED"
             old_warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
