@@ -13,7 +13,7 @@
 | `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `google_ultra_slot` | `slot_invite` | `slot` | `6ac26aaeec73a42d6430a837` | 后台配置 | `$13.47` | `$16.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `google_ultra_slot` | `slot_invite` | `slot` | `6aa13981fcf511ee841365b2` | 后台配置 | `$17.02` | `$20.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `google_ultra_slot` | `slot_invite` | `slot` | `6b1103e116018071fe89a263` | 后台配置 | `$49.38` | `$55.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
-| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin` | `store_email` | `account` | `6ae03419c0080f9e15f695a8` | 后台配置 | `$67.50` | `$72.00` | 按步骤关闭付款资料并邀请店铺会员邮箱后，提交常用管理员 Gmail 排队进组；一般 3-7 小时内完成交付，最晚 24 小时 |
+| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin` | `store_email` | `account` | `6b1698e604feb2c14e743f59` | 后台配置 | `$68.24` | `$72.00` | 按步骤关闭付款资料并邀请店铺会员邮箱后，提交常用管理员 Gmail 排队进组；一般 3-7 小时内完成交付，最晚 24 小时 |
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `direct_account` | `email_pass` | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `direct_account` | `email_pass` | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` | 下单后 24 小时内人工配号交付，请收藏本页随时查看进度 |

@@ -134,8 +134,8 @@ SKUS = {
         "product_type": "account",
         "fulfillment_flow": "exclusive_admin",
         "delivery_format": "store_email",
-        "product_id": "6ae03419c0080f9e15f695a8",
-        "reference_price_usd": 67.50,
+        "product_id": "6b1698e604feb2c14e743f59",
+        "reference_price_usd": 68.24,
         "max_cost_usd": 72.0,
         "eta_text": "按步骤关闭付款资料并邀请店铺会员邮箱后，提交常用管理员 Gmail 排队进组；一般 3-7 小时内完成交付，最晚 24 小时",
         "retention_upgrade_eligible": False,
@@ -809,7 +809,7 @@ class Service:
                     return {}, "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
                 if normalized == store_invite_email:
                     return {}, "WARRANTY_SAME_AS_STORE_EMAIL"
-            if sku["product_type"] == "slot":
+            if sku["product_type"] == "slot" or is_exclusive:
                 payload["customer_email"] = normalized
         trade_no = ""
         marketplace_unavailable = False
@@ -893,11 +893,9 @@ class Service:
         live_type = str((live_item or {}).get("productType") or sku["product_type"]).strip().lower()
         reqs = (live_item or {}).get("purchaseRequirements")
         reqs = reqs if isinstance(reqs, dict) else {}
-        if live_type == "slot" or bool(reqs.get("customerEmail")):
-            return "slot"
         if live_type == "upgrade_account" or bool(reqs.get("customerAccounts")):
             return "upgrade_account"
-        return "account"
+        return "slot"
 
     @staticmethod
     def _is_direct_exclusive_payload(raw_payload_json: Optional[str]) -> bool:
@@ -1272,8 +1270,6 @@ class Service:
             not force_new_order
             and is_exclusive
             and pre_purchase_only
-            and not orig_payload.get("customer_email")
-            and not orig_payload.get("customer_accounts")
             and is_valid_email(target_email or "")
         ):
             resolved_payload = self._build_purchase_payload(sku, live_item, target_email)

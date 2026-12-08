@@ -51,10 +51,10 @@ def _issue_and_redeem_exclusive(c: TestClient) -> tuple[str, str]:
         {
             "upstream_order_code": f"DRY-ORD-{code.replace('-', '')}",
             "upstream_status": "completed",
-            "cost_usd": 67.5,
+            "cost_usd": 68.24,
             "delivery_json": json.dumps(delivery, ensure_ascii=False),
             "request_payload_json": json.dumps(
-                {"product_id": "6ae03419c0080f9e15f695a8", "quantity": 1},
+                {"product_id": "6b1698e604feb2c14e743f59", "quantity": 1},
                 ensure_ascii=False,
             ),
             "idempotency_key": f"redeem:{code}",
