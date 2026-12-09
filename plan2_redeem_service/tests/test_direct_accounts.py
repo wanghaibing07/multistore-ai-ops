@@ -429,9 +429,6 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         assert any(c["value"] == "capcut-pro-demo@example.com" for c in body_cc["delivery"]["credentials"])
 
         # 2) Exclusive admin lifecycle (new upfront-invite slot flow -> poll -> completed -> 30d retention)
-        u20e_pid = by_key["ultra_exclusive_admin"]["canboso_product_id"]
-        canboso.products[u20e_pid]["productType"] = "slot"
-        canboso.products[u20e_pid]["purchaseRequirements"] = {"customerEmail": True}
         u20e_code = _issue(client, "ultra_exclusive_admin")
         r_u20e = client.post(
             f"/api/v1/public/codes/{u20e_code}/redeem",

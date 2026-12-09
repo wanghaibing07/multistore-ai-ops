@@ -496,16 +496,7 @@ class Ledger:
             return "RESET_NOT_AVAILABLE"
         if self._has_active_agiso_refund(conn, row):
             return "RESET_NOT_AVAILABLE"
-        blocked_marks = ",".join("?" for _ in PURCHASE_ATTEMPT_AUDIT_REASONS)
-        has_purchase_attempt = conn.execute(
-            f"""SELECT 1 FROM audit_events WHERE code=? AND (
-                to_status IN ('waiting_fulfillment', 'delivered_pending_warranty', 'completed')
-                OR (from_status='needs_manual_review' AND to_status='purchasing')
-                OR reason IN ({blocked_marks})
-            ) LIMIT 1""",
-            (code, *PURCHASE_ATTEMPT_AUDIT_REASONS),
-        ).fetchone()
-        if has_purchase_attempt is not None:
+        if self._has_purchase_attempt(conn, code):
             return "RESET_NOT_AVAILABLE"
         latest_review = conn.execute(
             """SELECT reason FROM audit_events
@@ -516,6 +507,22 @@ class Ledger:
         if not latest_review or latest_review["reason"] not in allowed_preflight_reasons:
             return "RESET_NOT_AVAILABLE"
         return ""
+
+    def _has_purchase_attempt(self, conn: sqlite3.Connection, code: str) -> bool:
+        blocked_marks = ",".join("?" for _ in PURCHASE_ATTEMPT_AUDIT_REASONS)
+        has_purchase_attempt = conn.execute(
+            f"""SELECT 1 FROM audit_events WHERE code=? AND (
+                to_status IN ('waiting_fulfillment', 'delivered_pending_warranty', 'completed')
+                OR (from_status='needs_manual_review' AND to_status='purchasing')
+                OR reason IN ({blocked_marks})
+            ) LIMIT 1""",
+            (code, *PURCHASE_ATTEMPT_AUDIT_REASONS),
+        ).fetchone()
+        return has_purchase_attempt is not None
+
+    def has_purchase_attempt(self, code: str) -> bool:
+        with closing(self.connect()) as conn:
+            return self._has_purchase_attempt(conn, code)
 
     def can_reset_to_unused(self, row: dict[str, Any]) -> bool:
         if not self._is_reset_candidate_row(row):

@@ -809,8 +809,7 @@ class Service:
                     return {}, "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
                 if normalized == store_invite_email:
                     return {}, "WARRANTY_SAME_AS_STORE_EMAIL"
-            if sku["product_type"] == "slot":
-                payload["customer_email"] = normalized
+            payload["customer_email"] = normalized
         trade_no = ""
         marketplace_unavailable = False
         verification_revision = 0
@@ -897,7 +896,7 @@ class Service:
             return "slot"
         if live_type == "upgrade_account" or bool(reqs.get("customerAccounts")):
             return "upgrade_account"
-        return "account"
+        return "slot"
 
     @staticmethod
     def _is_direct_exclusive_payload(raw_payload_json: Optional[str]) -> bool:
@@ -1160,15 +1159,19 @@ class Service:
             self.ledger.transition(code, "needs_manual_review", f"admin_retry_failed:{reason}", {"last_error_code": reason, "last_error_message": error_message}, ("needs_manual_review",))
             self.alert(code, reason)
             return self.admin_detail(self.ledger.get_code(code)), reason
-        pre_purchase_only = (not row.get("upstream_order_code")) and (
-            row.get("last_error_code")
-            in {
-                "LOW_BALANCE",
-                "UPSTREAM_OUT_OF_STOCK",
-                "PRICE_LIMIT_EXCEEDED",
-                "CHANNEL16688_UNAVAILABLE",
-                "CHANNEL16688_ORDER_UNVERIFIED",
-            }
+        pre_purchase_only = (
+            (not row.get("upstream_order_code"))
+            and (not self.ledger.has_purchase_attempt(code))
+            and (
+                row.get("last_error_code")
+                in {
+                    "LOW_BALANCE",
+                    "UPSTREAM_OUT_OF_STOCK",
+                    "PRICE_LIMIT_EXCEEDED",
+                    "CHANNEL16688_UNAVAILABLE",
+                    "CHANNEL16688_ORDER_UNVERIFIED",
+                }
+            )
         )
         if (
             (force_new_order or pre_purchase_only)
