@@ -676,18 +676,18 @@ class DryRunCanboso:
             "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
             "6b105c82466cf27600359526": {"productId": "6b105c82466cf27600359526", "name": "Gmail Stable YTB Trial", "productType": "account", "price": {"amount": 0.96, "currency": "USD"}, "availability": {"available": 126}},
             "6b05b9119363e03673ecb940": {"productId": "6b05b9119363e03673ecb940", "name": "Gmail Multi Trial", "productType": "account", "price": {"amount": 1.22, "currency": "USD"}, "availability": {"available": 50}},
-            "6b0f7dfb035522f04bad5e08": {"productId": "6b0f7dfb035522f04bad5e08", "name": "Gmail Old 201X-202X YTB Trial", "productType": "account", "price": {"amount": 1.91, "currency": "USD"}, "availability": {"available": 50}},
+            "6b17111e3c147a05e8ec655d": {"productId": "6b17111e3c147a05e8ec655d", "name": "Gmail Old 201X-202X YTB Trial", "productType": "account", "price": {"amount": 1.82, "currency": "USD"}, "availability": {"available": 50}},
             "6b09c6c75141b688825cf975": {"productId": "6b09c6c75141b688825cf975", "name": "CapCut Pro 30d Personal", "productType": "account", "price": {"amount": 1.33, "currency": "USD"}, "availability": {"available": 45}},
-            "6b0f141f035522f04b989c01": {"productId": "6b0f141f035522f04b989c01", "name": "Canva Pro Team Invite 1m", "productType": "account", "price": {"amount": 0.39, "currency": "USD"}, "availability": {"available": 28}},
-            "6b085e9add968f5f7c5acd4d": {"productId": "6b085e9add968f5f7c5acd4d", "name": "ChatGPT Business Slot 1m", "productType": "slot", "price": {"amount": 11.43, "currency": "USD"}, "availability": {"available": 22}},
-            "6b02b72a50b74633a57b789c": {"productId": "6b02b72a50b74633a57b789c", "name": "Adobe Creative Cloud Account 1m", "productType": "account", "price": {"amount": 9.46, "currency": "USD"}, "availability": {"available": 37}},
+            "6b1708b83c147a05e8ea2e75": {"productId": "6b1708b83c147a05e8ea2e75", "name": "Canva Pro Team Invite 1m", "productType": "account", "price": {"amount": 0.38, "currency": "USD"}, "availability": {"available": 28}},
+            "6b170a063c147a05e8ea8096": {"productId": "6b170a063c147a05e8ea8096", "name": "ChatGPT Business Slot 1m", "productType": "slot", "price": {"amount": 11.37, "currency": "USD"}, "availability": {"available": 22}},
+            "6b02b72a50b74633a57b789c": {"productId": "6b02b72a50b74633a57b789c", "name": "Adobe Creative Cloud Account 1m", "productType": "account", "price": {"amount": 11.37, "currency": "USD"}, "availability": {"available": 37}},
             "6b0908ffdd968f5f7c7f040d": {"productId": "6b0908ffdd968f5f7c7f040d", "name": "Adobe Creative Cloud Slot 1m", "productType": "slot", "price": {"amount": 10.10, "currency": "USD"}, "availability": {"available": 74}},
-            "6ae86f885edeecad99ca2c42": {"productId": "6ae86f885edeecad99ca2c42", "name": "Claude API 10M VIP2", "productType": "account", "price": {"amount": 1.36, "currency": "USD"}, "availability": {"available": 499}},
-            "6ae86fa95edeecad99ca33e4": {"productId": "6ae86fa95edeecad99ca33e4", "name": "Claude API 50M VIP2", "productType": "account", "price": {"amount": 2.90, "currency": "USD"}, "availability": {"available": 345}},
-            "6ae871515edeecad99caaf06": {"productId": "6ae871515edeecad99caaf06", "name": "Claude API 100M VIP3", "productType": "account", "price": {"amount": 6.44, "currency": "USD"}, "availability": {"available": 131}},
-            "6ae8715c5edeecad99cab2f7": {"productId": "6ae8715c5edeecad99cab2f7", "name": "Claude API 200M VIP3", "productType": "account", "price": {"amount": 9.11, "currency": "USD"}, "availability": {"available": 83}},
-            "6abcd1857181c2d5630b8201": {"productId": "6abcd1857181c2d5630b8201", "name": "ElevenLabs 131K Vibi.Pro", "productType": "account", "price": {"amount": 2.25, "currency": "USD"}, "availability": {"available": 513}},
-            "6ab51747675d4138eb8765ac": {"productId": "6ab51747675d4138eb8765ac", "name": "ElevenLabs 300K Vibi.Pro", "productType": "account", "price": {"amount": 4.54, "currency": "USD"}, "availability": {"available": 159}},
+            "6b170a7c3c147a05e8ea96f8": {"productId": "6b170a7c3c147a05e8ea96f8", "name": "Claude API 10M VIP2", "productType": "account", "price": {"amount": 1.48, "currency": "USD"}, "availability": {"available": 499}},
+            "6b170ac03c147a05e8eaa86e": {"productId": "6b170ac03c147a05e8eaa86e", "name": "Claude API 50M VIP2", "productType": "account", "price": {"amount": 3.22, "currency": "USD"}, "availability": {"available": 345}},
+            "6b170be03c147a05e8eaee37": {"productId": "6b170be03c147a05e8eaee37", "name": "Claude API 100M VIP3", "productType": "account", "price": {"amount": 6.63, "currency": "USD"}, "availability": {"available": 131}},
+            "6b170c0b3c147a05e8eaf8c9": {"productId": "6b170c0b3c147a05e8eaf8c9", "name": "Claude API 200M VIP3", "productType": "account", "price": {"amount": 10.95, "currency": "USD"}, "availability": {"available": 83}},
+            "6b170f473c147a05e8ebc886": {"productId": "6b170f473c147a05e8ebc886", "name": "ElevenLabs 131K Vibi.Pro", "productType": "account", "price": {"amount": 2.66, "currency": "USD"}, "availability": {"available": 513}},
+            "6b170f513c147a05e8ebcbda": {"productId": "6b170f513c147a05e8ebcbda", "name": "ElevenLabs 300K Vibi.Pro", "productType": "account", "price": {"amount": 5.65, "currency": "USD"}, "availability": {"available": 159}},
             "6ab51740675d4138eb8764a5": {"productId": "6ab51740675d4138eb8764a5", "name": "ElevenLabs 1M Vibi.Pro", "productType": "account", "price": {"amount": 10.25, "currency": "USD"}, "availability": {"available": 66}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
@@ -736,25 +736,25 @@ class DryRunCanboso:
                 delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
             elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21"}:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
-            elif product_id == "6b0f7dfb035522f04bad5e08":
+            elif product_id == "6b17111e3c147a05e8ec655d":
                 delivery = {"accounts": [{"user": "gmail-old-demo@gmail.com", "password": "DryRunGmailOld!123", "verifyEmail": "old-recovery@example.com"}]}
             elif product_id == "6b09c6c75141b688825cf975":
                 delivery = {"accounts": [{"user": "capcut-pro-demo@example.com", "password": "DryRunCapCut!123"}]}
-            elif product_id == "6b0f141f035522f04b989c01":
+            elif product_id == "6b1708b83c147a05e8ea2e75":
                 delivery = {"accounts": ["https://www.canva.com/brand/join?token=DRYRUNCANVA001"]}
             elif product_id == "6b02b72a50b74633a57b789c":
                 delivery = {"accounts": ["adobe-demo@example.com|MailPass!123|AdobePass!456"]}
-            elif product_id == "6ae86f885edeecad99ca2c42":
+            elif product_id == "6b170a7c3c147a05e8ea96f8":
                 delivery = {"accounts": ["https://api.nghimmo.com/redeem|sk-vip2-10m-dryrun-key"]}
-            elif product_id == "6ae86fa95edeecad99ca33e4":
+            elif product_id == "6b170ac03c147a05e8eaa86e":
                 delivery = {"accounts": ["https://api.nghimmo.com/redeem|sk-vip2-50m-dryrun-key"]}
-            elif product_id == "6ae871515edeecad99caaf06":
+            elif product_id == "6b170be03c147a05e8eaee37":
                 delivery = {"accounts": ["https://redeem.teamsoclo.site|CDK-VIP3-100M-DRYRUN"]}
-            elif product_id == "6ae8715c5edeecad99cab2f7":
+            elif product_id == "6b170c0b3c147a05e8eaf8c9":
                 delivery = {"accounts": ["https://redeem.teamsoclo.site|CDK-VIP3-200M-DRYRUN"]}
-            elif product_id == "6abcd1857181c2d5630b8201":
+            elif product_id == "6b170f473c147a05e8ebc886":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-131K-DRYRUN-01"]}
-            elif product_id == "6ab51747675d4138eb8765ac":
+            elif product_id == "6b170f513c147a05e8ebcbda":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-300K-DRYRUN-01"]}
             elif product_id == "6ab51740675d4138eb8764a5":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-1M-DRYRUN-01"]}

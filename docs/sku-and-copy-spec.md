@@ -20,18 +20,18 @@
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示邮箱与密码（手工精养 7-15 天·全设备可登·24h 首登保） |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b0f7dfb035522f04bad5e08` | `G90854840` | `$1.91` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b17111e3c147a05e8ec655d` | `G90854840` | `$1.82` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码 |
 | `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `direct_account` | `email_pass` | `account` | `6b09c6c75141b688825cf975` | `G14859982` | `$1.33` | `$1.80` | 现货秒发，一般数秒内自动显示账号密码（限 1 台手机 + 1 台电脑登录） |
-| `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `direct_account` | `invite_link` | `account` | `6b0f141f035522f04b989c01` | 后台配置 | `$0.39` | `$0.70` | 现货秒发，一般数秒内自动显示一次性加入链接，点击即可开通 Pro |
-| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `generic_slot` | `slot_invite` | `slot` | `6b085e9add968f5f7c5acd4d` | 后台配置 | `$11.43` | `$13.50` | 提交后排队发邀请到您的邮箱，最晚 24 小时内开通独享 Workspace |
-| `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `direct_account` | `adobe_3field` | `account` | `6b02b72a50b74633a57b789c` | 后台配置 | `$9.46` | `$11.20` | 现货秒发，一般数秒内自动显示邮箱与 Adobe 登录凭据（限 2 设备） |
+| `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `direct_account` | `invite_link` | `account` | `6b1708b83c147a05e8ea2e75` | 后台配置 | `$0.38` | `$0.70` | 现货秒发，一般数秒内自动显示一次性加入链接，点击即可开通 Pro |
+| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `generic_slot` | `slot_invite` | `slot` | `6b170a063c147a05e8ea8096` | 后台配置 | `$11.37` | `$13.50` | 提交后排队发邀请到您的邮箱，最晚 24 小时内开通独享 Workspace |
+| `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `direct_account` | `adobe_3field` | `account` | `6b02b72a50b74633a57b789c` | 后台配置 | `$11.37` | `$12.50` | 现货秒发，一般数秒内自动显示邮箱与 Adobe 登录凭据（限 2 设备） |
 | `adobe_cc_slot_1m` | `ADBS` | Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充） | `generic_slot` | `slot_invite` | `slot` | `6b0908ffdd968f5f7c7f040d` | 后台配置 | `$10.10` | `$12.00` | 提交您的 Adobe 邮箱后排队拉入官方团队，最晚 24 小时内发邀请邮件 |
-| `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6ae86f885edeecad99ca2c42` | 后台配置 | `$1.36` | `$1.90` | 现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com） |
-| `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6ae86fa95edeecad99ca33e4` | 后台配置 | `$2.90` | `$3.80` | 现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com） |
-| `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `direct_account` | `api_relay` | `account` | `6ae871515edeecad99caaf06` | 后台配置 | `$6.44` | `$8.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site） |
-| `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `direct_account` | `api_relay` | `account` | `6ae8715c5edeecad99cab2f7` | 后台配置 | `$9.11` | `$11.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site） |
-| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6abcd1857181c2d5630b8201` | 后台配置 | `$2.25` | `$2.90` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
-| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6ab51747675d4138eb8765ac` | 后台配置 | `$4.54` | `$5.60` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
+| `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6b170a7c3c147a05e8ea96f8` | 后台配置 | `$1.48` | `$1.90` | 现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com） |
+| `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6b170ac03c147a05e8eaa86e` | 后台配置 | `$3.22` | `$3.80` | 现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com） |
+| `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `direct_account` | `api_relay` | `account` | `6b170be03c147a05e8eaee37` | 后台配置 | `$6.63` | `$8.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site） |
+| `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `direct_account` | `api_relay` | `account` | `6b170c0b3c147a05e8eaf8c9` | 后台配置 | `$10.95` | `$12.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site） |
+| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6b170f473c147a05e8ebc886` | 后台配置 | `$2.66` | `$2.90` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
+| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6b170f513c147a05e8ebcbda` | 后台配置 | `$5.65` | `$6.30` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
 | `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `direct_account` | `voucher` | `account` | `6ab51740675d4138eb8764a5` | 后台配置 | `$10.25` | `$12.20` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期） |
 
 ### 四类履约链路与多格式交付边界

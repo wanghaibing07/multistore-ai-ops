@@ -28,18 +28,18 @@
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | `false` |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | `false` |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | `false` |
-| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b0f7dfb035522f04bad5e08` | `G90854840` | `$1.91` | `$2.50` | `false` |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b17111e3c147a05e8ec655d` | `G90854840` | `$1.82` | `$2.50` | `false` |
 | `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | `G14859982` | `$1.33` | `$1.80` | `false` |
-| `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `account` | `direct_account` | `invite_link` | `6b0f141f035522f04b989c01` | — | `$0.39` | `$0.70` | `false` |
-| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `slot` | `generic_slot` | `slot_invite` | `6b085e9add968f5f7c5acd4d` | — | `$11.43` | `$13.50` | `false` |
-| `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `account` | `direct_account` | `adobe_3field` | `6b02b72a50b74633a57b789c` | — | `$9.46` | `$11.20` | `false` |
+| `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `account` | `direct_account` | `invite_link` | `6b1708b83c147a05e8ea2e75` | — | `$0.38` | `$0.70` | `false` |
+| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `slot` | `generic_slot` | `slot_invite` | `6b170a063c147a05e8ea8096` | — | `$11.37` | `$13.50` | `false` |
+| `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `account` | `direct_account` | `adobe_3field` | `6b02b72a50b74633a57b789c` | — | `$11.37` | `$12.50` | `false` |
 | `adobe_cc_slot_1m` | `ADBS` | Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充） | `slot` | `generic_slot` | `slot_invite` | `6b0908ffdd968f5f7c7f040d` | — | `$10.10` | `$12.00` | `false` |
-| `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6ae86f885edeecad99ca2c42` | — | `$1.36` | `$1.90` | `false` |
-| `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6ae86fa95edeecad99ca33e4` | — | `$2.90` | `$3.80` | `false` |
-| `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6ae871515edeecad99caaf06` | — | `$6.44` | `$8.00` | `false` |
-| `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6ae8715c5edeecad99cab2f7` | — | `$9.11` | `$11.00` | `false` |
-| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6abcd1857181c2d5630b8201` | — | `$2.25` | `$2.90` | `false` |
-| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51747675d4138eb8765ac` | — | `$4.54` | `$5.60` | `false` |
+| `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b170a7c3c147a05e8ea96f8` | — | `$1.48` | `$1.90` | `false` |
+| `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b170ac03c147a05e8eaa86e` | — | `$3.22` | `$3.80` | `false` |
+| `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6b170be03c147a05e8eaee37` | — | `$6.63` | `$8.00` | `false` |
+| `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6b170c0b3c147a05e8eaf8c9` | — | `$10.95` | `$12.00` | `false` |
+| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6b170f473c147a05e8ebc886` | — | `$2.66` | `$2.90` | `false` |
+| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6b170f513c147a05e8ebcbda` | — | `$5.65` | `$6.30` | `false` |
 | `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51740675d4138eb8764a5` | — | `$10.25` | `$12.20` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：

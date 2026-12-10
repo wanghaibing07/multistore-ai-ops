@@ -397,7 +397,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
-            "gmail_old_ytb_trial": ("GMLO", "6b0f7dfb035522f04bad5e08", 2.50),
+            "gmail_old_ytb_trial": ("GMLO", "6b17111e3c147a05e8ec655d", 2.50),
             "capcut_pro_30d": ("CC30", "6b09c6c75141b688825cf975", 1.80),
         }
         for sku_key, (prefix, product_id, max_cost) in expected_expanded.items():
