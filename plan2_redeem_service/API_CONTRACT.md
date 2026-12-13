@@ -126,6 +126,11 @@
 - `support_wechat` 由 `PLAN2_SUPPORT_WECHAT` 配置驱动（默认空串）；配置后，买家页提货提交报错以及 `needs_manual_review`（含 `buyer_notice`）会直接引导买家添加该客服微信并提供一键复制，与内部运营 `promo.public_support_wechat` 隔离。
 - 只读透传元数据：`PublicCodeResponse` 额外透传 `fulfillment_flow`（`google_ultra_slot | generic_slot | exclusive_admin | direct_account`）与 `delivery_format`（`slot_invite | store_email | email_pass | invite_link | adobe_3field | api_relay | voucher`），完全向后兼容原有全部字段；`fulfillment.eta_text` 优先取 SKU 元数据中的 `eta_text`（`google_ultra_slot` 与 `exclusive_admin` 保留读取后台动态 SLA 配置的覆盖行为）。
 - `exclusive_invite_email`（`string | null`）：仅对 `ultra_exclusive_admin` 返回，读取配置项 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL`（`Settings.exclusive_admin_invite_email`；`dry_run` 未显式配置时默认返回 `store-ultra@example.com`，`live` 未配置时返回 `null`）。当订单处于 `delivery_on_hold`（如 16688 历史争议挂起）或属于其他 SKU 时，一律返回 `null`。
+- `fulfillment` 脱敏进度扩展字段（对 `exclusive_admin` 返回，其余 SKU 或 `delivery_on_hold` 均为 `null`）：
+  - `progress_stage`：`"submitted" | "dispatched" | "accepted" | "processing" | "completed" | "action_required" | "manual_review" | null`
+  - `progress_label`：面向买家的脱敏中文阶段说明（严禁透出 Dot、Canboso、真实邮箱或上游单号）
+  - `progress_hint`：可选买家可操作纠偏提示（例如付款资料未关闭或未收到家庭组邀请时给出明确引导）
+  - `progress_updated_at`：最近一次派单、回信解析或上游状态查询的时间（ISO-8601）
 - 独享整组（`ultra_exclusive_admin`）`delivery` 与 `warranty` 结构分两种形态兼容：
   - **新机制直连队列单（`slot` / `upgrade_account`）**：`waiting_fulfillment`（前端显示「排队进组中」）与完成后 `completed`（`exclusive_fulfillment_completed`）均不产生单独商店号密，`delivery` 与 `warranty` 均为 `null`（前端直接展示「已进组生效」）。
   - **历史旧单与过渡期 `account` 回退单**：保留原有 `delivery` 与 `warranty` 结构（下例使用占位邮箱 `store-ultra@example.com`）：
@@ -645,3 +650,80 @@
 - 类型强校验：`kind="upgrade"` 仅允许 `retention_upgrade_eligible == true` 的已完成订单，`kind="renewal"` 仅允许 `exclusive_admin` 已完成订单；其余 SKU（含 `ultra_exclusive_slot`、`generic_slot` 与 `direct_account`）一律返回 `409 RETENTION_KIND_MISMATCH`。
 - `dry_run` 模式下模拟记录到 `Mailer.sent` 而不连接真实 SMTP（返回 `status="simulated"`, `simulated=true`）；`live` 模式下未配置 SMTP 返回 `503 SMTP_NOT_CONFIGURED`，发信异常返回 `503 SMTP_ERROR`（不抛 500）。
 - 已发送且未传 `force=true` 返回 `200 OK`（`status="already_sent"`, `already_sent=true`）；成功发送后记录 `audit_events`。
+
+## 9. 独享整组 Dot 自动化履约与运行期配置
+
+当 `exclusive_admin_fulfillment_provider == "dot_email"` 时，`ultra_exclusive_admin` 买家核销提交后由服务端经 SMTP 自动发送结构化派单邮件触发 Dot 机器人下单并私信上游，再通过 **QQ IMAP 自动收信解析**、**Webhook 回调** 与 **可选外部状态 API（`PLAN2_DOT_STATUS_API_URL`）** 同步进度并更新买家等待界面。Dot 订单与 Canboso 通道完全隔离（绝不回退调用 Canboso `get_order`）。默认仍为 `canboso` 直连模式，完全向后兼容。
+
+### 9.1 Dot 回调 Webhook（独立 Token 鉴权）
+`POST /api/v1/webhooks/dot`
+- 鉴权头：`X-Dot-Token: <token>` 或 `Authorization: Bearer <token>`（与 `PLAN2_DOT_WEBHOOK_TOKEN` 常量时间比对；未配置返回 `503 DOT_WEBHOOK_NOT_CONFIGURED`，校验失败返回 `401 UNAUTHORIZED`）。
+- 请求体：
+```json
+{
+  "code": "U20E-XXXX-YYYY",
+  "status": "pm_sent",
+  "upstream_order_code": "ORDER-123456",
+  "cost_usd": 49.38,
+  "pm_sent": true,
+  "note": "Bot placed order and sent PM",
+  "buyer_hint": null,
+  "error_code": null,
+  "event_id": "evt-001"
+}
+```
+- 支持状态：`accepted | ordered | pm_sent | processing | completed | activated | done | payment_profile_open | invite_missing | need_buyer_action | price_exceeded | out_of_stock | low_balance | failed | rejected`。
+- 行为：按 `event_id` 幂等去重；对 `completed` / `revoked` / `delivered_pending_warranty` 终态订单忽略非终态覆盖；若新绑定 `upstream_order_code` 且已配置 `PLAN2_DOT_STATUS_API_URL`、当前仍为 `waiting_fulfillment`，立即顺手触发一次外部状态 API 核验（未配置时绝不回退调用 Canboso）。
+- `200 OK`：`{ "ok": true, "code", "status", "dot_stage", "duplicate", "ignored", "upstream_polled" }`。
+
+### 9.2 独享整组与 Dot 运行期配置（管理员鉴权）
+- `GET /api/v1/admin/settings/exclusive`：返回当前生效的非敏感独享与 Dot 配置（优先 SQLite `runtime_settings` 覆盖，未覆盖时回退 `.env`）、`overrides` 键列表及 `.env` 基础设施就绪布尔值 `capabilities`（`smtp_configured`、`imap_configured`、`webhook_configured`、`status_api_configured`、`dot_ready`），绝不返回任何密钥或密码。
+- `PATCH /api/v1/admin/settings/exclusive`：支持局部热更新或置 `null`/空串回退 `.env`：
+  - `exclusive_admin_invite_email`
+  - `exclusive_admin_fulfillment_provider`（`"canboso" | "dot_email"`）
+  - `dot_trigger_email`
+  - `dot_reply_allowed_senders`
+  - `dot_imap_enabled`
+  - `dot_reply_timeout_minutes`（`5..1440`）
+  - 切换或保持 `dot_email` 时执行合并校验：必须同时配置有效的 `exclusive_admin_invite_email` 与 `dot_trigger_email`，且 `dot_trigger_email` 不能与店铺邀请邮箱或系统发信邮箱相同，非 `dry_run` 下需已配置 SMTP；缺失或冲突时返回 `400 DOT_CONFIG_INCOMPLETE` 并附具体缺失项说明。
+
+### 9.3 手动拉取 Dot 回信与联调测试（管理员鉴权）
+- `POST /api/v1/admin/dot/sync-replies`：主动执行一次 IMAP 收信解析（严格校验发件人白名单与 `Message-ID` 幂等去重），返回 `{ "ok", "checked", "matched", "test_matched", "updated_codes", "ignored", "errors" }`（其中 `test_matched` 单独统计 `[PLAN2-DOT-TEST]` 联调测试回信）。
+- `POST /api/v1/admin/dot/test-email`：向配置的 `dot_trigger_email` 发送带 `[PLAN2-DOT-TEST]` 标记的非下单测试邮件，返回 `{ "ok", "recipient", "message_id", "mode" }`。
+
+### 9.4 单笔订单 Dot 派单重发与人工回执推进（管理员鉴权）
+- `POST /api/v1/admin/codes/{code}/dot-dispatch`：
+  - 请求体：`{ "force": false }`
+  - 针对 `ultra_exclusive_admin` 处于 `waiting_fulfillment` / `needs_manual_review` 且已有买家邮箱的订单发送/补发 Dot 派单邮件；若非 Dot 订单已有有效 `upstream_order_code`，返回 `409 DOT_CONFLICT_EXISTING_UPSTREAM` 拦截双渠道扣费；已派单过且 `force=false` 返回 `409 DOT_ALREADY_DISPATCHED`；已派过单的重发自动标记 `ACTION: RECHECK_ONLY`（`stage="rechecking"`）并附带既有 `upstream_order_code`。此外，凡走 Dot 通道（`dot_fulfillment` 非空）的订单在列表/详情中 `can_reorder=false`，严禁调用旧 Canboso `POST /api/v1/admin/codes/{code}/retry`；零成本失败的 Dot 单（无 `upstream_order_code` / `cost_usd` / `pm_sent` 等）允许通过 `POST /api/v1/admin/codes/{code}/reset-unused` 重置回 `unused`。返回更新后的 `AdminCodeDetail`。
+  - 管理端列表项 `AdminCodeItem` 新增 `dot_timeout_alerted_at`（超时未回信告警时间）；详情 `dot_fulfillment` 新增 `buyer_recheck_count` 与 `last_buyer_recheck_at`。
+- `POST /api/v1/admin/codes/{code}/dot-update`：
+  - 请求体：
+  ```json
+  {
+    "status": "completed",
+    "upstream_order_code": "ORDER-123456",
+    "cost_usd": 49.38,
+    "pm_sent": true,
+    "note": "人工核验已完成",
+    "buyer_hint": null,
+    "error_code": null,
+    "poll_now": true
+  }
+  ```
+  - 允许人工补录回执、绑定上游单号并立刻查询上游 API，或直接将直连独享单从 `waiting_fulfillment` / `needs_manual_review` 完结为 `completed`；若订单已处于 `completed` / `revoked` / `delivered_pending_warranty` 终态或非独享整组 SKU，返回 `409 DOT_NOT_APPLICABLE`。返回更新后的 `AdminCodeDetail`。
+
+### 9.5 买家刷新联动 (`POST /api/v1/public/codes/{code}/refresh`)
+- 对 `dot_email` 通道处于 `waiting_fulfillment` 或近 7 天 `needs_manual_review` 的订单，买家触发手动刷新时会在全局 15 秒冷却保护下顺带执行一次只读 IMAP 回信同步；若配置了 `PLAN2_DOT_STATUS_API_URL` 且存在 `upstream_order_code` 则查询外部状态 API（绝不调用 Canboso）。若仍处于等待态，返回非零 `cooldown_seconds`。
+
+### 9.6 买家输入规范化、公共响应字段与受控自助重核
+- **公共路径与输入容错**：`/api/v1/public/codes/{code}`、`redeem`、`refresh`、`recheck`、`warranty` 统一清洗兑换码中的全角字符、零宽字符、空白与尾部中英文标点；公共接口参数校验错误返回友好中文 `422 INVALID_INPUT`；内部配置缺失（`DOT_NOT_CONFIGURED` / `SMTP_NOT_CONFIGURED` / `EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED`）对外统一脱敏为 `503 SERVICE_TEMPORARILY_UNAVAILABLE`。
+- **独享管理员邮箱校验**：`ultra_exclusive_admin` 的 `redeem` / `warranty` 硬拦截常见非 Google 消费邮箱（QQ/163/Outlook 等，返回 `400 NON_GOOGLE_EMAIL_NOT_SUPPORTED`），保留 `@gmail.com` / `@googlemail.com` 与 Google Workspace 自定义域名。
+- **`PublicCodeResponse.fulfillment` 进度分流与重核字段**：
+  - `progress_stage`：`"submitted" | "dispatched" | "accepted" | "processing" | "completed" | "action_required" | "manual_review" | null`（仅需买家动作的异常返回 `action_required`，超时/商家侧故障统一归为 `manual_review`）。
+  - `action_reason`：`"payment_profile_open" | "invite_missing" | "buyer_action_required" | null`。
+  - `buyer_recheck_eligible`（`bool`）、`buyer_recheck_remaining`（`int`，单码上限 2 次）、`buyer_recheck_cooldown_seconds`（`int`，两次重核冷却 600 秒）。
+- **受控买家自助重核**：`POST /api/v1/public/codes/{code}/recheck`
+  - 请求体：`{ "confirmed": true, "note": "可选补充说明（<=200字）" }`
+  - 严格前置条件：仅限 `dot_email` 通道、`status == "needs_manual_review"`、错误码属于 `DOT_PAYMENT_PROFILE_OPEN` 或 `DOT_INVITE_MISSING`、`confirmed == true`、未超 2 次上限且距上次重核满 600 秒。
+  - 行为：原子更新为 `waiting_fulfillment`（`dot_stage="rechecking"`）并发送 `ACTION: RECHECK_ONLY` 邮件（绝不触发新下单）；若 SMTP 失败则原子回滚并不消耗重核次数。
+  - 错误码：`400 RECHECK_CONFIRM_REQUIRED`、`404 CODE_NOT_FOUND`、`409 RECHECK_NOT_AVAILABLE`、`409 RECHECK_LIMIT_REACHED`、`429 RECHECK_COOLDOWN`（附 `retry_after_seconds`）、`503 SERVICE_TEMPORARILY_UNAVAILABLE`。

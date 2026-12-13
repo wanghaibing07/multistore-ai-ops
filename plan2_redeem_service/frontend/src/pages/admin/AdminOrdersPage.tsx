@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ApiError, exportAdminReconciliationCsv, listAdminCodes } from "../../api/client";
+import { ApiError, exportAdminReconciliationCsv, listAdminCodes } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
-import { OrderDisplayStatusBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
 import type {
   AdminCodeListResponse,
@@ -13,15 +12,16 @@ import type {
 import {
   ALL_SKU_OPTIONS,
   formatDateTime,
-  formatOrderErrorMessage,
   formatUsd,
   getChannelLabel,
   getSkuShortLabel,
   isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
-import { getSkuProfile } from "../../utils/skuProfiles";
+import { formatOrderErrorMessage, getDotStageLabel } from "../../utils/adminFormat";
+import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 import { isImeComposing } from "../../utils/ime";
+import { OrderDisplayStatusBadge } from "./AdminStatusBadge";
 
 interface AdminOrdersPageProps {
   token: string;
@@ -82,11 +82,85 @@ const COMMON_ERROR_CODES: Array<{ code: string; label: string }> = [
   { code: "CHANNEL16688_OPENAPI_PAUSED", label: "16688 OpenAPI 暂停" },
   { code: "CHANNEL16688_RECIPIENT_DISPUTED", label: "16688 收件邮箱争议" },
   { code: "ORDER_NOT_ELIGIBLE", label: "16688 订单不符合条件" },
+  { code: "DOT_EMAIL_SEND_FAILED", label: "Dot 派单邮件发送失败" },
+  { code: "DOT_PAYMENT_PROFILE_OPEN", label: "付款资料尚未关闭" },
+  { code: "DOT_INVITE_MISSING", label: "未收到家庭组邀请" },
+  { code: "DOT_BUYER_ACTION_REQUIRED", label: "需买家补充配合" },
+  { code: "DOT_FULFILLMENT_FAILED", label: "Dot 自动履约失败" },
 ];
+
+type AdminQuickFilter = "" | "dot_timeout" | "buyer_action";
+
+const QUICK_FILTER_OPTIONS: Array<{
+  value: Exclude<AdminQuickFilter, "">;
+  label: string;
+  title: string;
+  tone: "danger" | "warning";
+}> = [
+  {
+    value: "dot_timeout",
+    label: "Dot 回信超时",
+    title: "筛选排队中且已触发 Dot 回信超时告警的订单",
+    tone: "danger",
+  },
+  {
+    value: "buyer_action",
+    label: "需买家核对",
+    title: "筛选需买家关闭付款资料、补发邀请或配合核对的异常订单",
+    tone: "warning",
+  },
+];
+
+const BUYER_ACTION_ERROR_CODES = new Set([
+  "DOT_PAYMENT_PROFILE_OPEN",
+  "DOT_INVITE_MISSING",
+  "DOT_BUYER_ACTION_REQUIRED",
+]);
+
+const BUYER_ACTION_DOT_STAGES = new Set([
+  "action_required",
+  "payment_profile_open",
+  "invite_missing",
+]);
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PAGE_SIZE = 20;
+const QUICK_FILTER_PAGE_SIZE = 100;
+const MAX_QUICK_FILTER_PAGES = 10;
+
+function isDotTimeoutOrder(item: AdminCodeSummary): boolean {
+  return item.status === "waiting_fulfillment" && Boolean(item.dot_timeout_alerted_at);
+}
+
+function isBuyerActionOrder(item: AdminCodeSummary): boolean {
+  if (item.status !== "needs_manual_review") return false;
+  const stage = (item.dot_stage || "").trim().toLowerCase();
+  const errCode = (item.last_error_code || "").trim().toUpperCase();
+  return BUYER_ACTION_DOT_STAGES.has(stage) || BUYER_ACTION_ERROR_CODES.has(errCode);
+}
+
+function parseQuickFilterParam(raw: string | null): AdminQuickFilter {
+  const trimmed = (raw || "").trim();
+  if (trimmed === "dot_timeout" || trimmed === "buyer_action") {
+    return trimmed;
+  }
+  return "";
+}
+
+function getDotStageBadgeClass(stage: string): string {
+  if (stage === "completed") return "badge badge-success";
+  if (
+    stage === "action_required" ||
+    stage === "payment_profile_open" ||
+    stage === "invite_missing" ||
+    stage === "failed" ||
+    stage === "timeout"
+  ) {
+    return "badge badge-danger";
+  }
+  return "badge badge-info";
+}
 
 function parseStatusParam(raw: string | null): AdminOrderStatusFilter | "" {
   const trimmed = (raw || "").trim();
@@ -156,7 +230,7 @@ function renderOrderEmails(item: AdminCodeSummary) {
   }
 
   if (isDirectAccountSku(item.sku_key, item.product_type)) {
-    const profile = getSkuProfile(item.sku_key, item.product_type, item.fulfillment_flow);
+    const adminMeta = getAdminSkuMeta(item.sku_key, item.product_type, item.fulfillment_flow);
     if (!storeEmail) {
       return (
         <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>
@@ -166,7 +240,7 @@ function renderOrderEmails(item: AdminCodeSummary) {
     }
     return (
       <div className="email-line">
-        <span className="email-role-tag email-role-tag-store">{profile.adminOrderTagLabel}</span>
+        <span className="email-role-tag email-role-tag-store">{adminMeta.adminOrderTagLabel}</span>
         <span
           className="mono"
           title={storeEmail}
@@ -277,6 +351,7 @@ export function AdminOrdersPage({
   const [searchParams, setSearchParams] = useSearchParams();
 
   const statusFilter = parseStatusParam(searchParams.get("status"));
+  const quickFilter = parseQuickFilterParam(searchParams.get("quick"));
   const channelFilter = (searchParams.get("channel") || "").trim();
   const skuFilter = (searchParams.get("sku_key") || "").trim();
   const errorCodeFilter = (searchParams.get("error_code") || "").trim();
@@ -293,6 +368,8 @@ export function AdminOrdersPage({
   const [data, setData] = useState<AdminCodeListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [quickTruncated, setQuickTruncated] = useState(false);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     setSearchDraft(searchQuery);
@@ -328,37 +405,90 @@ export function AdminOrdersPage({
 
   const fetchList = useCallback(async () => {
     if (dateRangeInvalid) {
+      fetchSeqRef.current += 1;
       setLoading(false);
       setError("开始日期不能晚于结束日期，请调整后再查。");
       return;
     }
+    const requestSeq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const result = await listAdminCodes(token, {
-        status: statusFilter || undefined,
+      const commonParams = {
         channel: channelFilter || undefined,
         sku_key: skuFilter || undefined,
         error_code: errorCodeFilter || undefined,
         start_date: startDateFilter || undefined,
         end_date: endDateFilter || undefined,
         q: searchQuery || undefined,
-        page,
-        page_size: PAGE_SIZE,
-      });
-      setData(result);
+      };
+
+      if (quickFilter) {
+        const baseStatus: AdminOrderStatusFilter =
+          quickFilter === "dot_timeout" ? "waiting_fulfillment" : "needs_manual_review";
+        const firstResult = await listAdminCodes(token, {
+          ...commonParams,
+          status: baseStatus,
+          page: 1,
+          page_size: QUICK_FILTER_PAGE_SIZE,
+        });
+        if (requestSeq !== fetchSeqRef.current) return;
+
+        const collected: AdminCodeSummary[] = [...firstResult.items];
+        const totalBackendPages = Math.ceil(firstResult.total / QUICK_FILTER_PAGE_SIZE);
+        const pagesToFetch = Math.min(totalBackendPages, MAX_QUICK_FILTER_PAGES);
+
+        for (let nextPage = 2; nextPage <= pagesToFetch; nextPage += 1) {
+          const pageResult = await listAdminCodes(token, {
+            ...commonParams,
+            status: baseStatus,
+            page: nextPage,
+            page_size: QUICK_FILTER_PAGE_SIZE,
+          });
+          if (requestSeq !== fetchSeqRef.current) return;
+          collected.push(...pageResult.items);
+        }
+
+        const predicate = quickFilter === "dot_timeout" ? isDotTimeoutOrder : isBuyerActionOrder;
+        const filtered = collected.filter(predicate);
+        const filteredTotalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+        const safePage = Math.min(page, filteredTotalPages);
+        const startIndex = (safePage - 1) * PAGE_SIZE;
+
+        setQuickTruncated(totalBackendPages > MAX_QUICK_FILTER_PAGES);
+        setData({
+          items: filtered.slice(startIndex, startIndex + PAGE_SIZE),
+          total: filtered.length,
+          page: safePage,
+          page_size: PAGE_SIZE,
+        });
+      } else {
+        const result = await listAdminCodes(token, {
+          ...commonParams,
+          status: statusFilter || undefined,
+          page,
+          page_size: PAGE_SIZE,
+        });
+        if (requestSeq !== fetchSeqRef.current) return;
+        setQuickTruncated(false);
+        setData(result);
+      }
     } catch (caught) {
+      if (requestSeq !== fetchSeqRef.current) return;
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
         return;
       }
       setError(caught instanceof ApiError ? caught.message : "加载订单列表失败，请重试");
     } finally {
-      setLoading(false);
+      if (requestSeq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     token,
     statusFilter,
+    quickFilter,
     channelFilter,
     skuFilter,
     errorCodeFilter,
@@ -415,6 +545,7 @@ export function AdminOrdersPage({
 
   const hasActiveFilters = Boolean(
     statusFilter ||
+      quickFilter ||
       channelFilter ||
       skuFilter ||
       errorCodeFilter ||
@@ -431,6 +562,7 @@ export function AdminOrdersPage({
 
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = Math.min(data?.page ?? page, totalPages);
   const items = data?.items ?? [];
 
   return (
@@ -482,14 +614,15 @@ export function AdminOrdersPage({
         <div className="pill-scroller" role="tablist" aria-label="按订单状态筛选">
           {STATUS_TABS.map((tab) => {
             const tabCount = tab.countKey && counts ? counts[tab.countKey] : undefined;
+            const isActiveTab = !quickFilter && statusFilter === tab.value;
             return (
               <button
                 key={tab.value || "all"}
                 type="button"
                 role="tab"
-                aria-selected={statusFilter === tab.value}
-                className={`filter-pill ${statusFilter === tab.value ? "is-active" : ""}`}
-                onClick={() => updateParams({ status: tab.value })}
+                aria-selected={isActiveTab}
+                className={`filter-pill ${isActiveTab ? "is-active" : ""}`}
+                onClick={() => updateParams({ status: tab.value, quick: "" })}
               >
                 <span>{tab.label}</span>
                 {tabCount !== undefined && tabCount > 0 && (
@@ -508,6 +641,38 @@ export function AdminOrdersPage({
               </button>
             );
           })}
+        </div>
+
+        <div className="admin-quick-filters" role="group" aria-label="异常快捷筛选">
+          <span className="admin-quick-filter-label">快捷筛选：</span>
+          {QUICK_FILTER_OPTIONS.map((option) => {
+            const isActiveQuick = quickFilter === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                title={option.title}
+                aria-pressed={isActiveQuick}
+                className={`filter-pill admin-quick-pill is-tone-${option.tone} ${
+                  isActiveQuick ? "is-active" : ""
+                }`}
+                onClick={() =>
+                  updateParams({
+                    quick: isActiveQuick ? "" : option.value,
+                    status: "",
+                  })
+                }
+              >
+                <CastoriceIcon name="admin-alert" size={14} />
+                <span>{option.label}</span>
+              </button>
+            );
+          })}
+          {quickTruncated && quickFilter && (
+            <span className="admin-quick-filter-note">
+              已扫描最近 {MAX_QUICK_FILTER_PAGES * QUICK_FILTER_PAGE_SIZE} 条候选单，可配合搜索或日期缩小范围
+            </span>
+          )}
         </div>
 
         <form className="stack-sm" onSubmit={handleSearchSubmit}>
@@ -632,7 +797,11 @@ export function AdminOrdersPage({
             当前条件下暂无订单记录
           </h2>
           <p className="card-subtitle">
-            {statusFilter === ""
+            {quickFilter === "dot_timeout"
+              ? "当前没有触发 Dot 回信超时告警的排队订单。"
+              : quickFilter === "buyer_action"
+                ? "当前没有待买家配合核对的异常订单。"
+                : statusFilter === ""
               ? "「全部」不包含在库存码；可清空搜索词或切到「在库存」查看库存码。"
               : "可尝试清空搜索词或切换上方状态标签页查看其他记录。"}
           </p>
@@ -710,6 +879,24 @@ export function AdminOrdersPage({
                           <span className="badge badge-danger">
                             <CastoriceIcon name="admin-alert" size={16} />
                             <span>超 24 小时</span>
+                          </span>
+                        )}
+                        {isDotTimeoutOrder(item) && (
+                          <span
+                            className="badge badge-danger"
+                            title={
+                              item.dot_timeout_alerted_at
+                                ? `回信超时告警：${formatDateTime(item.dot_timeout_alerted_at)}`
+                                : "Dot 回信已超时"
+                            }
+                          >
+                            <CastoriceIcon name="admin-alert" size={14} />
+                            <span>Dot 回信超时</span>
+                          </span>
+                        )}
+                        {item.dot_stage && (
+                          <span className={getDotStageBadgeClass(item.dot_stage)}>
+                            Dot: {getDotStageLabel(item.dot_stage)}
                           </span>
                         )}
                         {item.last_error_code && (
@@ -799,6 +986,23 @@ export function AdminOrdersPage({
                 <div className="row-between" style={{ fontSize: 12, color: "var(--ink-3)" }}>
                   <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                     {item.is_overdue_24h && <span className="badge badge-danger">超 24 小时</span>}
+                    {isDotTimeoutOrder(item) && (
+                      <span
+                        className="badge badge-danger"
+                        title={
+                          item.dot_timeout_alerted_at
+                            ? `回信超时告警：${formatDateTime(item.dot_timeout_alerted_at)}`
+                            : "Dot 回信已超时"
+                        }
+                      >
+                        Dot 回信超时
+                      </span>
+                    )}
+                    {item.dot_stage && (
+                      <span className={getDotStageBadgeClass(item.dot_stage)}>
+                        Dot: {getDotStageLabel(item.dot_stage)}
+                      </span>
+                    )}
                     {item.last_error_code && (
                       <span className="badge badge-danger mono" style={{ fontSize: 11 }}>
                         {item.last_error_code}
@@ -814,14 +1018,14 @@ export function AdminOrdersPage({
           {totalPages > 1 && (
             <div className="row-between admin-pagination-bar">
               <span style={{ fontSize: 13, color: "var(--ink-3)" }}>
-                第 {page} / {totalPages} 页 · 共 {total} 条
+                第 {currentPage} / {totalPages} 页 · 共 {total} 条
               </span>
               <div className="row">
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  disabled={page <= 1 || loading}
-                  onClick={() => updateParams({ page: Math.max(1, page - 1) }, false)}
+                  disabled={currentPage <= 1 || loading}
+                  onClick={() => updateParams({ page: Math.max(1, currentPage - 1) }, false)}
                 >
                   <CastoriceIcon name="arrow-left" size={16} />
                   <span>上一页</span>
@@ -829,8 +1033,8 @@ export function AdminOrdersPage({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  disabled={page >= totalPages || loading}
-                  onClick={() => updateParams({ page: Math.min(totalPages, page + 1) }, false)}
+                  disabled={currentPage >= totalPages || loading}
+                  onClick={() => updateParams({ page: Math.min(totalPages, currentPage + 1) }, false)}
                 >
                   <span>下一页</span>
                   <CastoriceIcon name="arrow-right" size={16} />

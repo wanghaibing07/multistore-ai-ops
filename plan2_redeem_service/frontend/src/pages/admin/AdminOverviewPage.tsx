@@ -7,7 +7,7 @@ import {
   getSkuShortLabel,
   isExclusiveUltraSku,
 } from "../../utils/format";
-import { getSkuProfile } from "../../utils/skuProfiles";
+import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 
 interface AdminOverviewPageProps {
   overview: AdminOverviewResponse;
@@ -264,7 +264,7 @@ export function AdminOverviewPage({
             sku.current_price_usd !== null && sku.max_cost_usd > 0
               ? Math.min(100, Math.round((sku.current_price_usd / sku.max_cost_usd) * 100))
               : 0;
-          const deliveryModeTitle = getSkuProfile(
+          const deliveryModeTitle = getAdminSkuMeta(
             sku.sku_key,
             sku.product_type,
             sku.fulfillment_flow

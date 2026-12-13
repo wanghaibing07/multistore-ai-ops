@@ -62,6 +62,7 @@ export type TgForwardStatus = "disabled" | "pending" | "sent" | "failed";
 export interface ApiErrorEnvelope {
   error_code: string;
   message: string;
+  retry_after_seconds?: number;
 }
 
 export interface DeliveryCredential {
@@ -84,6 +85,22 @@ export interface PublicWarrantyInfo {
   note: string | null;
 }
 
+export type PublicProgressStage =
+  | "queued"
+  | "submitted"
+  | "dispatched"
+  | "accepted"
+  | "processing"
+  | "completed"
+  | "action_required"
+  | "manual_review";
+
+export type PublicActionReason =
+  | "payment_profile_open"
+  | "invite_missing"
+  | "buyer_action_required"
+  | "other";
+
 export interface PublicFulfillmentInfo {
   eta_text: string | null;
   submitted_at: string | null;
@@ -93,6 +110,14 @@ export interface PublicFulfillmentInfo {
   warranty_submitted_at?: string | null;
   exclusive_activated_at?: string | null;
   warranty_elapsed_minutes?: number | null;
+  progress_stage?: PublicProgressStage | null;
+  progress_label?: string | null;
+  progress_hint?: string | null;
+  progress_updated_at?: string | null;
+  action_reason?: PublicActionReason | null;
+  buyer_recheck_eligible?: boolean;
+  buyer_recheck_remaining?: number;
+  buyer_recheck_cooldown_seconds?: number;
 }
 
 export interface PublicCodeResponse {
@@ -136,6 +161,11 @@ export interface RedeemDirectAccountRequest {
 export interface SubmitPublicWarrantyRequest {
   admin_email: string;
   admin_email_confirm?: string;
+  note?: string;
+}
+
+export interface RecheckPublicCodeRequest {
+  confirmed: boolean;
   note?: string;
 }
 
@@ -236,6 +266,9 @@ export interface AdminCodeSummary {
   upstream_refund_usd: number | null;
   upstream_refund_note: string | null;
   warranty_status: WarrantyStatus | null;
+  fulfillment_provider?: string | null;
+  dot_stage?: string | null;
+  dot_timeout_alerted_at?: string | null;
   last_error_code: string | null;
   last_error_message: string | null;
   is_overdue_24h: boolean;
@@ -274,6 +307,29 @@ export interface AuditEventItem {
   created_at: string;
 }
 
+export interface AdminDotFulfillment {
+  provider: string;
+  stage: string;
+  dispatch_count: number;
+  dispatch_message_id: string | null;
+  dispatched_at: string | null;
+  last_dispatched_at: string | null;
+  reply_count: number;
+  last_reply_at: string | null;
+  last_reply_source: string | null;
+  last_reply_status: string | null;
+  last_reply_summary: string | null;
+  pm_sent: boolean;
+  buyer_action_code: string | null;
+  buyer_action_hint: string | null;
+  error_code: string | null;
+  api_last_checked_at: string | null;
+  api_last_status: string | null;
+  timeout_alerted_at: string | null;
+  buyer_recheck_count?: number;
+  last_buyer_recheck_at?: string | null;
+}
+
 export interface AdminCodeDetail extends AdminCodeSummary {
   redeem_url: string;
   batch_id: string | null;
@@ -281,6 +337,7 @@ export interface AdminCodeDetail extends AdminCodeSummary {
   idempotency_key: string | null;
   delivery: DeliveryPayload | null;
   warranty: AdminWarrantyDetail | null;
+  dot_fulfillment?: AdminDotFulfillment | null;
   audit_events: AuditEventItem[];
 }
 
@@ -584,4 +641,66 @@ export interface AdminChannel16688RestockResponse {
   stock_conflicts?: number;
   errors: string[];
   items: AdminRestockResultItem[];
+}
+
+export type ExclusiveFulfillmentProvider = "canboso" | "dot_email";
+
+export interface AdminExclusiveSettingsCapabilities {
+  smtp_configured: boolean;
+  imap_configured: boolean;
+  webhook_configured: boolean;
+  status_api_configured: boolean;
+  dot_ready: boolean;
+}
+
+export interface AdminExclusiveSettingsResponse {
+  exclusive_admin_invite_email: string;
+  exclusive_admin_fulfillment_provider: ExclusiveFulfillmentProvider;
+  dot_trigger_email: string;
+  dot_reply_allowed_senders: string;
+  dot_imap_enabled: boolean;
+  dot_reply_timeout_minutes: number;
+  overrides: string[];
+  capabilities: AdminExclusiveSettingsCapabilities;
+}
+
+export interface AdminUpdateExclusiveSettingsRequest {
+  exclusive_admin_invite_email?: string | null;
+  exclusive_admin_fulfillment_provider?: ExclusiveFulfillmentProvider | null;
+  dot_trigger_email?: string | null;
+  dot_reply_allowed_senders?: string | null;
+  dot_imap_enabled?: boolean | null;
+  dot_reply_timeout_minutes?: number | null;
+}
+
+export interface AdminDotSyncRepliesResponse {
+  ok: boolean;
+  checked: number;
+  matched: number;
+  test_matched?: number;
+  updated_codes: string[];
+  ignored: number;
+  errors: string[];
+}
+
+export interface AdminDotTestEmailResponse {
+  ok: boolean;
+  recipient: string;
+  message_id: string;
+  mode: string;
+}
+
+export interface AdminDotDispatchRequest {
+  force?: boolean;
+}
+
+export interface AdminDotUpdateRequest {
+  status: string;
+  upstream_order_code?: string;
+  cost_usd?: number | null;
+  pm_sent?: boolean;
+  note?: string;
+  buyer_hint?: string;
+  error_code?: string | null;
+  poll_now?: boolean;
 }

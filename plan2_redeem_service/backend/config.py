@@ -76,6 +76,20 @@ class Settings:
     shared_sla_eta_text: str = "一般 3-7 小时内发家庭组邀请，最晚 24 小时"
     exclusive_sla_eta_text: str = "一般 3-7 小时内完成交付，最晚 24 小时"
     exclusive_admin_invite_email: str = ""
+    exclusive_admin_fulfillment_provider: str = "canboso"
+    dot_trigger_email: str = ""
+    dot_reply_allowed_senders: str = ""
+    dot_imap_enabled: bool = False
+    dot_imap_host: str = ""
+    dot_imap_port: int = 993
+    dot_imap_username: str = ""
+    dot_imap_password: str = field(default="", repr=False)
+    dot_imap_folder: str = "INBOX"
+    dot_imap_poll_interval_seconds: int = 30
+    dot_reply_timeout_minutes: int = 20
+    dot_webhook_token: str = field(default="", repr=False)
+    dot_status_api_url: str = ""
+    dot_status_api_token: str = field(default="", repr=False)
     support_contact_hint: str = "有问题请把订单号和兑换码发给客服。"
     support_wechat: str = ""
     public_shop_url: str = ""
@@ -149,6 +163,14 @@ class Settings:
             "exclusive_promo_price_cny": _parse_int_or_default(699),
             "referral_reward_cny": _parse_int_or_default(30),
             "renewal_discount_cny": _parse_int_or_default(30),
+            "exclusive_admin_fulfillment_provider": lambda value: (
+                str(value).strip().lower() if value is not None else ""
+            )
+            or "canboso",
+            "dot_imap_enabled": _parse_bool,
+            "dot_imap_port": _parse_int_or_default(993),
+            "dot_imap_poll_interval_seconds": _parse_int_or_default(30),
+            "dot_reply_timeout_minutes": _parse_int_or_default(20),
         }
         config_path = os.environ.get("PLAN2_CONFIG_FILE")
         if config_path:
@@ -180,4 +202,8 @@ class Settings:
             raise ValueError("execution_mode must be dry_run or live")
         if (self.tg_transport or "auto").strip().lower() not in {"auto", "telethon", "web"}:
             raise ValueError("tg_transport must be auto, telethon, or web")
+        provider = (self.exclusive_admin_fulfillment_provider or "canboso").strip().lower()
+        if provider not in {"canboso", "dot_email"}:
+            raise ValueError("exclusive_admin_fulfillment_provider must be canboso or dot_email")
+        self.exclusive_admin_fulfillment_provider = provider
 

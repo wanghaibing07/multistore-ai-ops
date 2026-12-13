@@ -1,0 +1,224 @@
+import type { FulfillmentFlow, ProductType, SkuKey } from "../types/api";
+import { isKnownSkuKey, resolveFulfillmentFlow } from "./skuProfiles";
+
+export interface AdminSkuMeta {
+  adminDeliveryModeTitle: string;
+  adminIssueHint: string;
+  adminDeliveryLabel: string;
+  adminOrderTagLabel: string;
+  adminWaitingStatusLabel: string;
+  adminCompletedStatusLabel: string;
+}
+
+function makeClaudeVip2AdminMeta(quota: "10M" | "50M"): AdminSkuMeta {
+  return {
+    adminDeliveryModeTitle: "API 额度秒发（VIP2）",
+    adminIssueHint: `Claude API ${quota} 额度（VIP2 线路，api.nghimmo.com，30 天全保），买家打开链接点确认即可秒发 API 兑换码 / 密钥。`,
+    adminDeliveryLabel: "交付 API 凭据",
+    adminOrderTagLabel: "API",
+    adminWaitingStatusLabel: "等待发放 API",
+    adminCompletedStatusLabel: "已发 API 完成",
+  };
+}
+
+function makeClaudeVip3AdminMeta(quota: "100M" | "200M"): AdminSkuMeta {
+  return {
+    adminDeliveryModeTitle: "API 额度秒发（VIP3）",
+    adminIssueHint: `Claude API ${quota} 额度（VIP3 线路，redeem.teamsoclo.site 换 Key，Base URL gpt.teamsoclo.site，30 天全保），买家点确认秒发 CDK。`,
+    adminDeliveryLabel: "交付 API 凭据",
+    adminOrderTagLabel: "API",
+    adminWaitingStatusLabel: "等待发放 API",
+    adminCompletedStatusLabel: "已发 API 完成",
+  };
+}
+
+function makeElevenLabsAdminMeta(credits: "131K" | "300K" | "1M"): AdminSkuMeta {
+  return {
+    adminDeliveryModeTitle: "Vibi.Pro 激活码秒发",
+    adminIssueHint: `ElevenLabs ${credits} 语音积分（Vibi.Pro 合作平台激活码，非官网直充，积分永久不过期，激活后不支持退换），买家点确认即可秒发。`,
+    adminDeliveryLabel: "交付激活码",
+    adminOrderTagLabel: "券码",
+    adminWaitingStatusLabel: "等待发激活码",
+    adminCompletedStatusLabel: "已发激活码完成",
+  };
+}
+
+export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
+  ultra_shared_slot: {
+    adminDeliveryModeTitle: "共享车位（排队拉进家庭组）",
+    adminIssueHint:
+      "买家打开提货链接后填写自己的 Gmail，系统自动校验并排队发 Google 家庭组邀请（一般 3-7 小时，最晚 24 小时）。",
+    adminDeliveryLabel: "收邀请邮箱",
+    adminOrderTagLabel: "车位",
+    adminWaitingStatusLabel: "排队拉人中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  ultra_shared_slot_random: {
+    adminDeliveryModeTitle: "共享车位 · 随机积分（排队拉进家庭组）",
+    adminIssueHint:
+      "买家填写 Gmail 排队拉入 Google 家庭组（随机积分版本，与 0 积分版本各自独立配额）。",
+    adminDeliveryLabel: "收邀请邮箱",
+    adminOrderTagLabel: "车位",
+    adminWaitingStatusLabel: "排队拉人中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  ultra_exclusive_slot: {
+    adminDeliveryModeTitle: "全额独享席位 · Antigravity专用（排队发家庭组邀请）",
+    adminIssueHint:
+      "买家填写自己的 Gmail 排队接收家庭组邀请，100% 独享整组 Ultra x20 满血配额（仅限 Antigravity 使用，请勿启动 VEO3 / Google Flow；个人 Gmail 换绑支持费 38 元/次）。",
+    adminDeliveryLabel: "收邀请邮箱",
+    adminOrderTagLabel: "独享席位",
+    adminWaitingStatusLabel: "排队发邀请中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  ultra_exclusive_admin: {
+    adminDeliveryModeTitle: "独享整组（先邀店邮·直连排队）",
+    adminIssueHint:
+      "买家需先关闭付款资料并建家庭组、向店铺会员邮箱发邀请，再提交常用管理员 Gmail 排队进组（兼容历史先领号后登记单）。",
+    adminDeliveryLabel: "商店套餐邮箱",
+    adminOrderTagLabel: "商店号",
+    adminWaitingStatusLabel: "排队进组中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  gpt_plus_apple: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "ChatGPT Plus iOS 直充成品号（30 天双保），买家打开链接点确认后秒发账号密码与 2FA 信息。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gpt_plus_ggpay: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "ChatGPT Plus GGPay 直充成品号（30 天双保），买家打开链接点确认后秒发账号密码与 2FA 信息。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gpt_pro_100: {
+    adminDeliveryModeTitle: "成品号 · 24h 人工配号",
+    adminIssueHint:
+      "ChatGPT Pro 100 成品号（24 小时内人工配号，7 天双保），提交后由系统自动轮询上游并回显账密。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "24h 人工配号中",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gmail_ytb_trial: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "Gmail 稳定号（含 YouTube 试用资格，纯 邮箱|密码，24h 首登保），买家点击确认即可秒发邮箱与密码。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gmail_new_recovery: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "Gmail 独立新号（手工精养 7-15 天·全设备可登·格式 邮箱|密码·24h 首登保），买家点确认秒发。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gmail_multi_trial: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "Gmail 稳定号（无隐藏手机号·多订阅试用资格·纯 邮箱|密码·24h 首登保），买家点确认后秒发邮箱与密码。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gmail_old_ytb_trial: {
+    adminDeliveryModeTitle: "成品号秒发（账密 + 2FA）",
+    adminIssueHint:
+      "Gmail 老号（201X-202X 年份，含 YouTube 试用与 32 位 2FA 密钥，部分批次含辅助邮箱，24h 首登保），买家点确认后秒发。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  capcut_pro_30d: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "CapCut Pro 30 天个人版成品号（限 1 台手机 + 1 台电脑登录，30 天全保），买家点确认后秒发账号密码。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  canva_pro_1m: {
+    adminDeliveryModeTitle: "一次性邀请链接秒发",
+    adminIssueHint:
+      "Canva Pro 1 个月全保（一次性团队加入链接），买家点确认后秒发链接，先登自己 Canva 账号再点击即可开通。",
+    adminDeliveryLabel: "交付加入链接",
+    adminOrderTagLabel: "链接",
+    adminWaitingStatusLabel: "等待发链接",
+    adminCompletedStatusLabel: "已发链接完成",
+  },
+  gpt_business_slot_1m: {
+    adminDeliveryModeTitle: "官方邮箱邀请席位（24h 内开通）",
+    adminIssueHint:
+      "ChatGPT Business 独享席位（接受任意常用邮箱，提交后排队发官方 Workspace 邀请，最晚 24 小时开通，30 天全保）。",
+    adminDeliveryLabel: "收邀请邮箱",
+    adminOrderTagLabel: "席位",
+    adminWaitingStatusLabel: "排队发邀请中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  adobe_cc_account_1m: {
+    adminDeliveryModeTitle: "成品号秒发（3 段 Adobe 凭据）",
+    adminIssueHint:
+      "Adobe CC 全套 1 个月成品号（100GB 云存储，交付 账号邮箱|邮箱密码|Adobe密码，限 2 台设备，请勿改绑定邮箱，30 天全保）。",
+    adminDeliveryLabel: "交付 Adobe 账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  adobe_cc_slot_1m: {
+    adminDeliveryModeTitle: "官方团队邀请席位（支持自助换组）",
+    adminIssueHint:
+      "Adobe CC 全套官方团队席位（买家填自己的 Adobe 账号邮箱，不限 Gmail，含 AI 积分，支持 reseller.ado-besoft.com/status 自助状态/换组，30 天全保）。",
+    adminDeliveryLabel: "Adobe 邮箱",
+    adminOrderTagLabel: "席位",
+    adminWaitingStatusLabel: "排队发邀请中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  claude_api_10m: makeClaudeVip2AdminMeta("10M"),
+  claude_api_50m: makeClaudeVip2AdminMeta("50M"),
+  claude_api_100m: makeClaudeVip3AdminMeta("100M"),
+  claude_api_200m: makeClaudeVip3AdminMeta("200M"),
+  elevenlabs_131k: makeElevenLabsAdminMeta("131K"),
+  elevenlabs_300k: makeElevenLabsAdminMeta("300K"),
+  elevenlabs_1m: makeElevenLabsAdminMeta("1M"),
+};
+
+export function getAdminSkuMeta(
+  skuKey: SkuKey | string | null | undefined,
+  productType?: ProductType | null,
+  backendFlow?: FulfillmentFlow | null
+): AdminSkuMeta {
+  if (isKnownSkuKey(skuKey)) {
+    return ADMIN_SKU_META[skuKey];
+  }
+  const fallbackFlow = resolveFulfillmentFlow(skuKey, productType, backendFlow);
+  return {
+    adminDeliveryModeTitle:
+      fallbackFlow === "google_ultra_slot"
+        ? "共享车位（排队拉进家庭组）"
+        : fallbackFlow === "generic_slot"
+        ? "邮箱邀请席位（Slot）"
+        : fallbackFlow === "exclusive_admin"
+        ? "独享整组（秒发商店邮箱）"
+        : "直发交付（秒发凭据）",
+    adminIssueHint: "买家打开提货链接后按页面引导完成自助提货。",
+    adminDeliveryLabel: "交付内容",
+    adminOrderTagLabel: fallbackFlow === "direct_account" ? "直发" : "席位",
+    adminWaitingStatusLabel: fallbackFlow === "google_ultra_slot" ? "排队拉人中" : "排队处理中",
+    adminCompletedStatusLabel: "已完成",
+  };
+}

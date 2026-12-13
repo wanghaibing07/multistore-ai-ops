@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { getPublicCode } from "../api/client";
+import { getPublicCode } from "../api/publicClient";
 import { triggerButterflyBurst } from "../components/ButterflyBurstFX";
 import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
 import { CastoriceIcon } from "../components/CastoriceIcon";

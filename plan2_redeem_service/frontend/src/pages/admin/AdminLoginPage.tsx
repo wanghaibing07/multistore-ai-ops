@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, getAdminOverview } from "../../api/client";
+import { ApiError, getAdminOverview } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import type { AdminOverviewResponse } from "../../types/api";
 import { isImeComposing } from "../../utils/ime";

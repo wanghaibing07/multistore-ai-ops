@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   ackAdminWarranty,
   ApiError,
+  dispatchAdminDotEmail,
   fetchAdminWarrantyScreenshot,
   forwardAdminWarranty,
   getAdminCodeDetail,
@@ -11,33 +12,39 @@ import {
   resetAdminCodeToUnused,
   retryAdminCode,
   revokeAdminCode,
-} from "../../api/client";
+  updateAdminDotStatus,
+} from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
-import { OrderDisplayStatusBadge, WarrantyStatusBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
-import type { AdminCodeDetail } from "../../types/api";
+import type { AdminCodeDetail, AdminDotUpdateRequest } from "../../types/api";
 import {
-  formatAuditEvent,
   formatDateTime,
   formatElapsedMinutes,
-  formatOrderErrorMessage,
   formatUsd,
   getChannelLabel,
-  getOrderDisplayStatusMeta,
   getSkuShortLabel,
-  getUpstreamStatusLabel,
   isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import {
+  formatAuditEvent,
+  formatOrderErrorMessage,
+  getDotStageLabel,
+  getFulfillmentProviderLabel,
+  getOrderDisplayStatusMeta,
+  getUpstreamStatusLabel,
+} from "../../utils/adminFormat";
+import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 import { getSkuProfile, isHttpUrl } from "../../utils/skuProfiles";
 import { validateGmailInput } from "../../utils/validation";
+import { OrderDisplayStatusBadge, WarrantyStatusBadge } from "./AdminStatusBadge";
 
 function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
   const isExclusive = isExclusiveUltraSku(detail.sku_key);
   const isDirectAccount = isDirectAccountSku(detail.sku_key, detail.product_type);
-  const profile = getSkuProfile(detail.sku_key, detail.product_type, detail.fulfillment_flow);
+  const adminMeta = getAdminSkuMeta(detail.sku_key, detail.product_type, detail.fulfillment_flow);
   const statusLabel = getOrderDisplayStatusMeta({
     sku_key: detail.sku_key,
     product_type: detail.product_type,
@@ -61,7 +68,7 @@ function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
     `商品规格：${detail.sku_title || getSkuShortLabel(detail.sku_key)}`,
     `当前状态：${statusLabel}`,
     ...(isDirectAccount
-      ? [`${profile.adminDeliveryLabel}：${storeEmail || "尚未出货"}`]
+      ? [`${adminMeta.adminDeliveryLabel}：${storeEmail || "尚未出货"}`]
       : [`买家邮箱：${buyerEmail}`]),
   ];
   if (isExclusive && storeEmail) {
@@ -167,6 +174,19 @@ export function AdminOrderDrawer({
   const [refundAmountInput, setRefundAmountInput] = useState("");
   const [refundNoteInput, setRefundNoteInput] = useState("");
   const [savingRefund, setSavingRefund] = useState(false);
+
+  // Dot automation ops states
+  const [dotDispatching, setDotDispatching] = useState(false);
+  const [dotDispatchConfirmOpen, setDotDispatchConfirmOpen] = useState(false);
+  const [dotCompleteConfirmOpen, setDotCompleteConfirmOpen] = useState(false);
+  const [dotUpdating, setDotUpdating] = useState(false);
+  const [dotUpdateStatus, setDotUpdateStatus] = useState("");
+  const [dotUpstreamOrderCode, setDotUpstreamOrderCode] = useState("");
+  const [dotCostUsd, setDotCostUsd] = useState("");
+  const [dotPmSent, setDotPmSent] = useState(false);
+  const [dotPollNow, setDotPollNow] = useState(false);
+  const [dotUpdateNote, setDotUpdateNote] = useState("");
+  const [dotBuyerHint, setDotBuyerHint] = useState("");
   const activeCodeRef = useRef(code);
   activeCodeRef.current = code;
 
@@ -209,6 +229,17 @@ export function AdminOrderDrawer({
     setRevokeForceMessage(null);
     setRefundAmountInput("");
     setRefundNoteInput("");
+    setDotDispatching(false);
+    setDotDispatchConfirmOpen(false);
+    setDotCompleteConfirmOpen(false);
+    setDotUpdating(false);
+    setDotUpdateStatus("");
+    setDotUpstreamOrderCode("");
+    setDotCostUsd("");
+    setDotPmSent(false);
+    setDotPollNow(false);
+    setDotUpdateNote("");
+    setDotBuyerHint("");
     if (code) {
       void loadDetail();
     }
@@ -222,7 +253,13 @@ export function AdminOrderDrawer({
         : ""
     );
     setRefundNoteInput(detail.upstream_refund_note ?? "");
-  }, [detail?.code, detail?.upstream_refund_usd, detail?.upstream_refund_note]);
+    setDotPmSent(Boolean(detail.dot_fulfillment?.pm_sent));
+  }, [
+    detail?.code,
+    detail?.upstream_refund_usd,
+    detail?.upstream_refund_note,
+    detail?.dot_fulfillment?.pm_sent,
+  ]);
 
   useEffect(() => {
     if (!code || !detail?.warranty?.has_screenshot) {
@@ -276,13 +313,28 @@ export function AdminOrderDrawer({
         setScreenshotZoomOpen(false);
         return;
       }
-      if (!retryConfirmOpen && !revokeConfirmOpen) {
+      if (
+        !retryConfirmOpen &&
+        !resetConfirmOpen &&
+        !revokeConfirmOpen &&
+        !dotDispatchConfirmOpen &&
+        !dotCompleteConfirmOpen
+      ) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [code, onClose, retryConfirmOpen, revokeConfirmOpen, screenshotZoomOpen]);
+  }, [
+    code,
+    dotCompleteConfirmOpen,
+    dotDispatchConfirmOpen,
+    onClose,
+    resetConfirmOpen,
+    retryConfirmOpen,
+    revokeConfirmOpen,
+    screenshotZoomOpen,
+  ]);
 
   if (!code) {
     return null;
@@ -536,12 +588,166 @@ export function AdminOrderDrawer({
     }
   };
 
+  const handleDotDispatch = async (force: boolean) => {
+    const targetCode = code;
+    setDotDispatching(true);
+    try {
+      const updated = await dispatchAdminDotEmail(token, targetCode, { force });
+      if (activeCodeRef.current !== targetCode) return;
+      setDetail(updated);
+      setDotDispatchConfirmOpen(false);
+      onMutated();
+      pushToast(force ? "已重新发送 Dot 派单邮件" : "已发送 Dot 派单邮件", "success");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      pushToast(caught instanceof ApiError ? caught.message : "发送 Dot 派单邮件失败", "error");
+    } finally {
+      if (activeCodeRef.current === targetCode) {
+        setDotDispatching(false);
+      }
+    }
+  };
+
+  const buildDotManualUpdatePayload = (): AdminDotUpdateRequest | null => {
+    if (!dotUpdateStatus) {
+      pushToast("请先选择目标状态后再提交", "error");
+      return null;
+    }
+    const targetCode = code;
+    if (!targetCode) return null;
+    const payload: AdminDotUpdateRequest = {
+      status: dotUpdateStatus,
+    };
+    if (dotUpstreamOrderCode.trim()) {
+      payload.upstream_order_code = dotUpstreamOrderCode.trim();
+    }
+    if (dotCostUsd.trim()) {
+      const parsedCost = Number(dotCostUsd.trim());
+      if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+        pushToast("采购成本必须是大于等于 0 的有效数字", "error");
+        return null;
+      }
+      payload.cost_usd = parsedCost;
+    }
+    const currentPmSent = Boolean(detail?.dot_fulfillment?.pm_sent);
+    if (dotUpdateStatus === "pm_sent") {
+      payload.pm_sent = true;
+    } else if (!currentPmSent && dotPmSent) {
+      payload.pm_sent = true;
+    }
+    if (dotUpdateNote.trim()) {
+      payload.note = dotUpdateNote.trim();
+    }
+    if (dotBuyerHint.trim()) {
+      payload.buyer_hint = dotBuyerHint.trim();
+    }
+    payload.poll_now = dotPollNow;
+    return payload;
+  };
+
+  const executeDotManualUpdate = async () => {
+    const payload = buildDotManualUpdatePayload();
+    if (!payload) return;
+    const targetCode = code;
+    setDotUpdating(true);
+    try {
+      const updated = await updateAdminDotStatus(token, targetCode, payload);
+      if (activeCodeRef.current !== targetCode) return;
+      setDetail(updated);
+      setDotCompleteConfirmOpen(false);
+      setDotUpdateStatus("");
+      setDotUpstreamOrderCode("");
+      setDotCostUsd("");
+      setDotUpdateNote("");
+      setDotBuyerHint("");
+      setDotPollNow(false);
+      onMutated();
+      pushToast(`已更新 Dot 状态为「${getDotStageLabel(payload.status)}」`, "success");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      pushToast(caught instanceof ApiError ? caught.message : "更新 Dot 履约状态失败", "error");
+    } finally {
+      if (activeCodeRef.current === targetCode) {
+        setDotUpdating(false);
+      }
+    }
+  };
+
+  const handleDotManualUpdate = async (event: FormEvent) => {
+    event.preventDefault();
+    const payload = buildDotManualUpdatePayload();
+    if (!payload) return;
+    if (payload.status === "completed") {
+      setDotCompleteConfirmOpen(true);
+      return;
+    }
+    await executeDotManualUpdate();
+  };
+
   const isExclusive = isExclusiveUltraSku(detail?.sku_key);
+  const showDotSection = Boolean(
+    detail && (detail.sku_key === "ultra_exclusive_admin" || detail.dot_fulfillment)
+  );
+  const dotFulfillment = detail?.dot_fulfillment ?? null;
+  const isDotFulfilledOrder = Boolean(
+    dotFulfillment && (dotFulfillment.provider === "dot_email" || !dotFulfillment.provider)
+  );
+  const dotDispatchCount = dotFulfillment?.dispatch_count ?? 0;
+  const dotStageNormalized = (dotFulfillment?.stage || "").trim().toLowerCase();
+  const dotWasDispatching = dotStageNormalized === "dispatching";
+  const dotAlreadyDispatched = Boolean(
+    dotDispatchCount > 0 || dotFulfillment?.dispatch_message_id || dotWasDispatching
+  );
+  const dotIsRecheckAction = Boolean(
+    dotDispatchCount > 0 ||
+      dotWasDispatching ||
+      Boolean(dotFulfillment?.dispatch_message_id) ||
+      (isDotFulfilledOrder && Boolean(detail?.upstream_order_code))
+  );
+  const normalizedUpstreamStatus = (detail?.upstream_status || "").trim().toLowerCase();
+  const isCancelledOrRefundedUpstream =
+    normalizedUpstreamStatus === "cancelled" ||
+    normalizedUpstreamStatus === "canceled" ||
+    normalizedUpstreamStatus === "refunded";
+  const dotBlockedByExistingUpstream = Boolean(
+    detail &&
+      !isDotFulfilledOrder &&
+      Boolean(detail.upstream_order_code) &&
+      !isCancelledOrRefundedUpstream
+  );
+  const dotPmSentLocked = Boolean(detail?.dot_fulfillment?.pm_sent);
+  const canDispatchDot = Boolean(
+    detail &&
+      !dotBlockedByExistingUpstream &&
+      detail.status !== "unused" &&
+      detail.status !== "purchasing" &&
+      detail.status !== "revoked" &&
+      detail.status !== "completed" &&
+      detail.status !== "delivered_pending_warranty"
+  );
+  const canUpdateDot = Boolean(
+    detail &&
+      !dotBlockedByExistingUpstream &&
+      detail.status !== "unused" &&
+      detail.status !== "purchasing" &&
+      detail.status !== "revoked" &&
+      detail.status !== "completed" &&
+      detail.status !== "delivered_pending_warranty"
+  );
   const isDirectAccount = Boolean(
     detail && isDirectAccountSku(detail.sku_key, detail.product_type)
   );
   const skuProfile = detail
     ? getSkuProfile(detail.sku_key, detail.product_type, detail.fulfillment_flow)
+    : null;
+  const adminSkuMeta = detail
+    ? getAdminSkuMeta(detail.sku_key, detail.product_type, detail.fulfillment_flow)
     : null;
   const exclusiveBuyerEmail =
     detail?.warranty?.admin_email || detail?.buyer_email || detail?.buyer_email_masked || null;
@@ -558,11 +764,15 @@ export function AdminOrderDrawer({
   );
   const canIdempotentRetry = Boolean(
     detail &&
+      !isDotFulfilledOrder &&
       detail.status === "needs_manual_review" &&
       detail.idempotency_key &&
       !detail.upstream_order_code
   );
-  const canReorder = Boolean(detail?.can_reorder);
+  const canReorder = Boolean(!isDotFulfilledOrder && detail?.can_reorder);
+  const showDotRetryGuard = Boolean(
+    detail && isDotFulfilledOrder && detail.status === "needs_manual_review"
+  );
   const canResetUnused = Boolean(detail?.can_reset_unused);
   const canRetry = canIdempotentRetry || canReorder;
   const forceNewOrderRequired = canReorder && !canIdempotentRetry;
@@ -588,7 +798,13 @@ export function AdminOrderDrawer({
     detail && detail.cost_usd !== null && detail.cost_usd !== undefined
       ? Math.max(0, detail.cost_usd - (detail.upstream_refund_usd ?? 0))
       : null;
-  const hasActions = canPoll || canResetUnused || canRetry || canRevoke || showActiveUpstreamGuard;
+  const hasActions =
+    canPoll ||
+    canResetUnused ||
+    canRetry ||
+    canRevoke ||
+    showActiveUpstreamGuard ||
+    showDotRetryGuard;
 
   return (
     <>
@@ -759,7 +975,7 @@ export function AdminOrderDrawer({
                       </>
                     ) : isDirectAccount ? (
                       <div className="kv-item">
-                        <span className="kv-label">{skuProfile?.adminDeliveryLabel || "交付信息"}</span>
+                        <span className="kv-label">{adminSkuMeta?.adminDeliveryLabel || "交付信息"}</span>
                         <div className="row-between" style={{ gap: 6 }}>
                           <span
                             className={`kv-value ${exclusiveStoreEmail ? "mono" : "muted"}`}
@@ -771,7 +987,7 @@ export function AdminOrderDrawer({
                             <CopyButton
                               text={exclusiveStoreEmail}
                               label="复制"
-                              toastMessage={`已复制${skuProfile?.adminDeliveryLabel || "交付信息"}`}
+                              toastMessage={`已复制${adminSkuMeta?.adminDeliveryLabel || "交付信息"}`}
                               variant="ghost"
                             />
                           )}
@@ -1229,6 +1445,386 @@ export function AdminOrderDrawer({
                   );
                 })()}
 
+                {showDotSection && (() => {
+                  const dotStage = dotFulfillment?.stage || detail.dot_stage || "";
+                  const dotStageBadgeClass =
+                    dotStage === "completed"
+                      ? "badge badge-success"
+                      : dotStage === "action_required" ||
+                        dotStage === "payment_profile_open" ||
+                        dotStage === "invite_missing" ||
+                        dotStage === "failed" ||
+                        dotStage === "timeout"
+                      ? "badge badge-danger"
+                      : "badge badge-info";
+                  return (
+                    <section
+                      className="admin-dot-panel stack"
+                      aria-label="Dot 自动化履约运维"
+                    >
+                      <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+                        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                          <strong style={{ fontSize: 14.5 }}>Dot 自动化履约</strong>
+                          {dotStage ? (
+                            <span className={dotStageBadgeClass}>
+                              {getDotStageLabel(dotStage)}
+                            </span>
+                          ) : (
+                            <span className="badge badge-neutral">未触发 Dot</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={`btn btn-secondary btn-sm ${dotDispatching ? "is-loading" : ""}`}
+                          disabled={!canDispatchDot || dotDispatching}
+                          aria-busy={dotDispatching}
+                          title={
+                            dotBlockedByExistingUpstream
+                              ? "该非 Dot 订单已有有效上游单号，已禁止发 Dot 派单邮件以防双渠道重复扣费"
+                              : undefined
+                          }
+                          onClick={() => {
+                            setDotDispatchConfirmOpen(true);
+                          }}
+                        >
+                          <CastoriceIcon
+                            name={dotDispatching ? "refresh" : "mail"}
+                            size={15}
+                            spin={dotDispatching}
+                          />
+                          <span>
+                            {dotDispatching
+                              ? "发送中..."
+                              : dotAlreadyDispatched
+                              ? "重发 Dot 派单邮件"
+                              : "发送 Dot 派单邮件"}
+                          </span>
+                        </button>
+                      </div>
+
+                      {dotBlockedByExistingUpstream && (
+                        <div className="callout callout-warning" role="alert">
+                          <CastoriceIcon name="admin-alert" size={18} className="callout-icon" />
+                          <div>
+                            <strong>防双渠道重复扣费拦截：</strong>
+                            该非 Dot 订单已有上游单号{" "}
+                            <span className="mono">{detail.upstream_order_code}</span>
+                            ，已禁用「发送/重发 Dot 派单邮件」，避免旧渠道与 Dot 双重下单扣费。
+                          </div>
+                        </div>
+                      )}
+
+                      {dotFulfillment ? (
+                        <>
+                          <div className="kv-grid">
+                            <div className="kv-item">
+                              <span className="kv-label">履约通道</span>
+                              <span className="kv-value">
+                                {getFulfillmentProviderLabel(
+                                  dotFulfillment.provider || detail.fulfillment_provider
+                                )}
+                              </span>
+                            </div>
+                            <div className="kv-item">
+                              <span className="kv-label">派单次数 / 最近派单</span>
+                              <span className="kv-value mono">
+                                {dotFulfillment.dispatch_count} 次 ·{" "}
+                                {formatDateTime(
+                                  dotFulfillment.last_dispatched_at ||
+                                    dotFulfillment.dispatched_at
+                                )}
+                              </span>
+                            </div>
+                            <div className="kv-item">
+                              <span className="kv-label">已发私信 (pm_sent)</span>
+                              <span className="kv-value">
+                                {dotFulfillment.pm_sent ? "已发私信" : "未确认"}
+                              </span>
+                            </div>
+                            <div className="kv-item">
+                              <span className="kv-label">回信次数 / 最近回信</span>
+                              <span className="kv-value mono">
+                                {dotFulfillment.reply_count} 次 ·{" "}
+                                {formatDateTime(dotFulfillment.last_reply_at)}
+                              </span>
+                            </div>
+                            <div className="kv-item">
+                              <span className="kv-label">最近回信来源 / 状态</span>
+                              <span className="kv-value">
+                                {dotFulfillment.last_reply_source || "-"} /{" "}
+                                {dotFulfillment.last_reply_status
+                                  ? getDotStageLabel(dotFulfillment.last_reply_status)
+                                  : "-"}
+                              </span>
+                            </div>
+                            <div className="kv-item">
+                              <span className="kv-label">最近 API 查单</span>
+                              <span className="kv-value mono">
+                                {dotFulfillment.api_last_status
+                                  ? `${dotFulfillment.api_last_status} · ${formatDateTime(
+                                      dotFulfillment.api_last_checked_at
+                                    )}`
+                                  : "-"}
+                              </span>
+                            </div>
+                            {dotFulfillment.dispatch_message_id && (
+                              <div className="kv-item">
+                                <span className="kv-label">派单 Message-ID</span>
+                                <span
+                                  className="kv-value mono"
+                                  style={{ fontSize: 11.5, wordBreak: "break-all" }}
+                                >
+                                  {dotFulfillment.dispatch_message_id}
+                                </span>
+                              </div>
+                            )}
+                            {dotFulfillment.error_code && (
+                              <div className="kv-item">
+                                <span className="kv-label">Dot 错误码</span>
+                                <span className="kv-value mono" style={{ color: "#b91c1c" }}>
+                                  {dotFulfillment.error_code}
+                                </span>
+                              </div>
+                            )}
+                            <div className="kv-item">
+                              <span className="kv-label">买家自助重核</span>
+                              <span className="kv-value mono">
+                                {dotFulfillment.buyer_recheck_count ?? 0} 次 ·{" "}
+                                {dotFulfillment.last_buyer_recheck_at
+                                  ? formatDateTime(dotFulfillment.last_buyer_recheck_at)
+                                  : "未发起"}
+                              </span>
+                            </div>
+                            <div className="kv-item">
+                              <span className="kv-label">回信超时告警</span>
+                              <span
+                                className="kv-value mono"
+                                style={
+                                  dotFulfillment.timeout_alerted_at || detail.dot_timeout_alerted_at
+                                    ? { color: "#b91c1c", fontWeight: 700 }
+                                    : undefined
+                                }
+                              >
+                                {dotFulfillment.timeout_alerted_at || detail.dot_timeout_alerted_at
+                                  ? formatDateTime(
+                                      dotFulfillment.timeout_alerted_at ||
+                                        detail.dot_timeout_alerted_at
+                                    )
+                                  : "无"}
+                              </span>
+                            </div>
+                          </div>
+
+                          {dotFulfillment.last_reply_summary && (
+                            <div className="admin-dot-summary-box">
+                              <strong>最近回信摘要：</strong>
+                              {dotFulfillment.last_reply_summary}
+                            </div>
+                          )}
+
+                          {dotFulfillment.buyer_action_hint && (
+                            <div className="callout callout-warning">
+                              <CastoriceIcon name="admin-alert" size={18} className="callout-icon" />
+                              <div>
+                                <strong>
+                                  当前买家提示
+                                  {dotFulfillment.buyer_action_code
+                                    ? `（${dotFulfillment.buyer_action_code}）`
+                                    : ""}
+                                  ：
+                                </strong>
+                                {dotFulfillment.buyer_action_hint}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="inset-panel" style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
+                          当前履约通道：
+                          <strong>
+                            {getFulfillmentProviderLabel(detail.fulfillment_provider)}
+                          </strong>
+                          ，暂未产生 Dot 邮件派单记录；若需改为 Dot 处理或人工补录完结，可直接使用上方发信或下方补录表单。
+                        </div>
+                      )}
+
+                      {canUpdateDot ? (
+                        <form
+                          onSubmit={(event) => void handleDotManualUpdate(event)}
+                          className="inset-panel stack-sm"
+                        >
+                          <strong style={{ fontSize: 13 }}>
+                            人工补录回执 / 绑定上游单号 / 直接标记完成
+                          </strong>
+                          <div className="admin-dot-form-grid">
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="dot-status-select">
+                              <span>目标状态</span>
+                            </label>
+                            <select
+                              id="dot-status-select"
+                              className="input"
+                              value={dotUpdateStatus}
+                              onChange={(event) => {
+                                const nextStatus = event.target.value;
+                                setDotUpdateStatus(nextStatus);
+                                if (nextStatus === "pm_sent") {
+                                  setDotPmSent(true);
+                                }
+                              }}
+                            >
+                              <option value="">请选择目标状态...</option>
+                              <option value="pm_sent">已发私信 / 已受理 (pm_sent)</option>
+                              <option value="processing">家庭组开通处理中 (processing)</option>
+                              <option value="completed">直接标记已完成进组 (completed)</option>
+                              <option value="payment_profile_open">
+                                付款资料未关闭 (payment_profile_open)
+                              </option>
+                              <option value="invite_missing">
+                                未收到家庭组邀请 (invite_missing)
+                              </option>
+                              <option value="failed">履约失败转人工 (failed)</option>
+                            </select>
+                          </div>
+
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="dot-upstream-order-input">
+                              <span>绑定上游单号（可选）</span>
+                            </label>
+                            <input
+                              id="dot-upstream-order-input"
+                              type="text"
+                              className="input mono"
+                              placeholder={detail.upstream_order_code || "输入上游单号以关联追踪"}
+                              value={dotUpstreamOrderCode}
+                              onChange={(event) => setDotUpstreamOrderCode(event.target.value)}
+                            />
+                          </div>
+
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="dot-cost-usd-input">
+                              <span>采购成本 USD（可选）</span>
+                            </label>
+                            <input
+                              id="dot-cost-usd-input"
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              className="input mono"
+                              placeholder={
+                                detail.cost_usd !== null && detail.cost_usd !== undefined
+                                  ? String(detail.cost_usd)
+                                  : "例如：12.50"
+                              }
+                              value={dotCostUsd}
+                              onChange={(event) => setDotCostUsd(event.target.value)}
+                            />
+                          </div>
+
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="dot-note-input">
+                              <span>内部备注（可选）</span>
+                            </label>
+                            <input
+                              id="dot-note-input"
+                              type="text"
+                              className="input"
+                              maxLength={240}
+                              placeholder="例如：Dot 已确认进组，手动完结"
+                              value={dotUpdateNote}
+                              onChange={(event) => setDotUpdateNote(event.target.value)}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="field-group">
+                          <label className="field-label" htmlFor="dot-buyer-hint-input">
+                            <span>买家端提示语（可选）</span>
+                            <span className="field-hint">
+                              留空则按目标状态自动处理；填了之后会直接展示给买家（勿写内部渠道名或单号）
+                            </span>
+                          </label>
+                          <input
+                            id="dot-buyer-hint-input"
+                            type="text"
+                            className="input"
+                            maxLength={240}
+                            placeholder={
+                              dotFulfillment?.buyer_action_hint ||
+                              "例如：请先关闭 Google 付款资料（只关资料不要删卡）后联系客服重试"
+                            }
+                            value={dotBuyerHint}
+                            onChange={(event) => setDotBuyerHint(event.target.value)}
+                          />
+                        </div>
+
+                        <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+                          <div className="row" style={{ gap: 14, flexWrap: "wrap", fontSize: 12.5 }}>
+                            <label
+                              className="row"
+                              style={{
+                                gap: 6,
+                                cursor: dotPmSentLocked ? "not-allowed" : "pointer",
+                                opacity: dotPmSentLocked ? 0.75 : 1,
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={dotPmSentLocked || dotPmSent}
+                                disabled={dotPmSentLocked}
+                                onChange={(event) => {
+                                  if (dotPmSentLocked) return;
+                                  setDotPmSent(event.target.checked);
+                                }}
+                              />
+                              <span>
+                                {dotPmSentLocked
+                                  ? "标记已发私信 (pm_sent，已发送不可取消)"
+                                  : "标记已发私信 (pm_sent)"}
+                              </span>
+                            </label>
+                            <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={dotPollNow}
+                                onChange={(event) => setDotPollNow(event.target.checked)}
+                              />
+                              <span>绑定后立即查上游 API (poll_now)</span>
+                            </label>
+                          </div>
+                          <button
+                            type="submit"
+                            className={`btn btn-primary btn-sm ${dotUpdating ? "is-loading" : ""}`}
+                            disabled={dotUpdating || !dotUpdateStatus}
+                            aria-busy={dotUpdating}
+                          >
+                            {dotUpdating ? (
+                              <>
+                                <CastoriceIcon name="refresh" size={15} spin />
+                                <span>提交中...</span>
+                              </>
+                            ) : (
+                              <>
+                                <CastoriceIcon name="check" size={15} />
+                                <span>提交状态更新</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        </form>
+                      ) : (
+                        <div className="inset-panel" style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
+                          {detail.status === "unused"
+                            ? "买家尚未提交家庭组管理员邮箱，提交后即可在此操作 Dot 派单或人工补录状态。"
+                            : detail.status === "revoked"
+                            ? "该兑换码已作废，不再支持 Dot 派单或状态补录。"
+                            : "该订单已处于终态，不再支持 Dot 派单或状态补录。"}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
+
                 {hasActions && (
                   <section className="stack-sm" aria-label="订单操作">
                     <strong style={{ fontSize: 14 }}>订单操作</strong>
@@ -1285,6 +1881,16 @@ export function AdminOrderDrawer({
                         <div>
                           <strong>防重复扣款保护：</strong>
                           原上游订单 <span className="mono">{detail.upstream_order_code}</span> 尚未确认取消/退款，暂不允许重下新单。请先点上方「立即查一次上游进度」同步终态。
+                        </div>
+                      </div>
+                    )}
+
+                    {showDotRetryGuard && (
+                      <div className="callout callout-info" role="note">
+                        <CastoriceIcon name="alert" size={20} className="callout-icon" />
+                        <div>
+                          <strong>Dot 渠道防跨通道扣费保护：</strong>
+                          该订单已进入 Dot 自动化履约流程，已屏蔽旧 Canboso 重试/重下入口；如需重新派单或人工完结，请使用上方「Dot 自动化履约」区块操作。
                         </div>
                       </div>
                     )}
@@ -1614,7 +2220,9 @@ export function AdminOrderDrawer({
           即将把兑换码 <strong className="mono">{code}</strong> 重置为未使用（待提货），并清空本次失败记录。
         </p>
         <p>
-          原发码渠道和外部订单号会保留，确认 Canboso 钱包已充值后，让买家刷新原提货链接重新提交即可；本操作不会直接扣款。
+          {isDotFulfilledOrder
+            ? "原发码渠道和外部订单号会保留；确认该零成本 Dot 失败单未产生实际扣费后，让买家刷新原提货链接重新提交即可，本操作不会直接扣款。"
+            : "原发码渠道和外部订单号会保留，确认 Canboso 钱包已充值后，让买家刷新原提货链接重新提交即可；本操作不会直接扣款。"}
         </p>
         <div className="field-group">
           <label className="field-label" htmlFor="reset-unused-note-input">
@@ -1630,6 +2238,72 @@ export function AdminOrderDrawer({
             onChange={(event) => setResetNote(event.target.value)}
           />
         </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dotDispatchConfirmOpen && canDispatchDot && detail?.code === code}
+        title={dotAlreadyDispatched ? "确认重新发送 Dot 派单邮件" : "确认首次发送 Dot 派单邮件"}
+        confirmLabel={dotAlreadyDispatched ? "确认重发派单邮件" : "确认发送派单邮件"}
+        busy={dotDispatching}
+        onConfirm={() => void handleDotDispatch(dotAlreadyDispatched)}
+        onClose={() => setDotDispatchConfirmOpen(false)}
+      >
+        <div className="inset-panel stack-sm" style={{ fontSize: 13 }}>
+          <div>
+            <strong>兑换码：</strong>
+            <span className="mono">{code}</span>
+          </div>
+          <div>
+            <strong>买家管理员邮箱：</strong>
+            <span className="mono">{exclusiveBuyerEmail || detail?.buyer_email || "未填写"}</span>
+          </div>
+          <div>
+            <strong>本次派单动作：</strong>
+            <strong>
+              {dotIsRecheckAction
+                ? "仅重核（RECHECK_ONLY，不重复新下上游订单）"
+                : "首次派单（ORDER_AND_PM，将触发下单与进组流程）"}
+            </strong>
+          </div>
+          <div>
+            <strong>已有上游单号：</strong>
+            <span className="mono">{detail?.upstream_order_code || "无"}</span>
+          </div>
+        </div>
+        <p>
+          {dotAlreadyDispatched ? (
+            <>
+              该订单已发送过 <strong>{dotDispatchCount}</strong> 次 Dot 派单邮件
+              {dotFulfillment?.last_dispatched_at
+                ? `（最近一次：${formatDateTime(dotFulfillment.last_dispatched_at)}）`
+                : ""}
+              ，本次将以 <span className="mono">force=true</span> 重新发信。请确认买家已关闭付款资料且发出家庭组邀请，避免重复触发造成干扰。
+            </>
+          ) : (
+            <>
+              请核对买家管理员邮箱与家庭组邀请状态无误后再发送首次 Dot 派单邮件，避免误触发扣费或重复履约。
+            </>
+          )}
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dotCompleteConfirmOpen && canUpdateDot && detail?.code === code}
+        title="确认直接标记订单已完成（终态）"
+        confirmLabel="确认标记已完成"
+        confirmVariant="danger"
+        busy={dotUpdating}
+        onConfirm={() => void executeDotManualUpdate()}
+        onClose={() => setDotCompleteConfirmOpen(false)}
+      >
+        <p>
+          即将把兑换码 <strong className="mono">{code}</strong>（买家邮箱{" "}
+          <strong className="mono">{exclusiveBuyerEmail || detail?.buyer_email || "-"}</strong>
+          ）手动更新为终态 <strong>已完成进组 (completed)</strong>。
+        </p>
+        <p>
+          标记完成后，买家端将立即显示「开通完成」，且不可再通过常规流程重派或回填。请确认店铺会员邮箱确实已进入买家家庭组后再继续。
+        </p>
       </ConfirmDialog>
 
       <ConfirmDialog

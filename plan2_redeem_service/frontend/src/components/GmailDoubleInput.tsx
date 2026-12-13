@@ -1,5 +1,9 @@
-import { useId, useState } from "react";
-import { validateGmailInput } from "../utils/validation";
+import { useId, useState, type ClipboardEvent } from "react";
+import {
+  extractEmailFromText,
+  normalizeEmailInput,
+  validateGmailInput,
+} from "../utils/validation";
 import { CastoriceIcon } from "./CastoriceIcon";
 
 interface GmailDoubleInputProps {
@@ -13,6 +17,7 @@ interface GmailDoubleInputProps {
   helperText?: string;
   placeholder?: string;
   disabled?: boolean;
+  suppressValidBadge?: boolean;
 }
 
 export function GmailDoubleInput({
@@ -21,8 +26,9 @@ export function GmailDoubleInput({
   primaryLabel = "你的邮箱",
   warningText = "请仔细核对邮箱拼写，提交后系统将按所填邮箱自动发起开通。",
   helperText,
-  placeholder = "",
+  placeholder = "例如 yourname@gmail.com",
   disabled = false,
+  suppressValidBadge = false,
 }: GmailDoubleInputProps) {
   const [touchedPrimary, setTouchedPrimary] = useState(false);
   const baseId = useId();
@@ -32,10 +38,37 @@ export function GmailDoubleInput({
 
   const check = validateGmailInput(email);
   const hasPrimary = email.trim().length > 0;
-  const showPrimaryError = hasPrimary && !check.valid && (touchedPrimary || Boolean(check.suggestion));
+  const extractedEmail = hasPrimary && !check.valid ? extractEmailFromText(email) : null;
+  const showPrimaryError =
+    hasPrimary && !check.valid && (touchedPrimary || Boolean(check.suggestion) || Boolean(extractedEmail));
+  const showValidState = check.valid && !suppressValidBadge;
   const describedBy = [helperText ? helperId : null, showPrimaryError ? primaryErrorId : null]
     .filter(Boolean)
     .join(" ");
+
+  const handlePaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData?.getData("text");
+    if (!pasted) return;
+    const input = event.currentTarget;
+    const replacesAll =
+      (input.selectionStart ?? 0) === 0 && (input.selectionEnd ?? email.length) === email.length;
+    if (!replacesAll && email.trim().length > 0) return;
+
+    const normalized = normalizeEmailInput(pasted);
+    if (normalized !== pasted && validateGmailInput(normalized).valid) {
+      event.preventDefault();
+      onEmailChange(normalized);
+    }
+  };
+
+  const handleBlur = () => {
+    setTouchedPrimary(true);
+    if (!email) return;
+    const normalized = normalizeEmailInput(email);
+    if (normalized !== email && !/[\u4e00-\u9fff]/.test(normalized) && !/\s/.test(normalized)) {
+      onEmailChange(normalized);
+    }
+  };
 
   return (
     <div className="stack">
@@ -55,7 +88,7 @@ export function GmailDoubleInput({
         ) : null}
         <input
           id={primaryId}
-          type="email"
+          type="text"
           inputMode="email"
           enterKeyHint="done"
           autoComplete="off"
@@ -67,14 +100,15 @@ export function GmailDoubleInput({
           className={`input mono ${
             showPrimaryError
               ? "input-error"
-              : check.valid
+              : showValidState
               ? "input-success"
               : ""
           }`}
           placeholder={placeholder || undefined}
           value={email}
           onChange={(event) => onEmailChange(event.target.value)}
-          onBlur={() => setTouchedPrimary(true)}
+          onPaste={handlePaste}
+          onBlur={handleBlur}
         />
         {showPrimaryError ? (
           <div id={primaryErrorId} className="field-error" role="alert">
@@ -88,10 +122,18 @@ export function GmailDoubleInput({
               >
                 一键改成 {check.suggestion}
               </button>
+            ) : extractedEmail ? (
+              <button
+                type="button"
+                className="suggestion-chip"
+                onClick={() => onEmailChange(extractedEmail)}
+              >
+                识别到邮箱 {extractedEmail}，点此一键填入
+              </button>
             ) : null}
           </div>
         ) : null}
-        {check.valid ? (
+        {showValidState ? (
           <div className="field-ok">
             <CastoriceIcon name="check" size={15} />
             <span>格式没问题</span>

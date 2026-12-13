@@ -18,76 +18,25 @@ import type {
   AdminCodeDetail,
   AdminCodeListResponse,
   AdminCreateAgisoSkuMappingRequest,
+  AdminDotDispatchRequest,
+  AdminDotSyncRepliesResponse,
+  AdminDotTestEmailResponse,
+  AdminDotUpdateRequest,
+  AdminExclusiveSettingsResponse,
   AdminIssueCodeRequest,
   AdminIssueCodeResponse,
   AdminOverviewResponse,
   AdminSkuStatus,
   AdminTestEmailResponse,
+  AdminUpdateExclusiveSettingsRequest,
   AdminUpdateSkuRequest,
   AdminUpstreamRefundRequest,
   ApiErrorEnvelope,
-  PublicCodeResponse,
-  RedeemDirectAccountRequest,
-  RedeemExclusiveRequest,
-  RedeemSlotRequest,
   SkuKey,
-  SubmitPublicWarrantyRequest,
 } from "../types/api";
+import { ApiError, requestJson } from "./publicClient";
 
-export class ApiError extends Error {
-  status: number;
-  errorCode: string;
-
-  constructor(status: number, errorCode: string, message: string) {
-    super(message);
-    this.status = status;
-    this.errorCode = errorCode;
-  }
-}
-
-async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(url, init);
-  } catch {
-    throw new ApiError(0, "NETWORK_ERROR", "无法连接服务器，请检查网络或确认后端服务已启动");
-  }
-
-  const contentType = response.headers.get("content-type") || "";
-  const isJson = contentType.includes("application/json");
-  const body = isJson ? ((await response.json()) as unknown) : null;
-
-  if (!response.ok) {
-    const raw = body as
-      | (Partial<ApiErrorEnvelope> & {
-          detail?: Partial<ApiErrorEnvelope> | string | Array<{ msg?: string }>;
-        })
-      | null;
-    let errorCode = raw?.error_code;
-    let message = raw?.message;
-
-    if ((!errorCode || !message) && raw?.detail) {
-      if (typeof raw.detail === "string") {
-        message = message || raw.detail;
-      } else if (Array.isArray(raw.detail)) {
-        const firstMsg = raw.detail.find((item) => item?.msg)?.msg;
-        if (firstMsg) message = message || firstMsg;
-        errorCode = errorCode || "VALIDATION_ERROR";
-      } else {
-        errorCode = errorCode || raw.detail.error_code;
-        message = message || raw.detail.message;
-      }
-    }
-
-    throw new ApiError(
-      response.status,
-      errorCode || `HTTP_${response.status}`,
-      message || `请求失败（HTTP ${response.status}）`
-    );
-  }
-
-  return body as T;
-}
+export { ApiError };
 
 function authHeaders(token: string, withJson = false): HeadersInit {
   const headers: Record<string, string> = {
@@ -97,45 +46,6 @@ function authHeaders(token: string, withJson = false): HeadersInit {
     headers["Content-Type"] = "application/json";
   }
   return headers;
-}
-
-export async function getPublicCode(code: string): Promise<PublicCodeResponse> {
-  return requestJson<PublicCodeResponse>(`/api/v1/public/codes/${encodeURIComponent(code)}`);
-}
-
-export async function redeemPublicCode(
-  code: string,
-  payload: RedeemSlotRequest | RedeemExclusiveRequest | RedeemDirectAccountRequest
-): Promise<PublicCodeResponse> {
-  return requestJson<PublicCodeResponse>(
-    `/api/v1/public/codes/${encodeURIComponent(code)}/redeem`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }
-  );
-}
-
-export async function refreshPublicCode(code: string): Promise<PublicCodeResponse> {
-  return requestJson<PublicCodeResponse>(
-    `/api/v1/public/codes/${encodeURIComponent(code)}/refresh`,
-    { method: "POST" }
-  );
-}
-
-export async function submitPublicWarranty(
-  code: string,
-  payload: SubmitPublicWarrantyRequest
-): Promise<PublicCodeResponse> {
-  return requestJson<PublicCodeResponse>(
-    `/api/v1/public/codes/${encodeURIComponent(code)}/warranty`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }
-  );
 }
 
 export async function getAdminOverview(token: string): Promise<AdminOverviewResponse> {
@@ -604,4 +514,71 @@ export async function restockAdminChannel16688Cards(
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
   });
+}
+
+export async function getAdminExclusiveSettings(
+  token: string
+): Promise<AdminExclusiveSettingsResponse> {
+  return requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings/exclusive", {
+    headers: authHeaders(token),
+  });
+}
+
+export async function updateAdminExclusiveSettings(
+  token: string,
+  payload: AdminUpdateExclusiveSettingsRequest
+): Promise<AdminExclusiveSettingsResponse> {
+  return requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings/exclusive", {
+    method: "PATCH",
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function syncAdminDotReplies(
+  token: string
+): Promise<AdminDotSyncRepliesResponse> {
+  return requestJson<AdminDotSyncRepliesResponse>("/api/v1/admin/dot/sync-replies", {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+}
+
+export async function sendAdminDotTestEmail(
+  token: string
+): Promise<AdminDotTestEmailResponse> {
+  return requestJson<AdminDotTestEmailResponse>("/api/v1/admin/dot/test-email", {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+}
+
+export async function dispatchAdminDotEmail(
+  token: string,
+  code: string,
+  payload: AdminDotDispatchRequest = {}
+): Promise<AdminCodeDetail> {
+  return requestJson<AdminCodeDetail>(
+    `/api/v1/admin/codes/${encodeURIComponent(code)}/dot-dispatch`,
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function updateAdminDotStatus(
+  token: string,
+  code: string,
+  payload: AdminDotUpdateRequest
+): Promise<AdminCodeDetail> {
+  return requestJson<AdminCodeDetail>(
+    `/api/v1/admin/codes/${encodeURIComponent(code)}/dot-update`,
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
 }

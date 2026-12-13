@@ -1457,6 +1457,58 @@
   align-items: center;
 }
 
+.admin-quick-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-quick-filter-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.admin-glass-stage .admin-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
+.admin-glass-stage .admin-quick-pill.is-tone-danger {
+  border-color: rgba(225, 29, 72, 0.28);
+  color: #be123c;
+  background: rgba(255, 241, 242, 0.78);
+}
+
+.admin-glass-stage .admin-quick-pill.is-tone-danger.is-active {
+  background: linear-gradient(108deg, #e11d48 0%, #f43f5e 100%);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgba(225, 29, 72, 0.52);
+}
+
+.admin-glass-stage .admin-quick-pill.is-tone-warning {
+  border-color: rgba(217, 119, 6, 0.32);
+  color: #b45309;
+  background: rgba(255, 251, 235, 0.82);
+}
+
+.admin-glass-stage .admin-quick-pill.is-tone-warning.is-active {
+  background: linear-gradient(108deg, #d97706 0%, #f59e0b 100%);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgba(217, 119, 6, 0.52);
+}
+
+.admin-quick-filter-note {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
 .admin-date-range {
   display: inline-flex;
   align-items: center;
@@ -1591,5 +1643,42 @@
   .admin-date-range .input {
     flex: 1 1 130px;
     width: auto;
+  }
+}
+
+.admin-dot-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.admin-dot-panel {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(139, 92, 246, 0.24);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.82), rgba(245, 243, 255, 0.72));
+}
+
+.admin-dot-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.admin-dot-summary-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .admin-dot-settings-grid,
+  .admin-dot-form-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

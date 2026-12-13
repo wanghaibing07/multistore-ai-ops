@@ -12,10 +12,11 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
   getPublicCode,
+  recheckPublicCode,
   redeemPublicCode,
   refreshPublicCode,
   submitPublicWarranty,
-} from "../api/client";
+} from "../api/publicClient";
 import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
 import { CastoriceIcon } from "../components/CastoriceIcon";
 import {
@@ -47,11 +48,26 @@ import {
   type DirectAccountUiConfig,
   type RichTextLine,
 } from "../utils/skuProfiles";
-import { validateGmailInput } from "../utils/validation";
+import {
+  isGoogleConsumerEmail,
+  isNonGoogleConsumerEmail,
+  normalizeRedeemCode,
+  validateGmailInput,
+} from "../utils/validation";
 import { runRedeemViewTransition } from "../utils/viewTransition";
 import paymentClosedExampleUrl from "../assets/guides/google-payments-closed-example.png?inline";
 
 const AUTO_POLL_INTERVAL_MS = 30_000;
+
+function formatCooldownClockLabel(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  if (safe >= 60) {
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
+  }
+  return `${safe} 秒`;
+}
 const MANUAL_REVIEW_POLL_INTERVAL_MS = 60_000;
 const EXCLUSIVE_WAIT_POLL_INTERVAL_MS = 60_000;
 
@@ -219,7 +235,30 @@ function getBuyerStatusMeta(
       return { label: "正在提交排队", tone: "info", pulse: true };
     }
     if (record.status === "waiting_fulfillment") {
-      return { label: "排队进组中", tone: "warning", pulse: true };
+      return {
+        label: record.fulfillment.progress_label?.trim() || "排队进组中",
+        tone: "warning",
+        pulse: true,
+      };
+    }
+    if (
+      record.status === "needs_manual_review" &&
+      record.fulfillment.progress_stage === "action_required"
+    ) {
+      return {
+        label: record.fulfillment.progress_label?.trim() || "待你核对后继续",
+        tone: "danger",
+        pulse: true,
+      };
+    }
+    if (
+      record.status === "needs_manual_review" &&
+      record.fulfillment.progress_stage === "manual_review"
+    ) {
+      return {
+        label: record.fulfillment.progress_label?.trim() || "客服人工核对中",
+        tone: "info",
+      };
     }
     if (record.status === "delivered_pending_warranty") {
       return { label: "已领邮箱 · 待登记交付排队", tone: "info" };
@@ -263,6 +302,12 @@ function getBuyerStatusMeta(
     case "completed":
       return { label: profile.buyerCompletedStatusLabel, tone: "success" };
     case "needs_manual_review":
+      if (record.fulfillment.progress_stage === "manual_review") {
+        return {
+          label: record.fulfillment.progress_label?.trim() || "客服人工核对中",
+          tone: "info",
+        };
+      }
       return { label: "人工处理中", tone: "warning" };
     case "revoked":
       return { label: "已作废", tone: "neutral" };
@@ -289,12 +334,12 @@ function getBuyerWarrantyBadgeMeta(
 export function RedeemPage() {
   const { code: rawCode } = useParams<{ code: string }>();
   const location = useLocation();
-  const code = (rawCode || "").trim().toUpperCase();
+  const code = normalizeRedeemCode(rawCode || "");
 
   const routeState = (location.state as RedeemRouteState | null) ?? null;
   const prefetchedForCode =
     routeState?.prefetchedRecord &&
-    routeState.prefetchedRecord.code.trim().toUpperCase() === code
+    normalizeRedeemCode(routeState.prefetchedRecord.code) === code
       ? routeState.prefetchedRecord
       : null;
 
@@ -316,6 +361,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [genericSlotChecks, setGenericSlotChecks] = useState<Record<string, boolean>>({});
   const [checkExclusiveInvited, setCheckExclusiveInvited] = useState(false);
   const [checkExclusiveRule, setCheckExclusiveRule] = useState(false);
+  const [checkWorkspaceEmail, setCheckWorkspaceEmail] = useState(false);
   const [checkDirectRule, setCheckDirectRule] = useState(false);
 
   const [buyerEmail, setBuyerEmail] = useState("");
@@ -325,6 +371,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [refreshing, setRefreshing] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const [autoPollCountdown, setAutoPollCountdown] = useState(Math.round(AUTO_POLL_INTERVAL_MS / 1000));
+
+  const [recheckConfirmed, setRecheckConfirmed] = useState(false);
+  const [recheckNote, setRecheckNote] = useState("");
+  const [submittingRecheck, setSubmittingRecheck] = useState(false);
+  const [recheckError, setRecheckError] = useState<string | null>(null);
+  const [recheckCooldownLeft, setRecheckCooldownLeft] = useState(0);
 
   const [editingWarranty, setEditingWarranty] = useState(false);
   const [adminEmail, setAdminEmail] = useState("");
@@ -620,13 +672,48 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     record?.fulfillment.exclusive_activated_at ??
     (isDirectSlotExclusiveCompleted ? record?.fulfillment.completed_at ?? null : null);
   const exclusiveInviteEmail = (record?.exclusive_invite_email || "").trim();
-  const exclusiveUsesStoreEmail = Boolean(
-    exclusiveInviteEmail &&
-      buyerEmail.trim() &&
-      buyerEmail.trim().toLowerCase() === exclusiveInviteEmail.toLowerCase()
-  );
   const exclusiveElapsedMin = record ? resolveExclusiveElapsedMinutes(record) : 0;
   const exclusivePhase = resolveExclusivePhase(exclusiveElapsedMin);
+  const fulfillmentProgressStage = record?.fulfillment.progress_stage ?? null;
+  const fulfillmentProgressLabel = (record?.fulfillment.progress_label || "").trim();
+  const fulfillmentProgressHint = (record?.fulfillment.progress_hint || "").trim();
+  const fulfillmentProgressUpdatedAt = record?.fulfillment.progress_updated_at ?? null;
+  const actionReason = record?.fulfillment.action_reason ?? null;
+  const isActionRequiredReview = Boolean(
+    record?.status === "needs_manual_review" && fulfillmentProgressStage === "action_required"
+  );
+  const isManualReviewCalm = Boolean(
+    record?.status === "needs_manual_review" && fulfillmentProgressStage === "manual_review"
+  );
+  const actionHintMentionsPayment =
+    actionReason === "payment_profile_open" ||
+    (!actionReason && /付款|支付|payment|账单/i.test(fulfillmentProgressHint));
+  const actionHintMentionsFamily =
+    actionReason === "invite_missing" ||
+    (!actionReason && /家庭组|邀请|family|成员/i.test(fulfillmentProgressHint));
+  const hasCompletedExclusiveBefore = Boolean(
+    record &&
+      isExclusive &&
+      (record.delivery ||
+        record.fulfillment.completed_at ||
+        record.fulfillment.exclusive_activated_at)
+  );
+  const buyerRecheckEligible = Boolean(record?.fulfillment.buyer_recheck_eligible);
+  const buyerRecheckRemaining =
+    typeof record?.fulfillment.buyer_recheck_remaining === "number"
+      ? Math.max(0, record.fulfillment.buyer_recheck_remaining)
+      : 0;
+  const isRecheckableActionReason =
+    actionReason === "payment_profile_open" || actionReason === "invite_missing";
+  const showBuyerRecheckPanel = Boolean(
+    isRecheckableActionReason &&
+      (buyerRecheckEligible || (buyerRecheckRemaining > 0 && recheckCooldownLeft > 0))
+  );
+  const hasCooldown = cooldownLeft > 0;
+  const hasRecheckCooldown = recheckCooldownLeft > 0;
+  const recheckCooldownCodeRef = useRef(code);
+  const prevHasRecheckCooldownRef = useRef(false);
+  const skipNextRecheckSyncRef = useRef(false);
 
   const handleDismissExclusiveWait = () => {
     setExclusiveWaitDismissed(true);
@@ -686,12 +773,46 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   }, [record?.status, record?.code, exclusiveAwaiting, fetchRecord]);
 
   useEffect(() => {
-    if (cooldownLeft <= 0) return;
+    if (!hasCooldown) return;
     const timer = window.setInterval(() => {
       setCooldownLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [cooldownLeft]);
+  }, [hasCooldown]);
+
+  useEffect(() => {
+    const serverCooldown = Math.max(
+      0,
+      Math.floor(record?.fulfillment.buyer_recheck_cooldown_seconds ?? 0)
+    );
+    skipNextRecheckSyncRef.current = serverCooldown <= 0;
+    setRecheckCooldownLeft(serverCooldown);
+  }, [record?.fulfillment.buyer_recheck_cooldown_seconds, record?.updated_at]);
+
+  useEffect(() => {
+    const codeChanged = recheckCooldownCodeRef.current !== code;
+    if (codeChanged) {
+      recheckCooldownCodeRef.current = code;
+      prevHasRecheckCooldownRef.current = false;
+      skipNextRecheckSyncRef.current = false;
+    }
+    if (!hasRecheckCooldown) {
+      const shouldSync =
+        !codeChanged && prevHasRecheckCooldownRef.current && !skipNextRecheckSyncRef.current;
+      prevHasRecheckCooldownRef.current = false;
+      skipNextRecheckSyncRef.current = false;
+      if (shouldSync) {
+        void fetchRecord(true);
+      }
+      return;
+    }
+    prevHasRecheckCooldownRef.current = true;
+    skipNextRecheckSyncRef.current = false;
+    const timer = window.setInterval(() => {
+      setRecheckCooldownLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRecheckCooldown, code, fetchRecord]);
 
   const is16688 = record?.channel === "16688";
   const sharedRecipientLabel = is16688 ? "收邀请的邮箱（部分隐藏）" : "收邀请的邮箱";
@@ -720,6 +841,65 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       ].join("\n")
     : "";
   const slotEmailCheck = validateGmailInput(buyerEmail);
+  const exclusiveUsesStoreEmail = Boolean(
+    exclusiveInviteEmail &&
+      slotEmailCheck.normalized &&
+      slotEmailCheck.normalized.toLowerCase() === exclusiveInviteEmail.trim().toLowerCase()
+  );
+  const exclusiveBlockedNonGoogle = Boolean(
+    isExclusive &&
+      slotEmailCheck.valid &&
+      !exclusiveUsesStoreEmail &&
+      isNonGoogleConsumerEmail(slotEmailCheck.normalized)
+  );
+  const exclusiveCustomDomain = Boolean(
+    isExclusive &&
+      slotEmailCheck.valid &&
+      !exclusiveUsesStoreEmail &&
+      !isGoogleConsumerEmail(slotEmailCheck.normalized) &&
+      !exclusiveBlockedNonGoogle
+  );
+  const slotBlockedNonGoogle = Boolean(
+    isGoogleUltraSlot &&
+      slotEmailCheck.valid &&
+      isNonGoogleConsumerEmail(slotEmailCheck.normalized)
+  );
+
+  useEffect(() => {
+    if (!exclusiveCustomDomain) {
+      setCheckWorkspaceEmail(false);
+    }
+  }, [exclusiveCustomDomain, slotEmailCheck.normalized]);
+
+  const exclusiveMissingItems: string[] = [];
+  if (isExclusive) {
+    if (!exclusiveInviteEmail) {
+      exclusiveMissingItems.push("等待客服配置店铺会员邮箱");
+    }
+    if (!checkPayment) {
+      exclusiveMissingItems.push("第 1 步关闭 Google 付款资料");
+    }
+    if (!checkFamily) {
+      exclusiveMissingItems.push("第 2 步创建 Google 家庭组");
+    }
+    if (!checkExclusiveInvited) {
+      exclusiveMissingItems.push("第 3 步邀请店铺会员邮箱");
+    }
+    if (!buyerEmail.trim()) {
+      exclusiveMissingItems.push("第 4 步填写你的管理员 Gmail");
+    } else if (!slotEmailCheck.valid) {
+      exclusiveMissingItems.push("第 4 步修正管理员 Gmail 格式");
+    } else if (exclusiveUsesStoreEmail) {
+      exclusiveMissingItems.push("第 4 步改填你自己的管理员 Gmail");
+    } else if (exclusiveBlockedNonGoogle) {
+      exclusiveMissingItems.push("第 4 步改用 Google 邮箱（不支持 QQ/163/Outlook 等）");
+    } else if (exclusiveCustomDomain && !checkWorkspaceEmail) {
+      exclusiveMissingItems.push("第 4 步勾选确认自定义域名 Google 账号");
+    }
+    if (!checkExclusiveRule) {
+      exclusiveMissingItems.push("勾选确认生效与售后规则");
+    }
+  }
   const preflightReady = isExclusive
     ? checkFamily && checkPayment && checkExclusiveInvited && checkExclusiveRule
     : isDirectAccount
@@ -742,6 +922,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     }
     if (!slotEmailCheck.valid) {
       setRedeemError(slotEmailCheck.error || "请检查一下邮箱拼写对不对。");
+      return;
+    }
+    if (slotBlockedNonGoogle) {
+      setRedeemError("暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你的 @gmail.com。");
       return;
     }
     setSubmittingRedeem(true);
@@ -793,6 +977,18 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     if (exclusiveUsesStoreEmail) {
       setPaymentConfirmOpen(false);
       setRedeemError("请填写你自己的常用管理员 Gmail，不要填成店铺会员邮箱。");
+      return;
+    }
+    if (exclusiveBlockedNonGoogle) {
+      setPaymentConfirmOpen(false);
+      setRedeemError(
+        "暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你建家庭组用的 @gmail.com。"
+      );
+      return;
+    }
+    if (exclusiveCustomDomain && !checkWorkspaceEmail) {
+      setPaymentConfirmOpen(false);
+      setRedeemError("请先勾选确认该自定义域名属于可用的 Google Workspace 账号。");
       return;
     }
     if (!exclusiveInviteEmail) {
@@ -857,6 +1053,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     }
     if (exclusiveUsesStoreEmail) {
       setRedeemError("请填写你自己的常用管理员 Gmail，不要填成店铺会员邮箱。");
+      return;
+    }
+    if (exclusiveBlockedNonGoogle) {
+      setRedeemError(
+        "暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你建家庭组用的 @gmail.com。"
+      );
+      return;
+    }
+    if (exclusiveCustomDomain && !checkWorkspaceEmail) {
+      setRedeemError("请先勾选确认该自定义域名属于可用的 Google Workspace 账号。");
       return;
     }
     setPaymentConfirmOpen(true);
@@ -954,19 +1160,35 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             pushToast("进度已刷新", "info");
           }
         } else if (updatedFlow === "exclusive_admin") {
+          const latestProgressLabel = (updated.fulfillment.progress_label || "").trim();
           if (
             updated.fulfillment.exclusive_activated_at ||
             (updated.status === "completed" && !updated.warranty && !updated.delivery)
           ) {
             pushToast("独享家庭组已确认生效，现在可以拉家人一起用", "success");
           } else if (updated.status === "waiting_fulfillment") {
-            pushToast("进度已同步，管理员邮箱仍在 3-7 小时进组排队中", "info");
+            pushToast(
+              latestProgressLabel
+                ? `进度已同步：${latestProgressLabel}`
+                : "进度已同步，管理员邮箱仍在 3-7 小时进组排队中",
+              "info"
+            );
+          } else if (
+            updated.status === "needs_manual_review" &&
+            updated.fulfillment.progress_stage === "action_required"
+          ) {
+            pushToast(
+              latestProgressLabel
+                ? `进度已同步：${latestProgressLabel}，请按页面顶部提示核对`
+                : "进度已同步，有需要你配合核对的事项，请查看页面顶部提示",
+              "info"
+            );
           } else if (updated.status === "delivered_pending_warranty") {
             pushToast("会员邮箱已分配好，按下方步骤建组即可", "success");
           } else if (isExclusiveAwaitingActivation(updated, false)) {
             pushToast("进度已同步，当前仍在 3-7 小时进组等待中", "info");
           } else {
-            pushToast("进度已刷新", "info");
+            pushToast(latestProgressLabel ? `进度已同步：${latestProgressLabel}` : "进度已刷新", "info");
           }
         } else if (updated.status === "completed") {
           pushToast(updatedProfile.manualRefreshCompletedToast, "success");
@@ -978,6 +1200,50 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       pushToast(err instanceof Error ? err.message : "刷新没成功，稍后再试", "error");
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleBuyerRecheck = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submittingRecheck) return;
+    setRecheckError(null);
+    if (!recheckConfirmed) {
+      setRecheckError("请先勾选“我已按上面步骤处理完成”。");
+      return;
+    }
+    if (recheckCooldownLeft > 0) {
+      setRecheckError(
+        `冷却中，请等待 ${formatCooldownClockLabel(recheckCooldownLeft)} 后再发起重新核对。`
+      );
+      return;
+    }
+    setSubmittingRecheck(true);
+    try {
+      const trimmedNote = recheckNote.trim();
+      const updated = await recheckPublicCode(code, {
+        confirmed: true,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      });
+      previousStatusRef.current = updated.status;
+      setRecord(updated);
+      setRecheckConfirmed(false);
+      setRecheckNote("");
+      setRecheckError(null);
+      pushToast("已收到你的重新核对申请，正在为你重新检查进度", "success");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.retryAfterSeconds && err.retryAfterSeconds > 0) {
+          setRecheckCooldownLeft(err.retryAfterSeconds);
+        }
+        setRecheckError(err.message);
+        pushToast(err.message, "error");
+      } else {
+        const message = err instanceof Error ? err.message : "重新核对申请未成功，请稍后再试。";
+        setRecheckError(message);
+        pushToast(message, "error");
+      }
+    } finally {
+      setSubmittingRecheck(false);
     }
   };
 
@@ -994,6 +1260,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       adminEmail.trim().toLowerCase() === storeEmail.trim().toLowerCase()) ||
       (Boolean(exclusiveInviteEmail) &&
         adminEmail.trim().toLowerCase() === exclusiveInviteEmail.trim().toLowerCase()));
+  const warrantyBlockedNonGoogle = Boolean(
+    isExclusive &&
+      warrantyEmailCheck.valid &&
+      !warrantyUsesStoreEmail &&
+      isNonGoogleConsumerEmail(warrantyEmailCheck.normalized)
+  );
 
   const executeWarrantySubmit = async () => {
     if (submittingWarranty) return;
@@ -1001,6 +1273,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     if (warrantyUsesStoreEmail) {
       setWarrantyConfirmOpen(false);
       setWarrantyError("你填成了商店套餐邮箱，这里要填你自己建家庭组用的常用邮箱。");
+      return;
+    }
+    if (warrantyBlockedNonGoogle) {
+      setWarrantyConfirmOpen(false);
+      setWarrantyError(
+        "暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你的 @gmail.com。"
+      );
       return;
     }
     if (!warrantyEmailCheck.valid) {
@@ -1046,6 +1325,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     setWarrantyError(null);
     if (warrantyUsesStoreEmail) {
       setWarrantyError("你填成了商店套餐邮箱，这里要填你自己建家庭组用的常用邮箱。");
+      return;
+    }
+    if (warrantyBlockedNonGoogle) {
+      setWarrantyError(
+        "暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你的 @gmail.com。"
+      );
       return;
     }
     if (!warrantyEmailCheck.valid) {
@@ -1360,19 +1645,309 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             {/* Needs Manual Review (never leaks internal USD/balance details) */}
             {record.status === "needs_manual_review" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
-                <div className="callout callout-warning">
-                  <CastoriceIcon name="refresh" size={18} className="callout-icon" />
-                  <div>
-                    <strong>客服人工处理中</strong>
-                    <div style={{ marginTop: 4 }}>
-                      {record.buyer_notice ||
-                        (supportWechat
-                          ? `订单提交遇到异常，需要人工处理。请加微信 ${supportWechat}，发送兑换码让我帮你处理。`
-                          : "已通知客服跟进，收藏本页等自动更新。")}
+                {isActionRequiredReview ? (
+                  <div
+                    className="action-required-banner"
+                    data-testid="action-required-banner"
+                    role="alert"
+                  >
+                    <div className="action-required-head">
+                      <span className="action-required-pill">需要你配合核对</span>
+                      {fulfillmentProgressLabel ? (
+                        <strong className="action-required-title">{fulfillmentProgressLabel}</strong>
+                      ) : null}
+                    </div>
+
+                    {actionReason === "payment_profile_open" ? (
+                      <div className="action-required-guide stack-sm">
+                        <p className="action-required-body">
+                          {fulfillmentProgressHint ||
+                            "检测到你提交的谷歌账号还有未关闭的付款资料，所以暂时无法进组。"}
+                        </p>
+                        <p className="action-required-subhint">
+                          请用你提交的管理员 Gmail 打开 Google 付款设置，拉到页面底部关闭付款资料。
+                          <strong>只关闭付款资料，不是注销谷歌账号，也不要只删银行卡</strong>；若页面显示已关闭或未开通，直接点下方重新核对即可。
+                        </p>
+                        <div className="action-required-actions">
+                          <a
+                            href="https://payments.google.com/gp/w/home/settings"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-primary btn-sm"
+                          >
+                            <span>去关闭 Google 付款资料</span>
+                            <CastoriceIcon name="external" size={13} />
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={handleOpenPaymentExample}
+                          >
+                            <ImageIcon size={14} aria-hidden="true" />
+                            <span>查看已关闭示例图</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : actionReason === "invite_missing" ? (
+                      <div className="action-required-guide stack-sm">
+                        <p className="action-required-body">
+                          {fulfillmentProgressHint ||
+                            "暂未收到你发出的家庭组邀请，请先检查并向店铺会员邮箱发送邀请。"}
+                        </p>
+                        <p className="action-required-subhint">
+                          打开家庭组页面后，先看右上角头像，确认当前登录的账号与你提交的管理员 Gmail
+                          {record.buyer_email_masked ? (
+                            <>
+                              （<strong className="mono">{record.buyer_email_masked}</strong>）
+                            </>
+                          ) : null}
+                          一致，再向下方店铺会员邮箱发出邀请。
+                        </p>
+                        {exclusiveInviteEmail ? (
+                          <div className="store-email-box store-email-box--compact">
+                            <div className="stack-sm grow">
+                              <div className="email-line">
+                                <span className="email-role-tag email-role-tag-store">
+                                  店铺会员邮箱
+                                </span>
+                                <span className="field-hint">在家庭组里向这个邮箱发送邀请</span>
+                              </div>
+                              <div className="credential-value">{exclusiveInviteEmail}</div>
+                            </div>
+                            <CopyButton
+                              text={exclusiveInviteEmail}
+                              label="复制店铺邮箱"
+                              copiedLabel="✓ 已复制邮箱"
+                              toastMessage="店铺会员邮箱已复制，去家庭组重新发邀请即可"
+                              variant="primary"
+                              size="sm"
+                            />
+                          </div>
+                        ) : null}
+                        <div className="action-required-actions">
+                          <a
+                            href="https://g.co/yourfamily"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-primary btn-sm"
+                          >
+                            <span>打开 Google 家庭组页面</span>
+                            <CastoriceIcon name="external" size={13} />
+                          </a>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="action-required-guide stack-sm">
+                        <p className="action-required-body">
+                          {fulfillmentProgressHint ||
+                            record.buyer_notice ||
+                            (showBuyerRecheckPanel
+                              ? "请先按提示核对付款资料与家庭组邀请状态，处理完成后可直接发起重新核对。"
+                              : "请先按提示核对处理，完成后请带上兑换码联系客服核对。")}
+                        </p>
+                        {actionHintMentionsPayment || actionHintMentionsFamily ? (
+                          <div className="action-required-actions">
+                            {actionHintMentionsPayment ? (
+                              <>
+                                <a
+                                  href="https://payments.google.com/gp/w/home/settings"
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="btn btn-primary btn-sm"
+                                >
+                                  <span>去关闭 Google 付款资料</span>
+                                  <CastoriceIcon name="external" size={13} />
+                                </a>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={handleOpenPaymentExample}
+                                >
+                                  <ImageIcon size={14} aria-hidden="true" />
+                                  <span>查看已关闭示例图</span>
+                                </button>
+                              </>
+                            ) : null}
+                            {actionHintMentionsFamily ? (
+                              <>
+                                <a
+                                  href="https://g.co/yourfamily"
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="btn btn-secondary btn-sm"
+                                >
+                                  <span>打开 Google 家庭组页面</span>
+                                  <CastoriceIcon name="external" size={13} />
+                                </a>
+                                {exclusiveInviteEmail ? (
+                                  <CopyButton
+                                    text={exclusiveInviteEmail}
+                                    label="复制店铺邮箱"
+                                    copiedLabel="✓ 已复制邮箱"
+                                    toastMessage="店铺会员邮箱已复制，去家庭组重新发邀请即可"
+                                    variant="secondary"
+                                    size="sm"
+                                  />
+                                ) : null}
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
+                    {showBuyerRecheckPanel ? (
+                      <form
+                        onSubmit={handleBuyerRecheck}
+                        className="recheck-panel stack-sm"
+                        data-testid="buyer-recheck-form"
+                      >
+                        <div className="recheck-panel-head">
+                          <strong>处理好后，可以直接点这里重新核对</strong>
+                          <span className="recheck-remaining-pill">
+                            还可自助核对 {buyerRecheckRemaining} 次
+                          </span>
+                        </div>
+
+                        <label className={`check-card ${recheckConfirmed ? "is-checked" : ""}`}>
+                          <input
+                            type="checkbox"
+                            checked={recheckConfirmed}
+                            disabled={submittingRecheck}
+                            onChange={(event) => {
+                              setRecheckConfirmed(event.target.checked);
+                              if (recheckError) setRecheckError(null);
+                            }}
+                          />
+                          <div className="check-card-body">
+                            <strong>我已按上面步骤处理完成</strong>
+                          </div>
+                        </label>
+
+                        <div className="field">
+                          <label className="field-label" htmlFor="buyer-recheck-note">
+                            补充说明（选填，最多 200 字）
+                          </label>
+                          <textarea
+                            id="buyer-recheck-note"
+                            className="textarea"
+                            rows={2}
+                            maxLength={200}
+                            value={recheckNote}
+                            disabled={submittingRecheck}
+                            onChange={(event) => setRecheckNote(event.target.value)}
+                            placeholder="例如：已关闭旧付款资料，并重新向店铺邮箱发出了家庭组邀请"
+                          />
+                          <span className="field-hint">{recheckNote.length}/200 字</span>
+                        </div>
+
+                        {recheckCooldownLeft > 0 ? (
+                          <div className="recheck-cooldown-hint" role="status">
+                            冷却倒计时 {formatCooldownClockLabel(recheckCooldownLeft)}
+                            ，倒计时结束后可再次发起重新核对。
+                          </div>
+                        ) : null}
+
+                        {recheckError ? (
+                          <div className="recheck-error-msg" role="alert">
+                            {recheckError}
+                          </div>
+                        ) : null}
+
+                        <button
+                          type="submit"
+                          className={`btn btn-primary btn-block ${
+                            submittingRecheck ? "is-loading" : ""
+                          }`}
+                          disabled={
+                            !recheckConfirmed ||
+                            submittingRecheck ||
+                            recheckCooldownLeft > 0 ||
+                            !buyerRecheckEligible
+                          }
+                          aria-busy={submittingRecheck}
+                        >
+                          {submittingRecheck ? (
+                            <>
+                              <CastoriceIcon name="refresh" size={16} spin />
+                              <span>正在提交重新核对...</span>
+                            </>
+                          ) : recheckCooldownLeft > 0 ? (
+                            <span>
+                              冷却中（{formatCooldownClockLabel(recheckCooldownLeft)} 后可重核）
+                            </span>
+                          ) : (
+                            <>
+                              <CastoriceIcon name="check" size={16} />
+                              <span>我已处理好，立即重新核对</span>
+                            </>
+                          )}
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="recheck-exhausted-box">
+                        <div className="recheck-exhausted-text">
+                          <strong>
+                            {isRecheckableActionReason && buyerRecheckRemaining === 0
+                              ? "自助重新核对次数已用完，交由客服人工帮你处理"
+                              : "处理完成后请带上兑换码联系客服帮你复核"}
+                          </strong>
+                          <span>复制下方兑换码发给客服，我们会第一时间核对并推进开通。</span>
+                        </div>
+                        <CopyButton
+                          text={record.code}
+                          label="复制兑换码"
+                          copiedLabel="✓ 已复制兑换码"
+                          toastMessage="兑换码已复制，发给客服即可快速定位处理"
+                          variant="primary"
+                          size="sm"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : isManualReviewCalm ? (
+                  <div
+                    className="manual-review-calm-card"
+                    data-testid="manual-review-calm-card"
+                    role="status"
+                  >
+                    <div className="manual-review-calm-head">
+                      <CastoriceIcon name="refresh" size={18} className="callout-icon" />
+                      <div>
+                        <strong>{fulfillmentProgressLabel || "客服人工核对中"}</strong>
+                        <div style={{ marginTop: 4 }}>
+                          {record.buyer_notice ||
+                            fulfillmentProgressHint ||
+                            "订单正在由客服人工跟进核对，你的排队顺序不会丢失。收藏本页即可随时查看最新进度。"}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="manual-review-calm-actions">
+                      <CopyButton
+                        text={record.code}
+                        label="复制兑换码"
+                        copiedLabel="✓ 已复制兑换码"
+                        toastMessage="兑换码已复制，发给客服即可快速查询"
+                        variant="primary"
+                        size="sm"
+                      />
                     </div>
                   </div>
-                </div>
-                {supportWechat ? (
+                ) : (
+                  <div className="callout callout-warning">
+                    <CastoriceIcon name="refresh" size={18} className="callout-icon" />
+                    <div>
+                      <strong>客服人工处理中</strong>
+                      <div style={{ marginTop: 4 }}>
+                        {record.buyer_notice ||
+                          (supportWechat
+                            ? `订单提交遇到异常，需要人工处理。请加微信 ${supportWechat}，发送兑换码让我帮你处理。`
+                            : "已通知客服跟进，收藏本页等自动更新。")}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {supportWechat && (!isActionRequiredReview || !showBuyerRecheckPanel) ? (
                   <div className="support-wechat-card">
                     <div className="support-wechat-copy">
                       <span className="support-wechat-label">添加客服微信 · 人工处理</span>
@@ -1391,7 +1966,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     />
                   </div>
                 ) : null}
-                {isGoogleUltraSlot || isExclusive ? (
+                {!isActionRequiredReview &&
+                !isManualReviewCalm &&
+                (isGoogleUltraSlot || hasCompletedExclusiveBefore) ? (
                   <div className="callout callout-danger">
                     <CastoriceIcon name="alert" size={18} className="callout-icon" />
                     <div>
@@ -1405,11 +1982,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 <div className="kv-grid">
                   <div className="kv-item">
                     <div className="kv-label">当前状态</div>
-                    <div className="kv-value">人工跟进中</div>
+                    <div className="kv-value">{fulfillmentProgressLabel || "人工跟进中"}</div>
                   </div>
                   <div className="kv-item">
                     <div className="kv-label">最近更新</div>
-                    <div className="kv-value tabular">{formatDateTime(record.updated_at)}</div>
+                    <div className="kv-value tabular">
+                      {formatDateTime(fulfillmentProgressUpdatedAt || record.updated_at)}
+                    </div>
                   </div>
                   <div className="kv-item">
                     <div className="kv-label">自动刷新</div>
@@ -1594,6 +2173,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     email={buyerEmail}
                     onEmailChange={setBuyerEmail}
                     disabled={submittingRedeem}
+                    suppressValidBadge={slotBlockedNonGoogle}
                     primaryLabel="收邀请的邮箱（填你自己的 Gmail）"
                     helperText="邀请将发往你下面填写的这个邮箱（不是店家提供的成品号），提交前请逐字核对拼写。"
                     warningText={
@@ -1602,6 +2182,15 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         : "别填错邮箱！提交就占名额，换邮箱需补 49.9 元手续费。"
                     }
                   />
+
+                  {slotBlockedNonGoogle ? (
+                    <div className="callout callout-danger" role="alert">
+                      <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                      <div>
+                        暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你自己的 @gmail.com。
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="presubmit-card" aria-live="polite">
                     <div className="presubmit-title">提交前看一眼</div>
@@ -1630,7 +2219,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <button
                     type="submit"
                     className={`btn btn-primary btn-lg btn-block ${submittingRedeem ? "is-loading" : ""}`}
-                    disabled={!preflightReady || !slotEmailCheck.valid || submittingRedeem}
+                    disabled={
+                      !preflightReady ||
+                      !slotEmailCheck.valid ||
+                      slotBlockedNonGoogle ||
+                      submittingRedeem
+                    }
                     aria-busy={submittingRedeem}
                   >
                     {submittingRedeem ? (
@@ -2077,122 +2671,228 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 <div>
                   <h2 className="card-title">提交管理员 Gmail 排队开通</h2>
                   <p className="card-subtitle">
-                    你自己当组长：先关付款资料（不要删卡）、建家庭组并邀请店铺会员邮箱，再填写你的常用管理员 Gmail 提交排队，一步到位无需二次登记。
+                    你自己当组长：按下面 4 步做一步勾一步，全部打勾后提交你发邀请的管理员 Gmail，一般 3-7 小时进组生效（最晚 24 小时）。
                   </p>
                 </div>
 
-                <div className="exclusive-steps-card">
-                  <strong style={{ fontSize: 13.5 }}>4 步搞定</strong>
-                  <ol className="guide-steps">
-                    <li>
-                      关闭你常用邮箱的 <strong>Google 付款资料</strong>（
-                      <strong>只关闭付款资料，不要删卡</strong>，不关闭会导致店铺会员邮箱无法进组）。
-                    </li>
-                    <li>
-                      确认近 12 个月未换过家庭组，用你自己的<strong>常用 Gmail</strong> 创建{" "}
-                      <strong>Google 家庭组</strong>（
-                      <a href="https://g.co/yourfamily" target="_blank" rel="noreferrer">
-                        g.co/yourfamily <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
-                      </a>
-                      ）。
-                    </li>
-                    <li>
-                      复制下方<strong>店铺会员邮箱</strong>，在家庭组里向它<strong>发送成员邀请</strong>
-                      ；进组生效后自己<strong>还能再拉 4 个人</strong>一起用。
-                    </li>
-                    <li>
-                      在下方填写你建家庭组的<strong>常用管理员 Gmail</strong> 提交排队（一般{" "}
-                      <strong>3-7 小时，最晚 24 小时</strong>完成进组生效，无需二次登记）。
-                    </li>
-                  </ol>
-                </div>
-
-                {exclusiveInviteEmail ? (
-                  <div className="store-email-box" data-testid="exclusive-invite-email-box">
-                    <div className="stack-sm grow">
-                      <div className="email-line">
-                        <span className="email-role-tag email-role-tag-store">店铺会员邮箱</span>
-                        <span className="field-hint">去家庭组邀请这个邮箱，别填到下方管理员框</span>
+                <form onSubmit={handleExclusiveRedeem} className="stack">
+                  <div className="exclusive-checklist">
+                    {/* Step 1: Close Google Payments Profile */}
+                    <div className={`exclusive-step-card ${checkPayment ? "is-done" : ""}`}>
+                      <div className="exclusive-step-head">
+                        <span className="exclusive-step-num">1</span>
+                        <div className="exclusive-step-title-group">
+                          <strong>关闭 Google 付款资料</strong>
+                          <span className="exclusive-step-badge">未关会进组失败</span>
+                        </div>
                       </div>
-                      <div className="credential-value">{exclusiveInviteEmail}</div>
+                      <p className="exclusive-step-desc">
+                        <strong>只关闭付款资料，不是注销谷歌账号，也不要只删卡</strong>
+                        ；打开下方链接拉到页面底部关闭即可。若页面显示未开通或已关闭，直接勾选进入下一步。
+                      </p>
+                      <div className="exclusive-step-links">
+                        <a
+                          href="https://payments.google.com/gp/w/home/settings"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <span>打开 Google 付款设置</span>
+                          <CastoriceIcon name="external" size={13} />
+                        </a>
+                        <button
+                          type="button"
+                          className="payment-example-trigger"
+                          onClick={handleOpenPaymentExample}
+                        >
+                          <ImageIcon size={13} aria-hidden="true" />
+                          <span>查看关闭完成示例图</span>
+                        </button>
+                      </div>
+                      <label className={`check-card ${checkPayment ? "is-checked" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={checkPayment}
+                          disabled={submittingRedeem}
+                          onChange={(event) => setCheckPayment(event.target.checked)}
+                        />
+                        <div className="check-card-body">
+                          <strong>我已关闭 Google 付款资料（或页面显示未开通/已关闭）</strong>
+                        </div>
+                      </label>
                     </div>
-                    <CopyButton
-                      text={exclusiveInviteEmail}
-                      label="复制店铺邮箱"
-                      copiedLabel="✓ 已复制邮箱"
-                      toastMessage="店铺会员邮箱已复制，去家庭组发邀请即可"
-                      variant="primary"
-                    />
-                  </div>
-                ) : (
-                  <div className="callout callout-warning">
-                    <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                    <div>店铺会员邮箱暂未展示，请联系客服获取邀请邮箱后再提交排队。</div>
-                  </div>
-                )}
 
-                <div className="stack-sm">
-                  <label className={`check-card ${checkFamily ? "is-checked" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={checkFamily}
-                      disabled={submittingRedeem}
-                      onChange={(event) => setCheckFamily(event.target.checked)}
-                    />
-                    <div className="check-card-body">
-                      <strong>我已经建好家庭组了</strong>（
-                      <a href="https://g.co/yourfamily" target="_blank" rel="noreferrer">
-                        g.co/yourfamily <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
-                      </a>
-                      ）
+                    {/* Step 2: Create Google Family Group */}
+                    <div className={`exclusive-step-card ${checkFamily ? "is-done" : ""}`}>
+                      <div className="exclusive-step-head">
+                        <span className="exclusive-step-num">2</span>
+                        <div className="exclusive-step-title-group">
+                          <strong>创建 Google 家庭组</strong>
+                        </div>
+                      </div>
+                      <p className="exclusive-step-desc">
+                        <strong>打开后先看右上角头像，确认登录的是你下面第 4 步要填的管理员 Gmail</strong>
+                        （近 12 个月未换过家庭组），再创建家庭组。
+                      </p>
+                      <div className="exclusive-step-links">
+                        <a
+                          href="https://g.co/yourfamily"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <span>打开 Google 家庭组页面</span>
+                          <CastoriceIcon name="external" size={13} />
+                        </a>
+                      </div>
+                      <label className={`check-card ${checkFamily ? "is-checked" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={checkFamily}
+                          disabled={submittingRedeem}
+                          onChange={(event) => setCheckFamily(event.target.checked)}
+                        />
+                        <div className="check-card-body">
+                          <strong>我已确认右上角账号无误并创建好 Google 家庭组</strong>
+                        </div>
+                      </label>
                     </div>
-                  </label>
 
-                  <label className={`check-card ${checkPayment ? "is-checked" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={checkPayment}
-                      disabled={submittingRedeem}
-                      onChange={(event) => setCheckPayment(event.target.checked)}
-                    />
-                    <div className="check-card-body">
-                      <strong>已关闭 Google 付款资料（只关资料，不要删卡）</strong>，点击关闭：
-                      <a
-                        href="https://payments.google.com/gp/w/home/settings"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        payments.google.com/gp/w/home/settings{" "}
-                        <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
-                      </a>
-                      （不关闭会员邮箱进不来，需要重新排队）。
-                      <button
-                        type="button"
-                        className="payment-example-trigger"
-                        onClick={handleOpenPaymentExample}
-                      >
-                        <ImageIcon size={13} aria-hidden="true" />
-                        <span>点击查看关闭完成示例图</span>
-                      </button>
-                    </div>
-                  </label>
-
-                  <label className={`check-card ${checkExclusiveInvited ? "is-checked" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={checkExclusiveInvited}
-                      disabled={submittingRedeem}
-                      onChange={(event) => setCheckExclusiveInvited(event.target.checked)}
-                    />
-                    <div className="check-card-body">
-                      <strong>已向店铺会员邮箱发送家庭组邀请</strong>
+                    {/* Step 3: Invite Store Member Email */}
+                    <div
+                      className={`exclusive-step-card ${
+                        checkExclusiveInvited && Boolean(exclusiveInviteEmail) ? "is-done" : ""
+                      }`}
+                    >
+                      <div className="exclusive-step-head">
+                        <span className="exclusive-step-num">3</span>
+                        <div className="exclusive-step-title-group">
+                          <strong>邀请店铺会员邮箱加入家庭组</strong>
+                        </div>
+                      </div>
+                      <p className="exclusive-step-desc">
+                        复制下面的店铺会员邮箱，在家庭组里向它发送成员邀请（进组生效后你还能再拉 4 位家人共享）。
+                      </p>
                       {exclusiveInviteEmail ? (
-                        <>
-                          （邀请目标：<span className="mono">{exclusiveInviteEmail}</span>）
-                        </>
+                        <div className="store-email-box" data-testid="exclusive-invite-email-box">
+                          <div className="stack-sm grow">
+                            <div className="email-line">
+                              <span className="email-role-tag email-role-tag-store">
+                                店铺会员邮箱
+                              </span>
+                              <span className="field-hint">
+                                去家庭组邀请这个邮箱，别填到下面第 4 步
+                              </span>
+                            </div>
+                            <div className="credential-value">{exclusiveInviteEmail}</div>
+                          </div>
+                          <CopyButton
+                            text={exclusiveInviteEmail}
+                            label="复制店铺邮箱"
+                            copiedLabel="✓ 已复制邮箱"
+                            toastMessage="店铺会员邮箱已复制，去家庭组发邀请即可"
+                            variant="primary"
+                          />
+                        </div>
+                      ) : (
+                        <div className="callout callout-warning">
+                          <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                          <div>店铺会员邮箱暂未配置，请联系客服获取后再提交排队。</div>
+                        </div>
+                      )}
+                      <label className={`check-card ${checkExclusiveInvited ? "is-checked" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={checkExclusiveInvited}
+                          disabled={submittingRedeem}
+                          onChange={(event) => setCheckExclusiveInvited(event.target.checked)}
+                        />
+                        <div className="check-card-body">
+                          <strong>我已向店铺会员邮箱发送家庭组邀请</strong>
+                          {exclusiveInviteEmail ? (
+                            <>
+                              （<span className="mono">{exclusiveInviteEmail}</span>）
+                            </>
+                          ) : null}
+                        </div>
+                      </label>
+                    </div>
+
+                    {/* Step 4: Enter Admin Gmail */}
+                    <div
+                      className={`exclusive-step-card ${
+                        slotEmailCheck.valid &&
+                        !exclusiveUsesStoreEmail &&
+                        !exclusiveBlockedNonGoogle &&
+                        (!exclusiveCustomDomain || checkWorkspaceEmail)
+                          ? "is-done"
+                          : ""
+                      }`}
+                    >
+                      <div className="exclusive-step-head">
+                        <span className="exclusive-step-num">4</span>
+                        <div className="exclusive-step-title-group">
+                          <strong>填写你发邀请的管理员 Gmail</strong>
+                        </div>
+                      </div>
+                      <GmailDoubleInput
+                        email={buyerEmail}
+                        onEmailChange={setBuyerEmail}
+                        primaryLabel="你建家庭组并发邀请的管理员 Gmail"
+                        warningText="填你自己的管理员 Gmail（别填成第 3 步的店铺会员邮箱，也不支持 QQ/163/Outlook 等非 Google 邮箱）。"
+                        disabled={submittingRedeem}
+                        suppressValidBadge={
+                          exclusiveUsesStoreEmail ||
+                          exclusiveBlockedNonGoogle ||
+                          exclusiveCustomDomain
+                        }
+                      />
+
+                      {exclusiveUsesStoreEmail ? (
+                        <div className="callout callout-danger" role="alert">
+                          <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                          <div>
+                            你填成了第 3 步的店铺会员邮箱，请改成你自己建家庭组、发邀请的管理员 Gmail。
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {exclusiveBlockedNonGoogle ? (
+                        <div className="callout callout-danger" role="alert">
+                          <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                          <div>
+                            暂不支持 QQ、163、Outlook、iCloud、Yahoo 等非 Google 消费邮箱，请改填你在 Google 家庭组里发邀请的{" "}
+                            <strong>@gmail.com</strong> 或企业/教育 Google 邮箱。
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {exclusiveCustomDomain ? (
+                        <div className="workspace-confirm-box">
+                          <div className="callout callout-warning" role="status">
+                            <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                            <div>
+                              检测到这是自定义域名邮箱，而非标准 <strong>@gmail.com</strong>
+                              。只有已开通 Google Workspace 的企业/教育谷歌账号才支持家庭组开通，普通私人或公司邮箱无法进组。
+                            </div>
+                          </div>
+                          <label className={`check-card ${checkWorkspaceEmail ? "is-checked" : ""}`}>
+                            <input
+                              type="checkbox"
+                              checked={checkWorkspaceEmail}
+                              disabled={submittingRedeem}
+                              onChange={(event) => setCheckWorkspaceEmail(event.target.checked)}
+                            />
+                            <div className="check-card-body">
+                              <strong>
+                                我确认该邮箱是可用的 Google Workspace 企业/教育谷歌账号，且已用它发出家庭组邀请
+                              </strong>
+                            </div>
+                          </label>
+                        </div>
                       ) : null}
                     </div>
-                  </label>
+                  </div>
 
                   <label className={`check-card ${checkExclusiveRule ? "is-checked" : ""}`}>
                     <input
@@ -2202,42 +2902,36 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       onChange={(event) => setCheckExclusiveRule(event.target.checked)}
                     />
                     <div className="check-card-body">
-                      <strong>已知晓使用与售后规则</strong>：独享整组含 25,000 Flow 积分（全组共享），别把店铺会员邮箱踢出家庭组；提交排队后非商品问题不支持全额退款，个人原因换号或补救收{" "}
+                      <strong>知晓生效与售后规则</strong>：独享整组含 25,000 Flow 积分（全组共享），请保持家庭组邀请有效且别把店铺邮箱踢出家庭组；提交排队后非商品问题不支持全额退款，个人原因换号或补救收{" "}
                       <strong>79.9 元</strong>（不保证一定恢复）。
                     </div>
                   </label>
-                </div>
 
-                {exclusiveWarrantyNotice}
-
-                <form onSubmit={handleExclusiveRedeem} className="stack">
-                  <GmailDoubleInput
-                    email={buyerEmail}
-                    onEmailChange={setBuyerEmail}
-                    primaryLabel="你建家庭组的常用管理员 Gmail"
-                    warningText="填写你自己建家庭组的常用 Gmail，别填成上面的店铺会员邮箱。"
-                    disabled={submittingRedeem}
-                  />
-
-                  {exclusiveUsesStoreEmail ? (
-                    <div className="callout callout-danger" role="alert">
-                      <CastoriceIcon name="alert" size={18} className="callout-icon" />
-                      <div>你填成了上面的店铺会员邮箱，请改成你自己建家庭组的常用管理员 Gmail。</div>
-                    </div>
-                  ) : null}
+                  {exclusiveWarrantyNotice}
 
                   {redeemError ? renderSubmitError(redeemError) : null}
+
+                  <div
+                    className={`exclusive-missing-banner ${
+                      exclusiveMissingItems.length === 0 ? "is-ready" : ""
+                    }`}
+                    role="status"
+                    data-testid="exclusive-missing-banner"
+                  >
+                    {exclusiveMissingItems.length > 0 ? (
+                      <>
+                        还差 <strong>{exclusiveMissingItems.length}</strong> 项就能提交：
+                        {exclusiveMissingItems.join("、")}
+                      </>
+                    ) : (
+                      <>全部准备项已核对完成，点击下方按钮即可提交管理员 Gmail 开始排队。</>
+                    )}
+                  </div>
 
                   <button
                     type="submit"
                     className={`btn btn-primary btn-lg btn-block ${submittingRedeem ? "is-loading" : ""}`}
-                    disabled={
-                      !exclusiveInviteEmail ||
-                      !preflightReady ||
-                      !slotEmailCheck.valid ||
-                      exclusiveUsesStoreEmail ||
-                      submittingRedeem
-                    }
+                    disabled={exclusiveMissingItems.length > 0 || submittingRedeem}
                     aria-busy={submittingRedeem}
                   >
                     {submittingRedeem ? (
@@ -2267,10 +2961,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <div>
                     <strong>
                       {record.status === "waiting_fulfillment"
-                        ? "管理员 Gmail 已提交，正在排队安排店铺会员邮箱进组"
+                        ? fulfillmentProgressLabel || "管理员 Gmail 已提交，正在排队安排店铺邮箱进组"
                         : "正在为你提交管理员 Gmail 进入进组队列"}
                     </strong>
                     <div style={{ marginTop: 4 }}>
+                      {fulfillmentProgressHint
+                        ? `${fulfillmentProgressHint} `
+                        : ""}
                       {record.fulfillment.eta_text || "一般 3-7 小时内进组生效，最晚不超过 24 小时"}
                       。进组生效后本页会自动更新，关掉页面也不会掉队。
                     </div>
@@ -2305,14 +3002,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 <div className="kv-grid">
                   {record.buyer_email_masked ? (
                     <div className="kv-item">
-                      <div className="kv-label">管理员邮箱</div>
+                      <div className="kv-label">你提交的管理员 Gmail</div>
                       <div className="kv-value mono">{record.buyer_email_masked}</div>
                     </div>
                   ) : null}
                   <div className="kv-item">
                     <div className="kv-label">当前阶段</div>
                     <div className="kv-value">
-                      {record.status === "waiting_fulfillment" ? "排队进组中" : "正在提交排队"}
+                      {record.status === "waiting_fulfillment"
+                        ? fulfillmentProgressLabel || "排队进组中"
+                        : "正在提交排队"}
                     </div>
                   </div>
                   <div className="kv-item">
@@ -2330,7 +3029,9 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <div className="kv-item">
                     <div className="kv-label">上次同步</div>
                     <div className="kv-value tabular">
-                      {formatDateTime(record.fulfillment.last_polled_at)}
+                      {formatDateTime(
+                        fulfillmentProgressUpdatedAt || record.fulfillment.last_polled_at
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2610,12 +3311,22 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       primaryLabel="建家庭组的常用主邮箱"
                       warningText="填你自己建组的常用邮箱，别填成上面的会员邮箱。"
                       disabled={submittingWarranty}
+                      suppressValidBadge={warrantyUsesStoreEmail || warrantyBlockedNonGoogle}
                     />
 
                     {warrantyUsesStoreEmail ? (
                       <div className="callout callout-danger" role="alert">
                         <CastoriceIcon name="alert" size={18} className="callout-icon" />
                         <div>你填成了上面的会员邮箱，请改成你自己的常用邮箱。</div>
+                      </div>
+                    ) : null}
+
+                    {warrantyBlockedNonGoogle ? (
+                      <div className="callout callout-danger" role="alert">
+                        <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                        <div>
+                          暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你建家庭组用的 @gmail.com。
+                        </div>
                       </div>
                     ) : null}
 
@@ -2645,6 +3356,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       disabled={
                         !warrantyEmailCheck.valid ||
                         warrantyUsesStoreEmail ||
+                        warrantyBlockedNonGoogle ||
                         submittingWarranty
                       }
                       aria-busy={submittingWarranty}
@@ -2844,12 +3556,22 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       primaryLabel="建家庭组的常用主邮箱"
                       warningText="填你自己建组的常用邮箱，别填成上面的会员邮箱。"
                       disabled={submittingWarranty}
+                      suppressValidBadge={warrantyUsesStoreEmail || warrantyBlockedNonGoogle}
                     />
 
                     {warrantyUsesStoreEmail ? (
                       <div className="callout callout-danger" role="alert">
                         <CastoriceIcon name="alert" size={18} className="callout-icon" />
                         <div>你填成了上面的会员邮箱，请改成你自己的常用邮箱。</div>
+                      </div>
+                    ) : null}
+
+                    {warrantyBlockedNonGoogle ? (
+                      <div className="callout callout-danger" role="alert">
+                        <CastoriceIcon name="alert" size={18} className="callout-icon" />
+                        <div>
+                          暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你建家庭组用的 @gmail.com。
+                        </div>
                       </div>
                     ) : null}
 
@@ -2890,6 +3612,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         disabled={
                           !warrantyEmailCheck.valid ||
                           warrantyUsesStoreEmail ||
+                          warrantyBlockedNonGoogle ||
                           submittingWarranty
                         }
                         aria-busy={submittingWarranty}
@@ -3317,17 +4040,17 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           </div>
 
           <p id="payment-confirm-dialog-desc" className="payment-confirm-desc">
-            提交排队前请核对两件事：① 建组主邮箱已关闭付款资料（<strong>只关资料，不要删卡</strong>）；② 已在家庭组里向店铺会员邮箱发出邀请。
+            提交排队前请核对两件事：① 建组主邮箱已关闭付款资料（<strong>只关资料，不要删卡</strong>）；② 已在家庭组里向店铺邀请邮箱发出邀请。确认后系统将自动提交进组申请并持续追踪状态，请保持家庭组邀请有效。
           </p>
 
-          <div className="inset-panel stack-sm" style={{ fontSize: 13 }}>
-            <div>
-              <span style={{ color: "var(--ink-3)" }}>你的管理员 Gmail：</span>
-              <strong className="mono">{slotEmailCheck.normalized || buyerEmail.trim() || "-"}</strong>
+          <div className="payment-confirm-email-highlight" data-testid="payment-confirm-email-highlight">
+            <div className="payment-confirm-email-label">请逐字核对你的管理员 Gmail</div>
+            <div className="payment-confirm-email-value mono">
+              {slotEmailCheck.normalized || buyerEmail.trim() || "-"}
             </div>
             {exclusiveInviteEmail ? (
-              <div>
-                <span style={{ color: "var(--ink-3)" }}>已邀请的店铺会员邮箱：</span>
+              <div className="payment-confirm-email-sub">
+                <span>已向店铺会员邮箱发出邀请：</span>
                 <strong className="mono">{exclusiveInviteEmail}</strong>
               </div>
             ) : null}

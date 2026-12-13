@@ -194,25 +194,49 @@ def test_any_valid_email_domain_is_accepted_for_redeem_and_warranty(components):
             assert app.state.ledger.get_code(code)["buyer_email"] == raw_email.lower()
 
         exclusive_code = issue(c, sku="ultra_exclusive_admin")
-        delivered = c.post(
+        blocked_163 = c.post(
             f"/api/v1/public/codes/{exclusive_code}/redeem",
             json={"buyer_email": "Owner@163.com", "buyer_email_confirm": "owner@163.com", "preflight_confirmed": True},
         )
+        assert blocked_163.status_code == 400
+        assert blocked_163.json()["error_code"] == "NON_GOOGLE_EMAIL_NOT_SUPPORTED"
+        assert app.state.ledger.get_code(exclusive_code)["status"] == "unused"
+
+        delivered = c.post(
+            f"/api/v1/public/codes/{exclusive_code}/redeem",
+            json={
+                "buyer_email": "Owner@sub.company.co.uk",
+                "buyer_email_confirm": "owner@sub.company.co.uk",
+                "preflight_confirmed": True,
+            },
+        )
         assert delivered.status_code == 200
         assert delivered.json()["status"] == "waiting_fulfillment"
-        assert delivered.json()["buyer_email_masked"] == "owner@163.com"
-        assert app.state.ledger.get_code(exclusive_code)["buyer_email"] == "owner@163.com"
+        assert delivered.json()["buyer_email_masked"] == "owner@sub.company.co.uk"
+        assert app.state.ledger.get_code(exclusive_code)["buyer_email"] == "owner@sub.company.co.uk"
 
         legacy_exclusive_code = issue(c, sku="ultra_exclusive_admin")
         seed_legacy_exclusive_pending_warranty(app, legacy_exclusive_code)
+        blocked_warranty = c.post(
+            f"/api/v1/public/codes/{legacy_exclusive_code}/warranty",
+            data={"admin_email": "Owner@163.com", "admin_email_confirm": "owner@163.com", "note": "non-google"},
+            files={"screenshot": ("proof.png", b"png-bytes", "image/png")},
+        )
+        assert blocked_warranty.status_code == 400
+        assert blocked_warranty.json()["error_code"] == "NON_GOOGLE_EMAIL_NOT_SUPPORTED"
+
         warranty_resp = c.post(
             f"/api/v1/public/codes/{legacy_exclusive_code}/warranty",
-            data={"admin_email": "Owner@163.com", "admin_email_confirm": "owner@163.com", "note": "non-gmail"},
+            data={
+                "admin_email": "Owner@sub.company.co.uk",
+                "admin_email_confirm": "owner@sub.company.co.uk",
+                "note": "workspace-domain",
+            },
             files={"screenshot": ("proof.png", b"png-bytes", "image/png")},
         )
         assert warranty_resp.status_code == 200
-        assert warranty_resp.json()["warranty"]["admin_email_masked"] == "owner@163.com"
-        assert app.state.ledger.get_code(legacy_exclusive_code)["buyer_email"] == "owner@163.com"
+        assert warranty_resp.json()["warranty"]["admin_email_masked"] == "owner@sub.company.co.uk"
+        assert app.state.ledger.get_code(legacy_exclusive_code)["buyer_email"] == "owner@sub.company.co.uk"
 
 
 def test_invalid_email_syntax_is_rejected_for_redeem_and_warranty(components):
@@ -4245,7 +4269,7 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
             json={"buyer_email": "buyer.live@gmail.com", "preflight_confirmed": True},
         )
         assert blocked.status_code == 503
-        assert blocked.json()["error_code"] == "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
+        assert blocked.json()["error_code"] == "SERVICE_TEMPORARILY_UNAVAILABLE"
         assert live_app.state.ledger.get_code(live_code)["status"] == "unused"
         assert live_calls == 0
 

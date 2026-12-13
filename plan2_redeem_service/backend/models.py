@@ -11,6 +11,11 @@ class RedeemRequest(BaseModel):
     preflight_confirmed: bool = False
 
 
+class BuyerRecheckRequest(BaseModel):
+    confirmed: bool = False
+    note: str = Field(default="", max_length=200)
+
+
 class WarrantyForm(BaseModel):
     admin_email: str
     admin_email_confirm: Optional[str] = None
@@ -121,6 +126,42 @@ class RetentionSendReminderRequest(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     kind: Literal["renewal", "upgrade"]
     force: bool = False
+
+
+class DotWebhookRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    status: str = Field(min_length=1, max_length=64)
+    upstream_order_code: Optional[str] = Field(default=None, max_length=100)
+    cost_usd: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    pm_sent: Optional[bool] = None
+    note: Optional[str] = Field(default=None, max_length=1000)
+    buyer_hint: Optional[str] = Field(default=None, max_length=500)
+    error_code: Optional[str] = Field(default=None, max_length=64)
+    event_id: Optional[str] = Field(default=None, max_length=200)
+
+
+class ExclusiveSettingsPatchRequest(BaseModel):
+    exclusive_admin_invite_email: Optional[str] = Field(default=None, max_length=254)
+    exclusive_admin_fulfillment_provider: Optional[str] = Field(default=None, max_length=32)
+    dot_trigger_email: Optional[str] = Field(default=None, max_length=254)
+    dot_reply_allowed_senders: Optional[str] = Field(default=None, max_length=1000)
+    dot_imap_enabled: Optional[bool] = None
+    dot_reply_timeout_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
+
+
+class DotDispatchRequest(BaseModel):
+    force: bool = False
+
+
+class DotManualUpdateRequest(BaseModel):
+    status: str = Field(min_length=1, max_length=64)
+    upstream_order_code: Optional[str] = Field(default=None, max_length=100)
+    cost_usd: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    pm_sent: Optional[bool] = None
+    note: Optional[str] = Field(default=None, max_length=1000)
+    buyer_hint: Optional[str] = Field(default=None, max_length=500)
+    error_code: Optional[str] = Field(default=None, max_length=64)
+    poll_now: bool = True
 
 
 class PublicCodeResponse(BaseModel):

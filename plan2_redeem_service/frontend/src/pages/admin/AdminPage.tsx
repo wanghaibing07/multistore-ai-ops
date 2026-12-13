@@ -4,7 +4,7 @@ import {
   ApiError,
   getAdminOverview,
   refreshAdminUpstream,
-} from "../../api/client";
+} from "../../api/adminClient";
 import { CastoriceIcon, type CastoriceIconName } from "../../components/CastoriceIcon";
 import { useToast } from "../../components/ToastProvider";
 import type { AdminOverviewResponse } from "../../types/api";

@@ -14,7 +14,7 @@ import {
   restockAdminChannel16688Cards,
   retryAdminAgisoOrder,
   syncAdminAgisoOrders,
-} from "../../api/client";
+} from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";

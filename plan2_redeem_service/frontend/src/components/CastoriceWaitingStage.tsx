@@ -1,7 +1,8 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import type { PublicCodeResponse } from "../types/api";
+import type { PublicCodeResponse, PublicProgressStage } from "../types/api";
 import { formatDateTime, formatElapsedMinutes, isExclusiveUltraSku } from "../utils/format";
 import { getSkuProfile } from "../utils/skuProfiles";
+import { CopyButton } from "./CopyButton";
 import "../styles/waiting-stage.css";
 
 export const EXCLUSIVE_WAIT_MAX_MINUTES = 36 * 60;
@@ -208,6 +209,99 @@ function formatCountdownClock(totalSeconds: number): string {
   return `${minutes}:${seconds}`;
 }
 
+function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneStep[] {
+  const stage: PublicProgressStage = record.fulfillment.progress_stage ?? "queued";
+  const submittedAt = record.fulfillment.submitted_at;
+  const updatedAt =
+    record.fulfillment.progress_updated_at || record.fulfillment.last_polled_at || null;
+
+  const step2State: MilestoneStep["state"] =
+    stage === "accepted" || stage === "processing" || stage === "completed"
+      ? "done"
+      : "active";
+  const step2Meta =
+    stage === "queued" || stage === "submitted"
+      ? "排队核验中"
+      : stage === "dispatched"
+      ? "核验进行中"
+      : stage === "action_required"
+      ? "需你配合处理"
+      : stage === "manual_review"
+      ? "人工复核中"
+      : "核验通过";
+  const step2Detail =
+    stage === "queued" || stage === "submitted"
+      ? "已收到你的申请，正在排队核验家庭组邀请与付款资料状态"
+      : stage === "dispatched"
+      ? "正在核验你的家庭组邀请与付款资料状态，请稍候，无需重复操作"
+      : stage === "action_required"
+      ? "检测到有前置步骤尚未完成，请按页面指引处理后点击重新核对"
+      : stage === "manual_review"
+      ? "当前由客服人工核对中，请耐心等待本页自动更新"
+      : "家庭组邀请与付款资料已核验通过，正在安排开通";
+
+  const step3State: MilestoneStep["state"] =
+    stage === "completed"
+      ? "done"
+      : stage === "accepted" || stage === "processing"
+      ? "active"
+      : "pending";
+  const step3Meta =
+    stage === "completed"
+      ? "已完成"
+      : stage === "processing"
+      ? "开通中"
+      : stage === "accepted"
+      ? "排队开通中"
+      : stage === "manual_review"
+      ? "等待复核"
+      : "待开始";
+  const step3Detail =
+    stage === "completed"
+      ? "管理员权限开通已完成，正在同步最终生效状态"
+      : stage === "processing"
+      ? "正在为你开通管理员权限，请保持家庭组邀请有效，无需重复操作"
+      : stage === "accepted"
+      ? "已核验通过，正在按顺序为你开通管理员权限（一般 3-7 小时内）"
+      : stage === "manual_review"
+      ? "客服人工核对完成后，会第一时间继续为你开通管理员权限"
+      : "核验通过后会为你开通管理员权限，一般 3-7 小时、最晚 24 小时";
+
+  const step4State: MilestoneStep["state"] = stage === "completed" ? "done" : "pending";
+
+  return [
+    {
+      title: "已提交申请",
+      detail: record.buyer_email_masked
+        ? `你提交的管理员 Gmail：${record.buyer_email_masked}，已登记排队`
+        : "已收到你提交的管理员 Gmail，正在按顺序安排",
+      state: "done",
+      meta: submittedAt ? formatDateTime(submittedAt) : "已完成",
+    },
+    {
+      title: "等待核验家庭组与付款资料",
+      detail: step2Detail,
+      state: step2State,
+      meta: step2State === "active" && updatedAt ? formatDateTime(updatedAt) : step2Meta,
+    },
+    {
+      title: "正在为你开通管理员权限",
+      detail: step3Detail,
+      state: step3State,
+      meta: step3State === "active" && updatedAt ? formatDateTime(updatedAt) : step3Meta,
+    },
+    {
+      title: "开通完成",
+      detail:
+        step4State === "done"
+          ? "家庭组会员已生效，现在可以再邀请 4 位家人共享会员"
+          : "开通完成后本页会自动更新状态，关掉页面也不会影响进度",
+      state: step4State,
+      meta: step4State === "done" ? "已开通" : "待完成",
+    },
+  ];
+}
+
 function resolveCourierTrackMeta(record: PublicCodeResponse): {
   nodes: [string, string, string];
   activeNode: 0 | 1 | 2;
@@ -277,10 +371,10 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
 
   if (record.status === "validating") {
     return {
-      nodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
+      nodes: ["核对兑换码", "提交管理员 Gmail", "排队开通生效"],
       activeNode: 0,
       progressPct: 18,
-      caption: "正在核对兑换码，马上提交管理员 Gmail 进入队列…",
+      caption: "正在核对兑换码，马上提交你填写的管理员 Gmail 进入队列…",
       statusPill: null,
       spriteSrc: COURIER_RUN_ASSET,
       spriteAlt: "Q 版瑕蝶捧信火速派送",
@@ -290,10 +384,10 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
 
   if (record.status === "purchasing") {
     return {
-      nodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
+      nodes: ["核对兑换码", "提交管理员 Gmail", "排队开通生效"],
       activeNode: 1,
       progressPct: 50,
-      caption: "正在提交管理员 Gmail 进入进组队列，请稍等片刻",
+      caption: "正在提交你填写的管理员 Gmail 进入进组队列，请稍等片刻",
       statusPill: null,
       spriteSrc: COURIER_RUN_ASSET,
       spriteAlt: "Q 版瑕蝶捧信火速派送",
@@ -303,7 +397,7 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
 
   if (record.status === "waiting_fulfillment") {
     return {
-      nodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
+      nodes: ["核对兑换码", "提交管理员 Gmail", "排队开通生效"],
       activeNode: 1,
       progressPct: 56,
       caption: "已进入进组队列，一般 3-7 小时进组生效，最晚 24 小时",
@@ -717,6 +811,19 @@ export function CastoriceWaitingStage({
 
   const warrantySubmittedTime =
     record.fulfillment.warranty_submitted_at ?? record.warranty?.submitted_at ?? null;
+  const isDirectExclusiveTea =
+    currentMode === "tea" &&
+    profile.fulfillmentFlow === "exclusive_admin" &&
+    record.status === "waiting_fulfillment";
+  const directProgressLabel = (record.fulfillment.progress_label || "").trim();
+  const directProgressHint = (record.fulfillment.progress_hint || "").trim();
+  const directProgressUpdatedAt =
+    record.fulfillment.progress_updated_at || record.fulfillment.last_polled_at || null;
+  const directExclusiveMilestones = isDirectExclusiveTea
+    ? buildDirectExclusiveMilestones(record)
+    : [];
+  const progressPageUrl =
+    typeof window !== "undefined" ? window.location.href : `/r/${encodeURIComponent(record.code)}`;
   const exclusiveMilestones: MilestoneStep[] = [
     {
       title: "领取独立会员邮箱",
@@ -758,6 +865,8 @@ export function CastoriceWaitingStage({
   const sceneTitle =
     currentMode === "exclusive_wait"
       ? exclusiveMeta.badgeTitle
+      : isDirectExclusiveTea
+      ? directProgressLabel || "独享进组排队中"
       : currentMode === "tea"
       ? "花园茶歇陪伴"
       : "信使火速派送";
@@ -766,6 +875,10 @@ export function CastoriceWaitingStage({
       ? exclusiveMeta.badgeSub
         ? ` · ${exclusiveMeta.badgeSub}`
         : ""
+      : isDirectExclusiveTea
+      ? directProgressUpdatedAt
+        ? ` · 更新于 ${formatDateTime(directProgressUpdatedAt)}`
+        : " · 系统持续自动追踪进度"
       : currentMode === "tea"
       ? " · 后台会自动帮你查进度"
       : " · 实时更新进度";
@@ -976,82 +1089,128 @@ export function CastoriceWaitingStage({
           </div>
         </div>
       ) : currentMode === "tea" ? (
-        <div className="cws-tea-grid">
-          <div className="cws-avatar-zone">
-            <div className="cws-avatar-halo" aria-hidden="true" />
-            <div className="cws-orbit-ring" aria-hidden="true">
-              <img
-                src={MINI_BUTTERFLY_ASSET}
-                alt=""
-                className="cws-orbit-butterfly"
-                draggable={false}
-              />
-            </div>
-            <button
-              type="button"
-              className="cws-chibi-btn"
-              data-testid="cws-poke-btn"
-              onClick={handlePokeCastorice}
-              aria-label="轻触小蝶互动解压"
-            >
-              <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
+        <div className="cws-tea-stack">
+          <div className="cws-tea-grid">
+            <div className="cws-avatar-zone">
+              <div className="cws-avatar-halo" aria-hidden="true" />
+              <div className="cws-orbit-ring" aria-hidden="true">
                 <img
-                  src={TEA_WAIT_ASSET}
-                  alt="Q 版瑕蝶茶歇等待陪伴"
-                  className="cws-tea-img"
+                  src={MINI_BUTTERFLY_ASSET}
+                  alt=""
+                  className="cws-orbit-butterfly"
                   draggable={false}
                 />
-              </span>
-              {companionCount === 0 ? <span className="cws-poke-hint">戳一戳小蝶</span> : null}
-            </button>
-          </div>
-
-          <div className="cws-info-col">
-            <div className="cws-pulse-meta">
-              {speechLine ? (
-                <div
-                  className="cws-speech-bubble is-inline"
-                  data-testid="cws-speech-bubble"
-                  role="status"
-                  aria-live="polite"
-                >
-                  {speechLine}
-                </div>
-              ) : (
-                <>
-                  <span>正在自动排队中</span>
-                  <span>关掉页面也不会掉队</span>
-                </>
-              )}
-            </div>
-            <div
-              className="cws-pulse-track"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={cycleProgressPct}
-            >
-              <div className="cws-pulse-fill" style={{ width: `${cycleProgressPct}%` }} />
-            </div>
-            <div className="cws-tip-box">
-              <p key={safeTipIndex} className="cws-tip-text" data-testid="cws-rotating-tip">
-                {teaTips[safeTipIndex]}
-              </p>
-              <div className="cws-tip-dots" role="tablist" aria-label="排队定心提示切换">
-                {teaTips.map((tipText, dotIdx) => (
-                  <button
-                    key={tipText}
-                    type="button"
-                    role="tab"
-                    aria-selected={dotIdx === safeTipIndex}
-                    aria-label={`查看第 ${dotIdx + 1} 条提示`}
-                    className={`cws-tip-dot ${dotIdx === safeTipIndex ? "is-active" : ""}`}
-                    onClick={() => setTipIndex(dotIdx)}
+              </div>
+              <button
+                type="button"
+                className="cws-chibi-btn"
+                data-testid="cws-poke-btn"
+                onClick={handlePokeCastorice}
+                aria-label="轻触小蝶互动解压"
+              >
+                <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
+                  <img
+                    src={TEA_WAIT_ASSET}
+                    alt="Q 版瑕蝶茶歇等待陪伴"
+                    className="cws-tea-img"
+                    draggable={false}
                   />
-                ))}
+                </span>
+                {companionCount === 0 ? <span className="cws-poke-hint">戳一戳小蝶</span> : null}
+              </button>
+            </div>
+
+            <div className="cws-info-col">
+              <div className="cws-pulse-meta">
+                {speechLine ? (
+                  <div
+                    className="cws-speech-bubble is-inline"
+                    data-testid="cws-speech-bubble"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {speechLine}
+                  </div>
+                ) : (
+                  <>
+                    <span>
+                      {isDirectExclusiveTea
+                        ? directProgressLabel || "正在自动排队中"
+                        : "正在自动排队中"}
+                    </span>
+                    <span>
+                      {isDirectExclusiveTea && directProgressUpdatedAt
+                        ? `最近同步 ${formatDateTime(directProgressUpdatedAt)}`
+                        : "关掉页面也不会掉队"}
+                    </span>
+                  </>
+                )}
+              </div>
+              <div
+                className="cws-pulse-track"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={cycleProgressPct}
+              >
+                <div className="cws-pulse-fill" style={{ width: `${cycleProgressPct}%` }} />
+              </div>
+              <div className="cws-tip-box">
+                <p key={safeTipIndex} className="cws-tip-text" data-testid="cws-rotating-tip">
+                  {teaTips[safeTipIndex]}
+                </p>
+                <div className="cws-tip-dots" role="tablist" aria-label="排队定心提示切换">
+                  {teaTips.map((tipText, dotIdx) => (
+                    <button
+                      key={tipText}
+                      type="button"
+                      role="tab"
+                      aria-selected={dotIdx === safeTipIndex}
+                      aria-label={`查看第 ${dotIdx + 1} 条提示`}
+                      className={`cws-tip-dot ${dotIdx === safeTipIndex ? "is-active" : ""}`}
+                      onClick={() => setTipIndex(dotIdx)}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
           </div>
+
+          {isDirectExclusiveTea ? (
+            <div
+              className="cws-milestone-card cws-tea-milestone-card"
+              data-testid="cws-direct-exclusive-milestones"
+            >
+              {directProgressHint ? (
+                <div className="cws-tea-ms-hint" role="status">
+                  <span className="cws-tea-ms-hint-tag">当前进度</span>
+                  <span>{directProgressHint}</span>
+                </div>
+              ) : null}
+              <ol className="cws-ms-list" aria-label="独享进组实时进度">
+                {directExclusiveMilestones.map((step) => (
+                  <li key={step.title} className={`cws-ms-item is-${step.state}`}>
+                    <span className="cws-ms-node" aria-hidden="true">
+                      {step.state === "done" ? (
+                        <MilestoneCheckSvg />
+                      ) : step.state === "active" ? (
+                        <span className="cws-ms-active-core" />
+                      ) : (
+                        <span className="cws-ms-pending-core" />
+                      )}
+                    </span>
+                    <div className="cws-ms-body">
+                      <div className="cws-ms-head">
+                        <span className="cws-ms-title">{step.title}</span>
+                        {step.meta ? <span className="cws-ms-meta tabular">{step.meta}</span> : null}
+                      </div>
+                      <p className="cws-ms-detail">{step.detail}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="cws-courier-body">
@@ -1112,6 +1271,21 @@ export function CastoriceWaitingStage({
           <p className="cws-courier-caption">{courierMeta.caption}</p>
         </div>
       )}
+
+      <div className="cws-link-bar" data-testid="cws-progress-link-bar">
+        <div className="cws-link-copy">
+          <strong>不怕退出页面丢失进度</strong>
+          <span>复制本页链接保存，退出微信或淘宝后随时打开就能回看最新进度</span>
+        </div>
+        <CopyButton
+          text={progressPageUrl}
+          label="复制本页进度链接"
+          copiedLabel="已复制进度链接"
+          toastMessage="本页进度链接已复制，随时回来查看进度"
+          variant="secondary"
+          size="sm"
+        />
+      </div>
     </section>
   );
 }

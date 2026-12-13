@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -12,6 +13,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.message import EmailMessage
+from email.utils import make_msgid, parseaddr
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -36,7 +38,23 @@ from .agiso import (
     sync_sku_registry,
 )
 from .config import Settings
-from .db import Ledger, now_iso
+from .db import DOT_TERMINAL_STATUSES, Ledger, now_iso
+from .dot_fulfillment import (
+    DOT_PROVIDERS,
+    DotOrderStatusClient,
+    DryRunImapMailClient,
+    ImapMailClient,
+    build_dot_dispatch_email,
+    build_dot_test_email,
+    build_public_dot_progress,
+    clean_summary_text,
+    normalize_dot_status,
+    parse_dot_reply,
+    parse_dot_state,
+    resolve_dot_imap_config,
+    sanitize_buyer_hint,
+    validate_status_api_url,
+)
 from .gateways import UpstreamError, UpstreamTimeout, parse_env_channel16688_restock_rules
 from .telegram_forwarder import build_telegram_forwarder, sanitize_tg_error
 
@@ -65,6 +83,74 @@ EMAIL_RE = re.compile(
     r"(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9](?:[A-Za-z0-9-]{0,57}[A-Za-z0-9])?)\Z",
     re.IGNORECASE,
 )
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200d\ufeff]")
+_FULLWIDTH_ASCII_MAP = {code: chr(code - 0xFEE0) for code in range(0xFF01, 0xFF5F)}
+_FULLWIDTH_ASCII_MAP[0x3000] = " "
+_CODE_DASH_MAP = {
+    ord(ch): "-"
+    for ch in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "\ufe63", "\uff0d")
+}
+_CODE_TRANS = str.maketrans({**_FULLWIDTH_ASCII_MAP, **_CODE_DASH_MAP})
+_EMAIL_TRANS = str.maketrans({**_FULLWIDTH_ASCII_MAP, ord("＠"): "@", ord("．"): ".", ord("。"): "."})
+_CODE_EDGE_PUNCT = "。，、；：！？）》】」』\"'()[]<>《【「『.,;:!?`~"
+
+NON_GOOGLE_CONSUMER_EMAIL_DOMAINS = frozenset(
+    {
+        "qq.com",
+        "foxmail.com",
+        "163.com",
+        "126.com",
+        "yeah.net",
+        "sina.com",
+        "sina.cn",
+        "sohu.com",
+        "aliyun.com",
+        "139.com",
+        "189.cn",
+        "hotmail.com",
+        "outlook.com",
+        "live.com",
+        "msn.com",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "yahoo.com",
+        "yandex.com",
+        "proton.me",
+        "protonmail.com",
+    }
+)
+
+BUYER_RECHECK_MAX_COUNT = 2
+BUYER_RECHECK_COOLDOWN_SECONDS = 600
+BUYER_RECHECK_ALLOWED_ERRORS = frozenset({"DOT_PAYMENT_PROFILE_OPEN", "DOT_INVITE_MISSING"})
+
+
+def normalize_public_code(raw: Optional[str]) -> str:
+    text = _ZERO_WIDTH_RE.sub("", str(raw or "")).translate(_CODE_TRANS)
+    text = text.strip().strip(_CODE_EDGE_PUNCT).strip()
+    text = re.sub(r"\s+", "", text)
+    return text.upper()
+
+
+def normalize_email_input(raw: Optional[str]) -> str:
+    text = _ZERO_WIDTH_RE.sub("", str(raw or "")).translate(_EMAIL_TRANS)
+    return text.strip().lower()
+
+
+def is_non_google_consumer_email(email: str) -> bool:
+    normalized = normalize_email_input(email)
+    if "@" not in normalized:
+        return False
+    _, domain = normalized.rsplit("@", 1)
+    if domain in NON_GOOGLE_CONSUMER_EMAIL_DOMAINS:
+        return True
+    if domain.endswith((".qq.com", ".163.com", ".126.com")):
+        return True
+    if domain.startswith(("yahoo.", "outlook.", "hotmail.", "live.")):
+        return True
+    return False
 
 
 def is_valid_email(value: str) -> bool:
@@ -483,13 +569,33 @@ class Mailer:
         attachment: Optional[tuple[str, bytes, str]] = None,
         *,
         to_email: Optional[str] = None,
-    ) -> None:
+        reply_to: Optional[str] = None,
+        message_id: Optional[str] = None,
+        headers: Optional[dict[str, str]] = None,
+    ) -> str:
         recipient = (to_email if to_email is not None else self.settings.merchant_email or "").strip()
         if not recipient:
-            return
+            return ""
+        resolved_msg_id = (message_id or "").strip() or make_msgid()
+        clean_reply_to = (reply_to or "").strip() or None
+        extra_headers = {
+            str(k).strip(): str(v).strip()
+            for k, v in (headers or {}).items()
+            if str(k or "").strip() and str(v or "").strip()
+        }
         if self.settings.execution_mode == "dry_run":
-            self.sent.append({"to": recipient, "subject": subject, "body": body, "attachment": bool(attachment)})
-            return
+            self.sent.append(
+                {
+                    "to": recipient,
+                    "subject": subject,
+                    "body": body,
+                    "attachment": bool(attachment),
+                    "message_id": resolved_msg_id,
+                    "reply_to": clean_reply_to,
+                    "headers": extra_headers,
+                }
+            )
+            return resolved_msg_id
         if not self.is_configured():
             raise RuntimeError("SMTP is not configured")
         import smtplib
@@ -499,6 +605,13 @@ class Mailer:
         msg["From"] = from_addr
         msg["To"] = recipient
         msg["Subject"] = subject
+        msg["Message-ID"] = resolved_msg_id
+        if clean_reply_to:
+            msg["Reply-To"] = clean_reply_to
+        reserved_headers = {"from", "to", "subject", "message-id", "reply-to", "content-type", "mime-version"}
+        for header_name, header_value in extra_headers.items():
+            if header_name.lower() not in reserved_headers:
+                msg[header_name] = header_value
         msg.set_content(body, subtype="plain", charset="utf-8")
         if attachment:
             filename, data, content_type = attachment
@@ -510,7 +623,7 @@ class Mailer:
                 if self.settings.smtp_username:
                     smtp.login(self.settings.smtp_username, self.settings.smtp_password)
                 smtp.send_message(msg, from_addr=from_addr, to_addrs=[recipient])
-            return
+            return resolved_msg_id
         with smtplib.SMTP(self.settings.smtp_host, self.settings.smtp_port, timeout=20) as smtp:
             smtp.ehlo()
             smtp.starttls(context=context)
@@ -518,6 +631,7 @@ class Mailer:
             if self.settings.smtp_username:
                 smtp.login(self.settings.smtp_username, self.settings.smtp_password)
             smtp.send_message(msg, from_addr=from_addr, to_addrs=[recipient])
+        return resolved_msg_id
 
 
 class Service:
@@ -530,12 +644,31 @@ class Service:
         mailer: Mailer,
         agiso: Any = None,
         tg_forwarder: Any = None,
+        imap_client: Any = None,
+        dot_status_client: Any = None,
     ):
         self.ledger, self.settings, self.canboso, self.channel, self.mailer, self.agiso = ledger, settings, canboso, channel, mailer, agiso
         if tg_forwarder is not None:
             self.tg_forwarder = tg_forwarder
         else:
             self.tg_forwarder = build_telegram_forwarder(settings)
+        if imap_client is not None:
+            self.imap_client = imap_client
+        else:
+            self.imap_client = (
+                DryRunImapMailClient()
+                if settings.execution_mode == "dry_run"
+                else ImapMailClient.from_settings(settings)
+            )
+        if dot_status_client is not None:
+            self.dot_status_client = dot_status_client
+        elif validate_status_api_url(settings.dot_status_api_url):
+            self.dot_status_client = DotOrderStatusClient(
+                settings.dot_status_api_url,
+                settings.dot_status_api_token,
+            )
+        else:
+            self.dot_status_client = None
         self._restock_lock = threading.Lock()
         self._channel16688_restock_lock = threading.Lock()
         self._warranty_locks_guard = threading.Lock()
@@ -543,6 +676,11 @@ class Service:
         self._low_balance_recovery_lock = threading.Lock()
         self._public_low_balance_guard = threading.Lock()
         self._public_low_balance_check_at: Optional[float] = None
+        self._dot_sync_lock = threading.Lock()
+        self._public_dot_sync_guard = threading.Lock()
+        self._public_dot_sync_at: Optional[float] = None
+        self._dot_code_locks_guard = threading.Lock()
+        self._dot_code_locks: dict[str, threading.RLock] = {}
         ledger.seed_skus(SKUS)
 
     def issue(self, sku_key: str, channel: str, external_order_id: str = "", remark: str = "", batch_id: Optional[str] = None, goods_no: Optional[str] = None) -> dict[str, Any]:
@@ -798,18 +936,27 @@ class Service:
         payload: dict[str, Any] = {"product_id": sku["product_id"], "quantity": 1}
         normalized: Optional[str] = None
         if sku["product_type"] == "slot" or is_exclusive:
-            normalized = (buyer_email or "").strip().lower()
+            normalized = normalize_email_input(buyer_email)
             if not is_valid_email(normalized):
                 return {}, "INVALID_EMAIL"
-            if confirm is not None and confirm.strip() != "" and normalized != confirm.strip().lower():
+            confirm_norm = normalize_email_input(confirm) if confirm is not None else ""
+            if confirm_norm and normalized != confirm_norm:
                 return {}, "EMAIL_MISMATCH"
             if is_exclusive:
+                if is_non_google_consumer_email(normalized):
+                    return {}, "NON_GOOGLE_EMAIL_NOT_SUPPORTED"
                 store_invite_email = self._exclusive_invite_email().lower()
                 if not store_invite_email:
                     return {}, "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
                 if normalized == store_invite_email:
                     return {}, "WARRANTY_SAME_AS_STORE_EMAIL"
             payload["customer_email"] = normalized
+        is_dot_mode = is_exclusive and self._exclusive_fulfillment_provider() == "dot_email"
+        if is_dot_mode:
+            if not self._dot_trigger_email():
+                return {}, "DOT_NOT_CONFIGURED"
+            if self.settings.execution_mode != "dry_run" and not self.mailer.is_configured():
+                return {}, "SMTP_NOT_CONFIGURED"
         trade_no = ""
         marketplace_unavailable = False
         verification_revision = 0
@@ -835,6 +982,9 @@ class Service:
             }.get(state, "CODE_NOT_FOUND")
         if marketplace_unavailable:
             self._alert_16688_paused()
+        if is_dot_mode:
+            dispatched_row, _ = self._dispatch_dot_order(code, claimed, sku, actor="system", dispatch_seq=1)
+            return self.public_row(dispatched_row), None
         live_item: Optional[dict[str, Any]] = None
         try:
             preflight_ok, reason, cost, live_item = self._upstream_preflight_with_item(sku)
@@ -879,13 +1029,1298 @@ class Service:
             return trade_no, False, ""
         return "", False, "CHANNEL16688_VERIFICATION_FAILED"
 
-    def _exclusive_invite_email(self) -> str:
-        configured = (self.settings.exclusive_admin_invite_email or "").strip()
+    def _exclusive_invite_email(self, overrides: Optional[dict[str, str]] = None) -> str:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        configured = (
+            effective_overrides.get("exclusive_admin_invite_email")
+            or self.settings.exclusive_admin_invite_email
+            or ""
+        ).strip()
         if configured:
             return configured
         if self.settings.execution_mode == "dry_run":
             return "store-ultra@example.com"
         return ""
+
+    def _runtime_settings(self) -> dict[str, str]:
+        return self.ledger.get_runtime_settings()
+
+    def _exclusive_fulfillment_provider(self, overrides: Optional[dict[str, str]] = None) -> str:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        raw = (
+            effective_overrides.get("exclusive_admin_fulfillment_provider")
+            or self.settings.exclusive_admin_fulfillment_provider
+            or "canboso"
+        ).strip().lower()
+        return raw if raw in DOT_PROVIDERS else "canboso"
+
+    def _dot_trigger_email(self, overrides: Optional[dict[str, str]] = None) -> str:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        configured = (
+            effective_overrides.get("dot_trigger_email")
+            or self.settings.dot_trigger_email
+            or ""
+        ).strip().lower()
+        if configured:
+            return configured
+        if self.settings.execution_mode == "dry_run":
+            return "dot-bot@example.com"
+        return ""
+
+    def _dot_reply_allowed_senders_raw(self, overrides: Optional[dict[str, str]] = None) -> str:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        return (
+            effective_overrides.get("dot_reply_allowed_senders")
+            or self.settings.dot_reply_allowed_senders
+            or ""
+        ).strip()
+
+    def _dot_reply_allowed_senders(self, overrides: Optional[dict[str, str]] = None) -> set[str]:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        raw = self._dot_reply_allowed_senders_raw(effective_overrides)
+        parts = [item.strip().lower() for item in re.split(r"[,;\s]+", raw) if item.strip()]
+        senders = {item for item in parts if is_valid_email(item)}
+        if senders:
+            return senders
+        trigger = self._dot_trigger_email(effective_overrides)
+        return {trigger} if trigger and is_valid_email(trigger) else set()
+
+    def _dot_imap_enabled(self, overrides: Optional[dict[str, str]] = None) -> bool:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        if "dot_imap_enabled" in effective_overrides:
+            return effective_overrides["dot_imap_enabled"].strip().lower() in {"1", "true", "yes", "on"}
+        return bool(self.settings.dot_imap_enabled)
+
+    def _dot_reply_timeout_minutes(self, overrides: Optional[dict[str, str]] = None) -> int:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        raw = effective_overrides.get("dot_reply_timeout_minutes")
+        if raw is not None:
+            try:
+                return max(5, min(1440, int(raw)))
+            except (TypeError, ValueError):
+                pass
+        return max(5, min(1440, int(self.settings.dot_reply_timeout_minutes or 20)))
+
+    def _dot_from_domain(self) -> str:
+        return (
+            (self.settings.smtp_from or "").strip()
+            or (self.settings.smtp_username or "").strip()
+            or (self.settings.public_base_url or "").strip()
+            or "plan2.local"
+        )
+
+    def _dot_reply_to(self) -> Optional[str]:
+        imap_cfg = resolve_dot_imap_config(self.settings)
+        for candidate in (
+            self.settings.smtp_from,
+            self.settings.smtp_username,
+            imap_cfg.get("username"),
+        ):
+            value = str(candidate or "").strip()
+            if value and is_valid_email(value):
+                return value
+        return None
+
+    @staticmethod
+    def _serialize_admin_dot_fulfillment(dot_state: dict[str, Any]) -> Optional[dict[str, Any]]:
+        if not dot_state:
+            return None
+        return {
+            "provider": str(dot_state.get("provider") or "dot_email"),
+            "stage": str(dot_state.get("stage") or "dispatched"),
+            "dispatch_count": int(dot_state.get("dispatch_count") or 0),
+            "dispatch_message_id": dot_state.get("dispatch_message_id") or None,
+            "dispatched_at": dot_state.get("dispatched_at") or None,
+            "last_dispatched_at": dot_state.get("last_dispatched_at") or None,
+            "reply_count": int(dot_state.get("reply_count") or 0),
+            "last_reply_at": dot_state.get("last_reply_at") or None,
+            "last_reply_source": dot_state.get("last_reply_source") or None,
+            "last_reply_status": dot_state.get("last_reply_status") or None,
+            "last_reply_summary": dot_state.get("last_reply_summary") or None,
+            "pm_sent": bool(dot_state.get("pm_sent")),
+            "buyer_action_code": dot_state.get("buyer_action_code") or None,
+            "buyer_action_hint": dot_state.get("buyer_action_hint") or None,
+            "error_code": dot_state.get("error_code") or None,
+            "api_last_checked_at": dot_state.get("api_last_checked_at") or None,
+            "api_last_status": dot_state.get("api_last_status") or None,
+            "timeout_alerted_at": dot_state.get("timeout_alerted_at") or None,
+            "buyer_recheck_count": int(dot_state.get("buyer_recheck_count") or 0),
+            "last_buyer_recheck_at": dot_state.get("last_buyer_recheck_at") or None,
+        }
+
+    def _smtp_sender_emails(self) -> set[str]:
+        senders: set[str] = set()
+        for raw_sender in (self.settings.smtp_from, self.settings.smtp_username):
+            parsed_addr = parseaddr(str(raw_sender or ""))[1].strip().lower()
+            if parsed_addr:
+                senders.add(parsed_addr)
+        return senders
+
+    def get_exclusive_settings(self) -> dict[str, Any]:
+        overrides = self._runtime_settings()
+        invite_email = self._exclusive_invite_email(overrides)
+        provider = self._exclusive_fulfillment_provider(overrides)
+        trigger_email = self._dot_trigger_email(overrides)
+        allowed_senders_raw = self._dot_reply_allowed_senders_raw(overrides)
+        imap_enabled = self._dot_imap_enabled(overrides)
+        timeout_minutes = self._dot_reply_timeout_minutes(overrides)
+        smtp_configured = self.mailer.is_configured()
+        imap_configured = bool(getattr(self.imap_client, "is_configured", False))
+        webhook_configured = bool((self.settings.dot_webhook_token or "").strip())
+        status_api_configured = bool(
+            self.dot_status_client is not None and getattr(self.dot_status_client, "is_configured", True)
+        )
+        smtp_senders = self._smtp_sender_emails()
+        trigger_low = trigger_email.strip().lower()
+        invite_low = invite_email.strip().lower()
+        dot_ready = bool(
+            invite_low
+            and trigger_low
+            and trigger_low != invite_low
+            and trigger_low not in smtp_senders
+            and (self.settings.execution_mode == "dry_run" or smtp_configured)
+        )
+        return {
+            "exclusive_admin_invite_email": invite_email,
+            "exclusive_admin_fulfillment_provider": provider,
+            "dot_trigger_email": trigger_email,
+            "dot_reply_allowed_senders": allowed_senders_raw,
+            "dot_imap_enabled": imap_enabled,
+            "dot_reply_timeout_minutes": timeout_minutes,
+            "overrides": sorted(overrides.keys()),
+            "capabilities": {
+                "smtp_configured": smtp_configured,
+                "imap_configured": imap_configured,
+                "webhook_configured": webhook_configured,
+                "status_api_configured": status_api_configured,
+                "dot_ready": dot_ready,
+            },
+        }
+
+    def update_exclusive_settings(self, updates: dict[str, Any]) -> tuple[dict[str, Any], Optional[str]]:
+        normalized: dict[str, Optional[str]] = {}
+        for key, raw_val in updates.items():
+            if key not in self.ledger.RUNTIME_SETTING_KEYS:
+                return {}, "DOT_INVALID_PAYLOAD"
+            if key == "exclusive_admin_fulfillment_provider":
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    val = str(raw_val).strip().lower()
+                    if val not in DOT_PROVIDERS:
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    normalized[key] = val
+            elif key in {"exclusive_admin_invite_email", "dot_trigger_email"}:
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    email_val = normalize_email_input(str(raw_val))
+                    if not is_valid_email(email_val):
+                        return {}, "INVALID_EMAIL"
+                    normalized[key] = email_val
+            elif key == "dot_reply_allowed_senders":
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    parts = [
+                        normalize_email_input(item)
+                        for item in re.split(r"[,;\s]+", str(raw_val))
+                        if item.strip()
+                    ]
+                    if not parts:
+                        normalized[key] = None
+                    else:
+                        deduped: list[str] = []
+                        for item in parts:
+                            if not is_valid_email(item):
+                                return {}, "INVALID_EMAIL"
+                            if item not in deduped:
+                                deduped.append(item)
+                        normalized[key] = ",".join(deduped)
+            elif key == "dot_imap_enabled":
+                if raw_val is None:
+                    normalized[key] = None
+                elif isinstance(raw_val, bool):
+                    normalized[key] = "true" if raw_val else "false"
+                else:
+                    low = str(raw_val).strip().lower()
+                    if low in {"1", "true", "yes", "on"}:
+                        normalized[key] = "true"
+                    elif low in {"0", "false", "no", "off"}:
+                        normalized[key] = "false"
+                    elif not low:
+                        normalized[key] = None
+                    else:
+                        return {}, "DOT_INVALID_PAYLOAD"
+            elif key == "dot_reply_timeout_minutes":
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    if isinstance(raw_val, bool):
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    try:
+                        minutes = int(raw_val)
+                    except (TypeError, ValueError):
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    if minutes < 5 or minutes > 1440:
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    normalized[key] = str(minutes)
+        merged_overrides = dict(self._runtime_settings())
+        for key, val in normalized.items():
+            if val is None:
+                merged_overrides.pop(key, None)
+            else:
+                merged_overrides[key] = val
+        effective_provider = self._exclusive_fulfillment_provider(merged_overrides)
+        if effective_provider == "dot_email":
+            effective_invite = (
+                merged_overrides.get("exclusive_admin_invite_email")
+                or self.settings.exclusive_admin_invite_email
+                or ""
+            ).strip().lower()
+            effective_trigger = (
+                merged_overrides.get("dot_trigger_email")
+                or self.settings.dot_trigger_email
+                or ""
+            ).strip().lower()
+            smtp_senders = self._smtp_sender_emails()
+            missing: list[str] = []
+            if not effective_invite:
+                missing.append("店铺会员邮箱")
+            if not effective_trigger:
+                missing.append("Dot 触发派单邮箱")
+            if effective_invite and effective_trigger and effective_trigger == effective_invite:
+                missing.append("Dot 触发派单邮箱不能与店铺会员邮箱相同")
+            if effective_trigger and effective_trigger in smtp_senders:
+                missing.append("Dot 触发派单邮箱不能与系统发信邮箱相同")
+            if self.settings.execution_mode != "dry_run" and not self.mailer.is_configured():
+                missing.append("服务端 SMTP 发信配置")
+            if missing:
+                return {
+                    "missing": missing,
+                    "message": "切换或保持 Dot 模式前请先补齐/修正：" + "；".join(missing),
+                }, "DOT_CONFIG_INCOMPLETE"
+        self.ledger.set_runtime_settings(normalized)
+        return self.get_exclusive_settings(), None
+
+    def _dispatch_dot_order(
+        self,
+        code: str,
+        row: dict[str, Any],
+        sku: dict[str, Any],
+        *,
+        actor: str = "system",
+        dispatch_seq: int = 1,
+        prev_state: Optional[dict[str, Any]] = None,
+        action: str = "ORDER_AND_PM",
+        previous_error_code: Optional[str] = None,
+        existing_upstream_order_code: Optional[str] = None,
+        recheck_note: Optional[str] = None,
+        stage: str = "dispatched",
+    ) -> tuple[dict[str, Any], bool]:
+        with self._dot_code_lock(code):
+            current_row = self.ledger.get_code(code) or row
+            initial_status = str(current_row.get("status") or "").strip().lower()
+            base_state = (
+                dict(prev_state)
+                if isinstance(prev_state, dict)
+                else parse_dot_state(current_row.get("dot_fulfillment_json"))
+            )
+            prev_count = int(base_state.get("dispatch_count") or 0)
+            prev_stage = str(base_state.get("stage") or "").strip().lower()
+            trigger_email = self._dot_trigger_email().strip()
+            store_invite_email = self._exclusive_invite_email().lower()
+            buyer_email = str(current_row.get("buyer_email") or "").strip().lower()
+            idempotency_key = str(current_row.get("idempotency_key") or f"plan2-dot-{code.lower()}").strip()
+            max_cost_usd = float(sku.get("max_cost_usd") or 0.0)
+            seq = max(1, int(dispatch_seq))
+            now = now_iso()
+            subject, body, message_id, headers = build_dot_dispatch_email(
+                code=code,
+                idempotency_key=idempotency_key,
+                sku_key=sku["sku_key"],
+                buyer_email=buyer_email,
+                store_invite_email=store_invite_email,
+                max_cost_usd=max_cost_usd,
+                dispatch_seq=seq,
+                created_at=current_row.get("submitted_at") or now,
+                from_domain=self._dot_from_domain(),
+                action=action,
+                previous_error_code=previous_error_code,
+                existing_upstream_order_code=existing_upstream_order_code,
+                recheck_note=recheck_note,
+            )
+            reply_to = self._dot_reply_to()
+            dispatching_state = {
+                **base_state,
+                "provider": "dot_email",
+                "stage": "dispatching",
+                "dispatch_count": prev_count,
+                "pending_dispatch_seq": seq,
+                "dispatch_message_id": message_id,
+                "dispatching_at": now,
+                "last_updated_at": now,
+            }
+            pre_updated = self.ledger.update_dot_fulfillment(
+                code,
+                dispatching_state,
+                extra_updates=None,
+                audit_reason=None,
+                actor=actor,
+                protect_terminal=True,
+            )
+            if pre_updated is None:
+                return self.ledger.get_code(code) or current_row, False
+            try:
+                if not trigger_email:
+                    raise RuntimeError("Dot trigger email is not configured")
+                raw_sent_id = self.mailer.send(
+                    subject,
+                    body,
+                    to_email=trigger_email,
+                    reply_to=reply_to,
+                    message_id=message_id,
+                    headers=headers,
+                )
+                sent_message_id = str(raw_sent_id or "").strip()
+                if not sent_message_id:
+                    if self.settings.execution_mode != "dry_run":
+                        raise RuntimeError("SMTP send returned empty message id")
+                    sent_message_id = message_id
+            except Exception as exc:
+                logger.warning("dot dispatch email failed code=%s error=%s", code, type(exc).__name__)
+                err_msg = f"Dot 派单邮件发送失败：{type(exc).__name__}"
+                is_first_clean_dispatch = (
+                    seq == 1
+                    and prev_count == 0
+                    and prev_stage != "dispatching"
+                    and not str(base_state.get("dispatch_message_id") or "").strip()
+                    and (initial_status == "purchasing" or prev_stage == "dispatch_failed")
+                )
+                if is_first_clean_dispatch:
+                    failed_state = {
+                        **base_state,
+                        "provider": "dot_email",
+                        "stage": "dispatch_failed",
+                        "dispatch_count": 0,
+                        "error_code": "DOT_EMAIL_SEND_FAILED",
+                        "last_updated_at": now,
+                    }
+                    failed_state.pop("dispatch_message_id", None)
+                    failed_state.pop("pending_dispatch_seq", None)
+                    failed_state.pop("dispatching_at", None)
+                else:
+                    failed_state = {
+                        **base_state,
+                        "provider": "dot_email",
+                        "stage": "failed",
+                        "dispatch_count": prev_count,
+                        "error_code": "DOT_EMAIL_SEND_FAILED",
+                        "last_updated_at": now,
+                    }
+                    if "pending_dispatch_seq" not in base_state:
+                        failed_state.pop("pending_dispatch_seq", None)
+                    if "dispatching_at" not in base_state:
+                        failed_state.pop("dispatching_at", None)
+                updated = self.ledger.update_dot_fulfillment(
+                    code,
+                    failed_state,
+                    extra_updates={
+                        "status": "needs_manual_review",
+                        "last_error_code": "DOT_EMAIL_SEND_FAILED",
+                        "last_error_message": err_msg,
+                    },
+                    audit_reason="dot_email_send_failed" if actor == "system" else "admin_dot_dispatch_failed",
+                    actor=actor,
+                    protect_terminal=True,
+                )
+                self.alert(code, "DOT_EMAIL_SEND_FAILED")
+                return updated or self.ledger.get_code(code) or current_row, False
+
+            prev_ids = [str(item) for item in (base_state.get("dispatch_message_ids") or []) if item]
+            prev_mid = str(base_state.get("dispatch_message_id") or "").strip()
+            if prev_mid and prev_mid not in prev_ids:
+                prev_ids.append(prev_mid)
+            if sent_message_id and sent_message_id not in prev_ids:
+                prev_ids.append(sent_message_id)
+            prev_ids = prev_ids[-20:]
+            dispatched_state = {
+                **base_state,
+                "provider": "dot_email",
+                "stage": stage,
+                "dispatch_count": seq,
+                "dispatch_message_id": sent_message_id,
+                "dispatch_message_ids": prev_ids,
+                "dispatched_at": base_state.get("dispatched_at") or now,
+                "last_dispatched_at": now,
+                "reply_count": int(base_state.get("reply_count") or 0),
+                "reply_count_at_last_dispatch": int(base_state.get("reply_count") or 0),
+                "pm_sent": bool(base_state.get("pm_sent")),
+                "buyer_action_code": None,
+                "buyer_action_hint": None,
+                "error_code": None,
+                "timeout_alerted_at": None,
+                "processed_event_ids": list(base_state.get("processed_event_ids") or [])[-50:],
+                "last_updated_at": now,
+            }
+            dispatched_state.pop("pending_dispatch_seq", None)
+            dispatched_state.pop("dispatching_at", None)
+            updated = self.ledger.update_dot_fulfillment(
+                code,
+                dispatched_state,
+                extra_updates={
+                    "status": "waiting_fulfillment",
+                    "last_error_code": None,
+                    "last_error_message": None,
+                },
+                audit_reason="dot_email_dispatched" if actor == "system" else "admin_dot_dispatched",
+                actor=actor,
+                protect_terminal=True,
+            )
+            return updated or self.ledger.get_code(code) or current_row, True
+
+    def _dot_code_lock(self, code: str) -> threading.RLock:
+        key = str(code or "").strip().upper()
+        with self._dot_code_locks_guard:
+            lock = self._dot_code_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._dot_code_locks[key] = lock
+            return lock
+
+    def apply_dot_update(
+        self,
+        code: str,
+        status: str,
+        *,
+        source: str = "webhook",
+        upstream_order_code: Optional[str] = None,
+        cost_usd: Optional[float] = None,
+        pm_sent: Optional[bool] = None,
+        note: Optional[str] = None,
+        buyer_hint: Optional[str] = None,
+        error_code: Optional[str] = None,
+        event_id: Optional[str] = None,
+        reply_message_id: Optional[str] = None,
+        poll_now: bool = True,
+        actor: str = "system",
+    ) -> tuple[dict[str, Any], Optional[str]]:
+        norm = normalize_dot_status(status, pm_sent=pm_sent)
+        if norm is None:
+            return {}, "DOT_INVALID_PAYLOAD"
+
+        dedupe_id = (event_id or reply_message_id or "").strip()
+        clean_note = clean_summary_text(note, max_len=300)
+        clean_upstream = (upstream_order_code or "").strip()[:100] or None
+        parsed_cost = self._canboso_usd_amount(cost_usd) if cost_usd is not None else None
+        meta: dict[str, Any] = {"alert_error_code": None, "newly_bound_upstream": False}
+
+        def _build_update(
+            row: dict[str, Any],
+        ) -> tuple[str, Optional[dict[str, Any]], Optional[dict[str, Any]], Optional[str]]:
+            if not is_exclusive_admin_sku(row["sku_key"]):
+                return "not_applicable", None, None, None
+            dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+            processed_ids = [str(item) for item in (dot_state.get("processed_event_ids") or []) if item]
+            if dedupe_id and dedupe_id in processed_ids:
+                return "duplicate", None, None, None
+            if row["status"] in DOT_TERMINAL_STATUSES:
+                return "ignored_terminal", None, None, None
+            if row["status"] in {"unused", "purchasing"}:
+                return "not_applicable", None, None, None
+
+            now = now_iso()
+            prev_upstream = str(row.get("upstream_order_code") or "").strip()
+            prev_upstream_status = str(row.get("upstream_status") or "").strip()
+            has_existing_upstream = bool(prev_upstream or prev_upstream_status or row.get("cost_usd") is not None)
+            if dot_state.get("provider") != "dot_email" and has_existing_upstream:
+                return "conflict_existing_upstream", None, None, None
+            if prev_upstream and source != "admin" and clean_upstream and clean_upstream != prev_upstream:
+                return "conflict_existing_upstream", None, None, None
+
+            cur_status = str(row.get("status") or "").strip().lower()
+            cur_stage = str(dot_state.get("stage") or "").strip().lower()
+            is_non_admin = source != "admin"
+            stale_stage_regression = is_non_admin and (
+                (
+                    cur_stage == "pm_sent"
+                    and norm.dot_stage in {"dispatched", "rechecking", "accepted", "processing", "ordered"}
+                )
+                or (
+                    cur_stage == "ordered"
+                    and norm.dot_stage in {"dispatched", "accepted", "processing"}
+                )
+            )
+            stale_review_regression = (
+                is_non_admin
+                and cur_status == "needs_manual_review"
+                and cur_stage != "rechecking"
+                and norm.dot_stage in {"dispatched", "accepted", "processing"}
+            )
+            is_stale_regression = stale_stage_regression or stale_review_regression
+
+            meta["newly_bound_upstream"] = bool(clean_upstream and clean_upstream != prev_upstream)
+            if dedupe_id:
+                processed_ids.append(dedupe_id)
+                processed_ids = processed_ids[-50:]
+
+            ordered_seen = (
+                bool(dot_state.get("ordered_seen"))
+                or norm.dot_stage in {"ordered", "pm_sent", "completed"}
+                or bool(clean_upstream)
+                or bool(prev_upstream)
+                or parsed_cost is not None
+                or row.get("cost_usd") is not None
+            )
+
+            next_state = {
+                **dot_state,
+                "provider": dot_state.get("provider") or "dot_email",
+                "stage": cur_stage if (is_stale_regression and cur_stage) else norm.dot_stage,
+                "dispatch_count": int(dot_state.get("dispatch_count") or 0),
+                "reply_count": int(dot_state.get("reply_count") or 0) + 1,
+                "last_reply_at": now,
+                "last_reply_source": source,
+                "last_reply_status": (
+                    dot_state.get("last_reply_status") or cur_stage or norm.canonical_status
+                    if is_stale_regression
+                    else norm.canonical_status
+                ),
+                "last_reply_summary": (
+                    dot_state.get("last_reply_summary") or clean_note
+                    if is_stale_regression
+                    else (clean_note or dot_state.get("last_reply_summary"))
+                ),
+                "pm_sent": True if (pm_sent is True or norm.dot_stage == "pm_sent") else bool(dot_state.get("pm_sent")),
+                "ordered_seen": ordered_seen,
+                "processed_event_ids": processed_ids,
+                "last_updated_at": now,
+            }
+            if source == "webhook":
+                next_state["last_webhook_at"] = now
+
+            extra_updates: dict[str, Any] = {}
+            if clean_upstream and (not is_stale_regression or not prev_upstream):
+                extra_updates["upstream_order_code"] = clean_upstream
+            if parsed_cost is not None and (not is_stale_regression or row.get("cost_usd") is None):
+                extra_updates["cost_usd"] = parsed_cost
+
+            if is_stale_regression:
+                pass
+            elif norm.order_status == "completed":
+                next_state["buyer_action_code"] = None
+                next_state["buyer_action_hint"] = None
+                next_state["error_code"] = None
+                extra_updates.update(
+                    {
+                        "status": "completed",
+                        "completed_at": row.get("completed_at") or now,
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    }
+                )
+            elif norm.order_status == "waiting_fulfillment":
+                safe_hint = sanitize_buyer_hint(buyer_hint)
+                next_state["buyer_action_code"] = None
+                next_state["buyer_action_hint"] = safe_hint
+                next_state["error_code"] = None
+                extra_updates.update(
+                    {
+                        "status": "waiting_fulfillment",
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    }
+                )
+            else:
+                resolved_err = (error_code or norm.error_code or "DOT_FULFILLMENT_FAILED").strip().upper()[:64]
+                safe_hint = sanitize_buyer_hint(buyer_hint, fallback=norm.default_buyer_hint)
+                next_state["error_code"] = resolved_err
+                next_state["buyer_action_code"] = resolved_err if norm.dot_stage == "action_required" else None
+                next_state["buyer_action_hint"] = safe_hint
+                extra_updates.update(
+                    {
+                        "status": "needs_manual_review",
+                        "last_error_code": resolved_err,
+                        "last_error_message": clean_note or safe_hint or resolved_err,
+                    }
+                )
+                meta["alert_error_code"] = resolved_err
+
+            audit_reason = "admin_dot_updated" if source == "admin" else norm.audit_reason
+            return "apply", next_state, extra_updates, audit_reason
+
+        with self._dot_code_lock(code):
+            outcome, updated_row = self.ledger.apply_dot_update_atomic(code, _build_update, actor=actor)
+
+        if outcome == "not_found" or not updated_row:
+            return {}, "CODE_NOT_FOUND"
+        if outcome == "not_applicable":
+            return {}, "DOT_NOT_APPLICABLE"
+        if outcome == "conflict_existing_upstream":
+            return {}, "DOT_CONFLICT_EXISTING_UPSTREAM"
+        if outcome == "duplicate":
+            return {
+                "ok": True,
+                "code": code,
+                "status": updated_row["status"],
+                "dot_stage": parse_dot_state(updated_row.get("dot_fulfillment_json")).get("stage"),
+                "duplicate": True,
+                "ignored": False,
+                "upstream_polled": False,
+            }, None
+        if outcome == "ignored_terminal":
+            return {
+                "ok": True,
+                "code": code,
+                "status": updated_row["status"],
+                "dot_stage": parse_dot_state(updated_row.get("dot_fulfillment_json")).get("stage"),
+                "duplicate": False,
+                "ignored": True,
+                "upstream_polled": False,
+            }, None
+
+        alert_error_code = meta["alert_error_code"]
+        if alert_error_code and source != "admin":
+            self.alert(code, alert_error_code)
+
+        upstream_polled = False
+        final_row = updated_row
+        final_dot_state = parse_dot_state(final_row.get("dot_fulfillment_json"))
+        is_dot_order = final_dot_state.get("provider") == "dot_email"
+        can_poll_dot_status = bool(
+            self.dot_status_client is not None and getattr(self.dot_status_client, "is_configured", True)
+        )
+        if (
+            poll_now
+            and final_row["status"] == "waiting_fulfillment"
+            and final_row.get("upstream_order_code")
+            and (not is_dot_order or can_poll_dot_status)
+            and (meta["newly_bound_upstream"] or source == "admin" or bool(clean_upstream))
+        ):
+            try:
+                self.poll(code)
+                upstream_polled = True
+                final_row = self.ledger.get_code(code) or final_row
+            except Exception as exc:
+                logger.warning("dot post-update upstream poll failed code=%s error=%s", code, type(exc).__name__)
+
+        final_dot_state = parse_dot_state(final_row.get("dot_fulfillment_json"))
+        return {
+            "ok": True,
+            "code": code,
+            "status": final_row["status"],
+            "dot_stage": final_dot_state.get("stage"),
+            "duplicate": False,
+            "ignored": False,
+            "upstream_polled": upstream_polled,
+        }, None
+
+    def _check_dot_reply_timeout_for_row(
+        self,
+        row: dict[str, Any],
+        dot_state: Optional[dict[str, Any]] = None,
+    ) -> bool:
+        if row.get("status") != "waiting_fulfillment":
+            return False
+        state = dict(dot_state) if isinstance(dot_state, dict) else parse_dot_state(row.get("dot_fulfillment_json"))
+        if state.get("provider") != "dot_email":
+            return False
+        stage = str(state.get("stage") or "").strip().lower()
+        if row.get("upstream_order_code") and stage not in {"dispatched", "rechecking"}:
+            return False
+        reply_baseline = int(state.get("reply_count_at_last_dispatch") or 0)
+        if int(state.get("reply_count") or 0) > reply_baseline or state.get("timeout_alerted_at"):
+            return False
+        base_ts = state.get("last_dispatched_at") or state.get("dispatched_at") or row.get("submitted_at")
+        if not base_ts:
+            return False
+        try:
+            base_dt = datetime.fromisoformat(str(base_ts))
+        except ValueError:
+            return False
+        timeout_minutes = self._dot_reply_timeout_minutes()
+        now_dt = datetime.now(timezone.utc).astimezone()
+        if now_dt - base_dt < timedelta(minutes=timeout_minutes):
+            return False
+        code = row["code"]
+        alert_meta: dict[str, int] = {"dispatch_seq": max(1, int(state.get("dispatch_count") or 1))}
+
+        def _build_timeout(
+            fresh_row: dict[str, Any],
+        ) -> tuple[str, Optional[dict[str, Any]], Optional[dict[str, Any]], Optional[str]]:
+            if fresh_row.get("status") != "waiting_fulfillment":
+                return "skip", None, None, None
+            fresh_state = parse_dot_state(fresh_row.get("dot_fulfillment_json"))
+            if fresh_state.get("provider") != "dot_email":
+                return "skip", None, None, None
+            fresh_stage = str(fresh_state.get("stage") or "").strip().lower()
+            if fresh_row.get("upstream_order_code") and fresh_stage not in {"dispatched", "rechecking"}:
+                return "skip", None, None, None
+            fresh_baseline = int(fresh_state.get("reply_count_at_last_dispatch") or 0)
+            if int(fresh_state.get("reply_count") or 0) > fresh_baseline or fresh_state.get("timeout_alerted_at"):
+                return "skip", None, None, None
+            fresh_base_ts = (
+                fresh_state.get("last_dispatched_at")
+                or fresh_state.get("dispatched_at")
+                or fresh_row.get("submitted_at")
+            )
+            if not fresh_base_ts:
+                return "skip", None, None, None
+            try:
+                fresh_base_dt = datetime.fromisoformat(str(fresh_base_ts))
+            except ValueError:
+                return "skip", None, None, None
+            if datetime.now(timezone.utc).astimezone() - fresh_base_dt < timedelta(minutes=timeout_minutes):
+                return "skip", None, None, None
+            alert_meta["dispatch_seq"] = max(1, int(fresh_state.get("dispatch_count") or 1))
+            now = now_iso()
+            next_state = {**fresh_state, "timeout_alerted_at": now, "last_updated_at": now}
+            return "apply", next_state, {}, "dot_reply_timeout_alerted"
+
+        with self._dot_code_lock(code):
+            outcome, _ = self.ledger.apply_dot_update_atomic(code, _build_timeout, actor="system")
+        if outcome != "updated":
+            return False
+        seq = alert_meta["dispatch_seq"]
+        alert_reason = "DOT_REPLY_TIMEOUT" if seq <= 1 else f"DOT_REPLY_TIMEOUT_S{seq}"
+        self.alert(code, alert_reason)
+        return True
+
+    def check_dot_reply_timeouts(self) -> list[str]:
+        alerted: list[str] = []
+        for row in self.ledger.list_active_dot_waiting_codes():
+            if self._check_dot_reply_timeout_for_row(row):
+                alerted.append(row["code"])
+        return alerted
+
+    def sync_dot_replies(self) -> tuple[dict[str, Any], Optional[str]]:
+        if not getattr(self.imap_client, "is_configured", False):
+            return {}, "DOT_IMAP_NOT_CONFIGURED"
+        with self._dot_sync_lock:
+            allowed_senders = self._dot_reply_allowed_senders()
+            try:
+                mails = self.imap_client.fetch_recent_replies(allowed_senders)
+            except Exception as exc:
+                logger.warning("dot imap fetch failed error=%s", type(exc).__name__)
+                return {
+                    "ok": False,
+                    "checked": 0,
+                    "matched": 0,
+                    "test_matched": 0,
+                    "updated_codes": [],
+                    "ignored": 0,
+                    "errors": [f"IMAP 拉取失败：{type(exc).__name__}"],
+                }, None
+
+            checked = len(mails)
+            matched = 0
+            test_matched = 0
+            ignored = 0
+            updated_codes: list[str] = []
+            errors: list[str] = []
+            for mail in mails:
+                parsed = parse_dot_reply(
+                    from_header=mail.from_header,
+                    subject=mail.subject,
+                    body=mail.body,
+                    message_id=mail.message_id,
+                    in_reply_to=mail.in_reply_to,
+                    references=mail.references,
+                    allowed_senders=allowed_senders,
+                )
+                if parsed.ignored:
+                    if parsed.is_test_reply:
+                        test_matched += 1
+                        try:
+                            self.imap_client.mark_seen(mail.uid)
+                        except Exception as exc:
+                            logger.warning("dot imap mark_seen failed uid=%s error=%s", mail.uid, type(exc).__name__)
+                    else:
+                        ignored += 1
+                        if parsed.ignore_reason == "subject_body_code_mismatch":
+                            mismatch_seed = (
+                                parsed.reply_message_id
+                                or mail.message_id
+                                or f"{mail.uid}:{mail.subject}:subject_body_code_mismatch"
+                            ).strip()
+                            mismatch_key = (
+                                f"dot_conflict:{hashlib.sha256(mismatch_seed.encode('utf-8')).hexdigest()[:32]}"
+                            )
+                            if self.ledger.claim_notification(mismatch_key):
+                                errors.append(f"uid={mail.uid}: subject_body_code_mismatch")
+                    continue
+
+                thread_row = (
+                    self.ledger.find_code_by_dot_message_id(parsed.in_reply_to_ids)
+                    if parsed.in_reply_to_ids
+                    else None
+                )
+                code_row = self.ledger.get_code(parsed.code) if parsed.code else None
+                if thread_row and parsed.code and thread_row["code"].upper() != parsed.code.upper():
+                    conflict_seed = (
+                        parsed.reply_message_id
+                        or mail.message_id
+                        or f"{mail.uid}:{mail.subject}:{thread_row['code']}:{parsed.code}"
+                    ).strip()
+                    conflict_key = (
+                        f"dot_conflict:{hashlib.sha256(conflict_seed.encode('utf-8')).hexdigest()[:32]}"
+                    )
+                    if self.ledger.claim_notification(conflict_key):
+                        self.ledger.record_audit_event(
+                            thread_row["code"],
+                            thread_row["status"],
+                            "dot_reply_code_conflict",
+                        )
+                        self.alert(thread_row["code"], "DOT_REPLY_CODE_CONFLICT")
+                        errors.append(
+                            f"uid={mail.uid}: in_reply_to {thread_row['code']} conflicts with code {parsed.code}"
+                        )
+                    ignored += 1
+                    continue
+
+                target_row = code_row or thread_row
+                if not target_row:
+                    ignored += 1
+                    continue
+
+                res, err = self.apply_dot_update(
+                    target_row["code"],
+                    parsed.status or "processing",
+                    source="imap",
+                    upstream_order_code=parsed.upstream_order_code,
+                    cost_usd=parsed.cost_usd,
+                    pm_sent=parsed.pm_sent,
+                    note=parsed.note,
+                    buyer_hint=parsed.buyer_hint,
+                    error_code=parsed.error_code,
+                    event_id=parsed.event_id,
+                    reply_message_id=parsed.reply_message_id,
+                    poll_now=True,
+                    actor="system",
+                )
+                if err:
+                    errors.append(f"uid={mail.uid}: {err}")
+                    ignored += 1
+                    continue
+                try:
+                    self.imap_client.mark_seen(mail.uid)
+                except Exception as exc:
+                    logger.warning("dot imap mark_seen failed uid=%s error=%s", mail.uid, type(exc).__name__)
+                if res.get("duplicate") or res.get("ignored"):
+                    ignored += 1
+                else:
+                    matched += 1
+                    if target_row["code"] not in updated_codes:
+                        updated_codes.append(target_row["code"])
+
+            return {
+                "ok": len(errors) == 0,
+                "checked": checked,
+                "matched": matched,
+                "test_matched": test_matched,
+                "updated_codes": updated_codes,
+                "ignored": ignored,
+                "errors": errors,
+            }, None
+
+    def public_dot_sync_cooldown_remaining(self) -> int:
+        now_mono = time.monotonic()
+        with self._public_dot_sync_guard:
+            if self._public_dot_sync_at is None:
+                return 0
+            elapsed = now_mono - self._public_dot_sync_at
+            if elapsed >= 15.0:
+                return 0
+            return max(1, int(math.ceil(15.0 - elapsed)))
+
+    def try_sync_dot_replies_on_public_refresh(self) -> tuple[bool, int]:
+        if not self._dot_imap_enabled() or not getattr(self.imap_client, "is_configured", False):
+            return False, 0
+        now_mono = time.monotonic()
+        with self._public_dot_sync_guard:
+            if self._public_dot_sync_at is not None and (now_mono - self._public_dot_sync_at) < 15.0:
+                remaining = max(1, int(math.ceil(15.0 - (now_mono - self._public_dot_sync_at))))
+                return False, remaining
+            self._public_dot_sync_at = now_mono
+        try:
+            self.sync_dot_replies()
+            return True, 15
+        except Exception as exc:
+            logger.warning("public refresh dot imap sync failed error=%s", type(exc).__name__)
+            return False, 15
+
+    def send_dot_test_email(self) -> tuple[dict[str, Any], Optional[str]]:
+        trigger_email = self._dot_trigger_email()
+        if not trigger_email:
+            return {}, "DOT_NOT_CONFIGURED"
+        if self.settings.execution_mode != "dry_run" and not self.mailer.is_configured():
+            return {}, "SMTP_NOT_CONFIGURED"
+        subject, body, message_id, headers = build_dot_test_email(
+            store_invite_email=self._exclusive_invite_email(),
+            from_domain=self._dot_from_domain(),
+        )
+        try:
+            raw_sent_id = self.mailer.send(
+                subject,
+                body,
+                to_email=trigger_email,
+                reply_to=self._dot_reply_to(),
+                message_id=message_id,
+                headers=headers,
+            )
+            sent_id = str(raw_sent_id or "").strip()
+            if not sent_id:
+                if self.settings.execution_mode != "dry_run":
+                    raise RuntimeError("SMTP send returned empty message id")
+                sent_id = message_id
+        except Exception as exc:
+            logger.warning("dot test email failed error=%s", type(exc).__name__)
+            return {}, "SMTP_ERROR"
+        return {
+            "ok": True,
+            "recipient": trigger_email,
+            "message_id": sent_id,
+            "mode": self.settings.execution_mode,
+        }, None
+
+    def admin_dot_dispatch(self, code: str, *, force: bool = False) -> tuple[dict[str, Any], Optional[str]]:
+        with self._dot_code_lock(code):
+            row = self.ledger.get_code(code)
+            if not row:
+                return {}, "CODE_NOT_FOUND"
+            if not is_exclusive_admin_sku(row["sku_key"]):
+                return self.admin_detail(row), "DOT_NOT_APPLICABLE"
+            if row["status"] not in {"waiting_fulfillment", "needs_manual_review"}:
+                return self.admin_detail(row), "DOT_NOT_APPLICABLE"
+            buyer_email = str(row.get("buyer_email") or "").strip().lower()
+            if not is_valid_email(buyer_email):
+                return self.admin_detail(row), "INVALID_EMAIL"
+            dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+            if (
+                row.get("upstream_order_code")
+                and dot_state.get("provider") != "dot_email"
+                and str(row.get("upstream_status") or "").strip().lower() not in CANBOSO_CANCELLED_STATUSES
+            ):
+                return self.admin_detail(row), "DOT_CONFLICT_EXISTING_UPSTREAM"
+            prev_count = int(dot_state.get("dispatch_count") or 0)
+            pending_seq = int(dot_state.get("pending_dispatch_seq") or 0)
+            cur_stage = str(dot_state.get("stage") or "").strip().lower()
+            was_dispatching = cur_stage == "dispatching" or pending_seq > 0
+            has_prior_mid = bool(str(dot_state.get("dispatch_message_id") or "").strip())
+            already_dispatched = prev_count > 0 or has_prior_mid or was_dispatching
+            if already_dispatched and not force:
+                return self.admin_detail(row), "DOT_ALREADY_DISPATCHED"
+            if not self._exclusive_invite_email():
+                return self.admin_detail(row), "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"
+            if not self._dot_trigger_email():
+                return self.admin_detail(row), "DOT_NOT_CONFIGURED"
+            if self.settings.execution_mode != "dry_run" and not self.mailer.is_configured():
+                return self.admin_detail(row), "SMTP_NOT_CONFIGURED"
+            sku = self.ledger.get_sku(row["sku_key"]) or SKUS.get(row["sku_key"])
+            if not sku:
+                return self.admin_detail(row), "DOT_NOT_APPLICABLE"
+            is_dot_recheck = (
+                prev_count > 0
+                or was_dispatching
+                or has_prior_mid
+                or (dot_state.get("provider") == "dot_email" and bool(row.get("upstream_order_code")))
+            )
+            existing_upstream = row.get("upstream_order_code") if dot_state.get("provider") == "dot_email" else None
+            next_dispatch_seq = max(prev_count, pending_seq) + 1
+            updated, sent_ok = self._dispatch_dot_order(
+                code,
+                row,
+                sku,
+                actor="admin",
+                dispatch_seq=next_dispatch_seq,
+                prev_state=dot_state,
+                action="RECHECK_ONLY" if is_dot_recheck else "ORDER_AND_PM",
+                previous_error_code=row.get("last_error_code") if is_dot_recheck else None,
+                existing_upstream_order_code=existing_upstream,
+                stage="rechecking" if is_dot_recheck else "dispatched",
+            )
+            if not sent_ok:
+                return self.admin_detail(updated), "SMTP_ERROR"
+            return self.admin_detail(updated), None
+
+    def _buyer_recheck_meta(
+        self,
+        row: dict[str, Any],
+        dot_state: dict[str, Any],
+        *,
+        delivery_on_hold: bool,
+    ) -> tuple[bool, int, int]:
+        status = str(row.get("status") or "").strip().lower()
+        if (
+            delivery_on_hold
+            or status in {"", "unused", "completed", "revoked"}
+            or not is_exclusive_admin_sku(row.get("sku_key") or "")
+            or dot_state.get("provider") != "dot_email"
+        ):
+            return False, 0, 0
+        used = max(0, int(dot_state.get("buyer_recheck_count") or 0))
+        remaining = max(0, BUYER_RECHECK_MAX_COUNT - used)
+        cooldown_seconds = 0
+        last_recheck_ts = dot_state.get("last_buyer_recheck_at")
+        if last_recheck_ts:
+            try:
+                elapsed = (
+                    datetime.now(timezone.utc).astimezone() - datetime.fromisoformat(str(last_recheck_ts))
+                ).total_seconds()
+                if elapsed < BUYER_RECHECK_COOLDOWN_SECONDS:
+                    cooldown_seconds = max(1, int(math.ceil(BUYER_RECHECK_COOLDOWN_SECONDS - elapsed)))
+            except ValueError:
+                cooldown_seconds = 0
+        if status != "needs_manual_review":
+            return False, remaining, cooldown_seconds
+        err_code = str(
+            row.get("last_error_code")
+            or dot_state.get("error_code")
+            or dot_state.get("buyer_action_code")
+            or ""
+        ).strip().upper()
+        if err_code not in BUYER_RECHECK_ALLOWED_ERRORS:
+            return False, 0, 0
+        if remaining <= 0:
+            return False, remaining, cooldown_seconds
+        return cooldown_seconds == 0, remaining, cooldown_seconds
+
+    def buyer_recheck_dot_order(
+        self,
+        code: str,
+        *,
+        confirmed: bool,
+        note: str = "",
+    ) -> tuple[dict[str, Any], Optional[str]]:
+        if not confirmed:
+            return {}, "RECHECK_CONFIRM_REQUIRED"
+        clean_code = normalize_public_code(code)
+        clean_note = clean_summary_text(note, max_len=200) or ""
+        with self._dot_code_lock(clean_code):
+            row = self.ledger.get_code(clean_code)
+            if not row:
+                return {}, "CODE_NOT_FOUND"
+            if not is_exclusive_admin_sku(row["sku_key"]) or self._channel16688_delivery_on_hold(row):
+                return {}, "RECHECK_NOT_AVAILABLE"
+            sku = self.ledger.get_sku(row["sku_key"]) or SKUS.get(row["sku_key"])
+            if not sku:
+                return {}, "RECHECK_NOT_AVAILABLE"
+            buyer_email = normalize_email_input(row.get("buyer_email"))
+            if not is_valid_email(buyer_email):
+                return {}, "RECHECK_NOT_AVAILABLE"
+            store_invite_email = self._exclusive_invite_email().lower()
+            trigger_email = self._dot_trigger_email().strip()
+            if (
+                not store_invite_email
+                or not trigger_email
+                or (self.settings.execution_mode != "dry_run" and not self.mailer.is_configured())
+            ):
+                return {}, "SERVICE_TEMPORARILY_UNAVAILABLE"
+
+            claim_meta: dict[str, Any] = {}
+
+            def _claim_recheck(
+                fresh_row: dict[str, Any],
+            ) -> tuple[str, Optional[dict[str, Any]], Optional[dict[str, Any]], Optional[str]]:
+                if fresh_row.get("status") != "needs_manual_review":
+                    return "not_available", None, None, None
+                if self._channel16688_delivery_on_hold(fresh_row):
+                    return "not_available", None, None, None
+                fresh_state = parse_dot_state(fresh_row.get("dot_fulfillment_json"))
+                if fresh_state.get("provider") != "dot_email":
+                    return "not_available", None, None, None
+                err_code = str(
+                    fresh_row.get("last_error_code")
+                    or fresh_state.get("error_code")
+                    or fresh_state.get("buyer_action_code")
+                    or ""
+                ).strip().upper()
+                if err_code not in BUYER_RECHECK_ALLOWED_ERRORS:
+                    return "not_available", None, None, None
+                used = max(0, int(fresh_state.get("buyer_recheck_count") or 0))
+                if used >= BUYER_RECHECK_MAX_COUNT:
+                    return "limit_reached", None, None, None
+                last_ts = fresh_state.get("last_buyer_recheck_at")
+                if last_ts:
+                    try:
+                        elapsed = (
+                            datetime.now(timezone.utc).astimezone() - datetime.fromisoformat(str(last_ts))
+                        ).total_seconds()
+                        if elapsed < BUYER_RECHECK_COOLDOWN_SECONDS:
+                            claim_meta["retry_after_seconds"] = max(
+                                1,
+                                int(math.ceil(BUYER_RECHECK_COOLDOWN_SECONDS - elapsed)),
+                            )
+                            return "cooldown", None, None, None
+                    except ValueError:
+                        pass
+
+                now = now_iso()
+                next_seq = max(1, int(fresh_state.get("dispatch_count") or 0) + 1)
+                claim_meta.update(
+                    {
+                        "prev_state": dict(fresh_state),
+                        "prev_error_code": fresh_row.get("last_error_code"),
+                        "prev_error_message": fresh_row.get("last_error_message"),
+                        "resolved_prev_err": err_code,
+                        "next_seq": next_seq,
+                        "existing_upstream": fresh_row.get("upstream_order_code"),
+                        "idempotency_key": str(
+                            fresh_row.get("idempotency_key") or f"plan2-dot-{clean_code.lower()}"
+                        ).strip(),
+                        "created_at": fresh_row.get("submitted_at") or now,
+                    }
+                )
+                claimed_state = {
+                    **fresh_state,
+                    "provider": "dot_email",
+                    "stage": "rechecking",
+                    "dispatch_count": next_seq,
+                    "buyer_recheck_count": used + 1,
+                    "last_buyer_recheck_at": now,
+                    "dispatched_at": fresh_state.get("dispatched_at") or now,
+                    "last_dispatched_at": now,
+                    "reply_count": int(fresh_state.get("reply_count") or 0),
+                    "reply_count_at_last_dispatch": int(fresh_state.get("reply_count") or 0),
+                    "buyer_action_code": None,
+                    "buyer_action_hint": None,
+                    "error_code": None,
+                    "timeout_alerted_at": None,
+                    "processed_event_ids": list(fresh_state.get("processed_event_ids") or [])[-50:],
+                    "last_updated_at": now,
+                }
+                return (
+                    "apply",
+                    claimed_state,
+                    {
+                        "status": "waiting_fulfillment",
+                        "last_error_code": None,
+                        "last_error_message": None,
+                    },
+                    "buyer_recheck_requested",
+                )
+
+            outcome, claimed_row = self.ledger.apply_dot_update_atomic(clean_code, _claim_recheck, actor="buyer")
+            if outcome == "not_found" or not claimed_row:
+                return {}, "CODE_NOT_FOUND"
+            if outcome == "not_available":
+                return {}, "RECHECK_NOT_AVAILABLE"
+            if outcome == "limit_reached":
+                return {}, "RECHECK_LIMIT_REACHED"
+            if outcome == "cooldown":
+                return {"retry_after_seconds": int(claim_meta.get("retry_after_seconds") or 1)}, "RECHECK_COOLDOWN"
+
+            seq = int(claim_meta["next_seq"])
+            subject, body, message_id, headers = build_dot_dispatch_email(
+                code=clean_code,
+                idempotency_key=str(claim_meta["idempotency_key"]),
+                sku_key=sku["sku_key"],
+                buyer_email=buyer_email,
+                store_invite_email=store_invite_email,
+                max_cost_usd=float(sku.get("max_cost_usd") or 0.0),
+                dispatch_seq=seq,
+                created_at=str(claim_meta["created_at"]),
+                from_domain=self._dot_from_domain(),
+                action="RECHECK_ONLY",
+                previous_error_code=str(claim_meta["resolved_prev_err"]),
+                existing_upstream_order_code=claim_meta.get("existing_upstream"),
+                recheck_note=clean_note or None,
+            )
+            try:
+                raw_sent_id = self.mailer.send(
+                    subject,
+                    body,
+                    to_email=trigger_email,
+                    reply_to=self._dot_reply_to(),
+                    message_id=message_id,
+                    headers=headers,
+                )
+                sent_message_id = str(raw_sent_id or "").strip()
+                if not sent_message_id:
+                    if self.settings.execution_mode != "dry_run":
+                        raise RuntimeError("SMTP send returned empty message id")
+                    sent_message_id = message_id
+            except Exception as exc:
+                logger.warning("buyer recheck dot email failed code=%s error=%s", clean_code, type(exc).__name__)
+                prev_state = dict(claim_meta["prev_state"])
+
+                def _rollback_recheck(
+                    fresh_row: dict[str, Any],
+                ) -> tuple[str, Optional[dict[str, Any]], Optional[dict[str, Any]], Optional[str]]:
+                    fresh_state = parse_dot_state(fresh_row.get("dot_fulfillment_json"))
+                    if (
+                        fresh_row.get("status") != "waiting_fulfillment"
+                        or int(fresh_state.get("dispatch_count") or 0) != seq
+                    ):
+                        return "skip", None, None, None
+                    restored_state = {**prev_state, "last_updated_at": now_iso()}
+                    return (
+                        "apply",
+                        restored_state,
+                        {
+                            "status": "needs_manual_review",
+                            "last_error_code": claim_meta.get("prev_error_code"),
+                            "last_error_message": claim_meta.get("prev_error_message"),
+                        },
+                        "buyer_recheck_send_failed",
+                    )
+
+                self.ledger.apply_dot_update_atomic(clean_code, _rollback_recheck, actor="system")
+                self.alert(clean_code, f"DOT_RECHECK_SEND_FAILED_S{seq}")
+                return {}, "SERVICE_TEMPORARILY_UNAVAILABLE"
+
+            def _record_sent_mid(
+                fresh_row: dict[str, Any],
+            ) -> tuple[str, Optional[dict[str, Any]], Optional[dict[str, Any]], Optional[str]]:
+                fresh_state = parse_dot_state(fresh_row.get("dot_fulfillment_json"))
+                prev_ids = [str(item) for item in (fresh_state.get("dispatch_message_ids") or []) if item]
+                if sent_message_id and sent_message_id not in prev_ids:
+                    prev_ids.append(sent_message_id)
+                next_state = {
+                    **fresh_state,
+                    "dispatch_message_id": sent_message_id,
+                    "dispatch_message_ids": prev_ids[-20:],
+                    "last_updated_at": now_iso(),
+                }
+                return "apply", next_state, {}, None
+
+            _, final_row = self.ledger.apply_dot_update_atomic(clean_code, _record_sent_mid, actor="buyer")
+            return self.public_row(final_row or self.ledger.get_code(clean_code) or claimed_row), None
+
+    def admin_dot_update(
+        self,
+        code: str,
+        *,
+        status: str,
+        upstream_order_code: Optional[str] = None,
+        cost_usd: Optional[float] = None,
+        pm_sent: Optional[bool] = None,
+        note: Optional[str] = None,
+        buyer_hint: Optional[str] = None,
+        error_code: Optional[str] = None,
+        poll_now: bool = True,
+    ) -> tuple[dict[str, Any], Optional[str]]:
+        res, err = self.apply_dot_update(
+            code,
+            status,
+            source="admin",
+            upstream_order_code=upstream_order_code,
+            cost_usd=cost_usd,
+            pm_sent=pm_sent,
+            note=note,
+            buyer_hint=buyer_hint,
+            error_code=error_code,
+            poll_now=poll_now,
+            actor="admin",
+        )
+        if err:
+            current = self.ledger.get_code(code)
+            return (self.admin_detail(current) if current else {}), err
+        if res.get("ignored"):
+            current = self.ledger.get_code(code)
+            return (self.admin_detail(current) if current else {}), "DOT_NOT_APPLICABLE"
+        refreshed = self.ledger.get_code(code)
+        return (self.admin_detail(refreshed) if refreshed else {}), None
 
     @staticmethod
     def _exclusive_live_input_mode(sku: dict[str, Any], live_item: Optional[dict[str, Any]]) -> str:
@@ -1101,6 +2536,8 @@ class Service:
         row = self.ledger.get_code(code)
         if not row or row["status"] != "needs_manual_review":
             return (self.admin_detail(row) if row else {}), "RETRY_NOT_AVAILABLE"
+        if (row.get("dot_fulfillment_json") or "").strip():
+            return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
         if force_new_order:
             if self.ledger.is_disputed_16688_code(code, row.get("last_error_code")):
                 return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
@@ -1306,28 +2743,90 @@ class Service:
                 is_over_24h = datetime.fromisoformat(row["submitted_at"]) < datetime.now(timezone.utc).astimezone() - timedelta(hours=24)
             except ValueError:
                 is_over_24h = False
+        dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+        is_dot_order = dot_state.get("provider") == "dot_email"
         if not row.get("upstream_order_code"):
             if is_over_24h:
+                timeout_updates: dict[str, Any] = {
+                    "last_error_code": "FULFILLMENT_TIMEOUT",
+                    "last_error_message": "上游履约超过 24 小时且缺少上游单号，请人工核对",
+                }
+                if is_dot_order or (row.get("dot_fulfillment_json") or "").strip():
+                    timeout_dot_state = {
+                        **dot_state,
+                        "stage": "failed",
+                        "error_code": "FULFILLMENT_TIMEOUT",
+                        "last_updated_at": now_iso(),
+                    }
+                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
                 self.ledger.transition(
                     code,
                     "needs_manual_review",
                     "fulfillment_over_24h",
-                    {"last_error_code": "FULFILLMENT_TIMEOUT", "last_error_message": "上游履约超过 24 小时且缺少上游单号，请人工核对"},
+                    timeout_updates,
                     ("waiting_fulfillment",),
                 )
                 self.alert(code, "FULFILLMENT_TIMEOUT")
                 return self.public_row(self.ledger.get_code(code))
+            if is_dot_order and row["status"] == "waiting_fulfillment":
+                self._check_dot_reply_timeout_for_row(row, dot_state)
+                return self.public_row(self.ledger.get_code(code) or row)
+            return self.public_row(row)
+        if is_dot_order:
+            if self.dot_status_client is not None and getattr(self.dot_status_client, "is_configured", True):
+                return self._poll_dot_status_api(
+                    row,
+                    dot_state,
+                    is_manual_poll=is_manual_poll,
+                    is_over_24h=is_over_24h,
+                )
+            if is_over_24h and row["status"] == "waiting_fulfillment":
+                now_timeout = now_iso()
+                timeout_dot_state = {
+                    **dot_state,
+                    "stage": "failed",
+                    "error_code": "FULFILLMENT_TIMEOUT",
+                    "last_updated_at": now_timeout,
+                }
+                self.ledger.transition(
+                    code,
+                    "needs_manual_review",
+                    "fulfillment_over_24h",
+                    {
+                        "last_error_code": "FULFILLMENT_TIMEOUT",
+                        "last_error_message": "Dot 履约超过 24 小时仍未完成，请人工核对",
+                        "last_polled_at": now_timeout,
+                        "dot_fulfillment_json": json.dumps(timeout_dot_state, ensure_ascii=False),
+                    },
+                    ("waiting_fulfillment",),
+                )
+                self.alert(code, "FULFILLMENT_TIMEOUT")
+                return self.public_row(self.ledger.get_code(code) or row)
             return self.public_row(row)
         try:
             response = self.canboso.get_order(row["upstream_order_code"])
         except (UpstreamTimeout, UpstreamError) as exc:
             err_text = self._format_upstream_exception("查询上游订单失败", exc)
             if is_over_24h:
+                now_timeout = now_iso()
+                timeout_updates = {
+                    "last_error_code": "FULFILLMENT_TIMEOUT",
+                    "last_error_message": err_text,
+                    "last_polled_at": now_timeout,
+                }
+                if is_dot_order or (row.get("dot_fulfillment_json") or "").strip():
+                    timeout_dot_state = {
+                        **dot_state,
+                        "stage": "failed",
+                        "error_code": "FULFILLMENT_TIMEOUT",
+                        "last_updated_at": now_timeout,
+                    }
+                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
                 self.ledger.transition(
                     code,
                     "needs_manual_review",
                     "fulfillment_over_24h",
-                    {"last_error_code": "FULFILLMENT_TIMEOUT", "last_error_message": err_text, "last_polled_at": now_iso()},
+                    timeout_updates,
                     ("waiting_fulfillment",),
                 )
                 self.alert(code, "FULFILLMENT_TIMEOUT")
@@ -1340,11 +2839,25 @@ class Service:
         except Exception as exc:
             err_text = f"查询上游订单异常：{type(exc).__name__}"
             if is_over_24h:
+                now_timeout = now_iso()
+                timeout_updates = {
+                    "last_error_code": "FULFILLMENT_TIMEOUT",
+                    "last_error_message": err_text,
+                    "last_polled_at": now_timeout,
+                }
+                if is_dot_order or (row.get("dot_fulfillment_json") or "").strip():
+                    timeout_dot_state = {
+                        **dot_state,
+                        "stage": "failed",
+                        "error_code": "FULFILLMENT_TIMEOUT",
+                        "last_updated_at": now_timeout,
+                    }
+                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
                 self.ledger.transition(
                     code,
                     "needs_manual_review",
                     "fulfillment_over_24h",
-                    {"last_error_code": "FULFILLMENT_TIMEOUT", "last_error_message": err_text, "last_polled_at": now_iso()},
+                    timeout_updates,
                     ("waiting_fulfillment",),
                 )
                 self.alert(code, "FULFILLMENT_TIMEOUT")
@@ -1356,11 +2869,29 @@ class Service:
             return self._handle_poll_failure(code, err_text)
         item = (response.get("orders") or [{}])[0]
         status = str(item.get("status") or "").lower()
-        updates: dict[str, Any] = {"upstream_status": status, "last_polled_at": now_iso()}
+        now_poll = now_iso()
+        updates: dict[str, Any] = {"upstream_status": status, "last_polled_at": now_poll}
         confirmed_cost = self._canboso_usd_amount((item.get("payment") or {}).get("amountUsd"))
         if confirmed_cost is not None:
             updates["cost_usd"] = confirmed_cost
+        next_dot_state: Optional[dict[str, Any]] = None
+        if is_dot_order:
+            next_dot_state = {
+                **dot_state,
+                "api_last_checked_at": now_poll,
+                "api_last_status": status,
+                "last_updated_at": now_poll,
+            }
         if status in CANBOSO_CANCELLED_STATUSES:
+            if next_dot_state is not None:
+                next_dot_state.update(
+                    {
+                        "stage": "failed",
+                        "error_code": "CANBOSO_ORDER_CANCELLED",
+                        "buyer_action_code": None,
+                    }
+                )
+                updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
             if is_manual_poll:
                 updates.update(self._canboso_cancellation(status))
                 self.ledger.transition(code, "needs_manual_review", "admin_poll_cancelled", updates, ("needs_manual_review",))
@@ -1383,7 +2914,17 @@ class Service:
                         and row["status"] == "needs_manual_review"
                         and row.get("last_error_code") == "UPSTREAM_EMPTY_DELIVERY"
                     )
-                    if is_direct_exclusive and not is_direct_empty_review:
+                    if (is_direct_exclusive or is_dot_order) and not is_direct_empty_review:
+                        if next_dot_state is not None:
+                            next_dot_state.update(
+                                {
+                                    "stage": "completed",
+                                    "error_code": None,
+                                    "buyer_action_code": None,
+                                    "buyer_action_hint": None,
+                                }
+                            )
+                            updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
                         updates.update({
                             "completed_at": row.get("completed_at") or now_iso(),
                             "delivery_json": None,
@@ -1490,6 +3031,22 @@ class Service:
                 self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
             return self.public_row(self.ledger.get_code(code))
         if is_over_24h:
+            if next_dot_state is not None:
+                next_dot_state.update(
+                    {
+                        "stage": "failed",
+                        "error_code": "FULFILLMENT_TIMEOUT",
+                    }
+                )
+                updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
+            elif (row.get("dot_fulfillment_json") or "").strip():
+                timeout_dot_state = {
+                    **dot_state,
+                    "stage": "failed",
+                    "error_code": "FULFILLMENT_TIMEOUT",
+                    "last_updated_at": now_poll,
+                }
+                updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
             updates.update({
                 "last_error_code": "FULFILLMENT_TIMEOUT",
                 "last_error_message": "上游履约超过 24 小时仍未完成，请核对上游订单",
@@ -1497,6 +3054,8 @@ class Service:
             self.ledger.transition(code, "needs_manual_review", "fulfillment_over_24h", updates, ("waiting_fulfillment",))
             self.alert(code, "FULFILLMENT_TIMEOUT")
             return self.public_row(self.ledger.get_code(code))
+        if next_dot_state is not None:
+            updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
         prev_status = str(row.get("upstream_status") or "").strip().lower()
         state_changed = (status != prev_status) or (confirmed_cost is not None and confirmed_cost != row.get("cost_usd"))
         recovered_from_error = bool(row.get("last_error_code"))
@@ -1516,6 +3075,195 @@ class Service:
                 else:
                     poll_reason = "shared_poll"
                 self.ledger.transition(code, "waiting_fulfillment", poll_reason, updates, ("waiting_fulfillment",))
+            else:
+                self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+        return self.public_row(self.ledger.get_code(code))
+
+    def _poll_dot_status_api(
+        self,
+        row: dict[str, Any],
+        dot_state: dict[str, Any],
+        *,
+        is_manual_poll: bool,
+        is_over_24h: bool,
+    ) -> dict[str, Any]:
+        code = row["code"]
+        order_code = str(row.get("upstream_order_code") or "").strip()
+        try:
+            response = self.dot_status_client.get_order_status(order_code, code)
+        except (UpstreamTimeout, UpstreamError) as exc:
+            err_text = self._format_upstream_exception("查询上游订单失败", exc)
+            if is_over_24h:
+                now_timeout = now_iso()
+                timeout_updates: dict[str, Any] = {
+                    "last_error_code": "FULFILLMENT_TIMEOUT",
+                    "last_error_message": err_text,
+                    "last_polled_at": now_timeout,
+                }
+                if dot_state or (row.get("dot_fulfillment_json") or "").strip():
+                    timeout_dot_state = {
+                        **dot_state,
+                        "stage": "failed",
+                        "error_code": "FULFILLMENT_TIMEOUT",
+                        "last_updated_at": now_timeout,
+                    }
+                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
+                self.ledger.transition(
+                    code,
+                    "needs_manual_review",
+                    "fulfillment_over_24h",
+                    timeout_updates,
+                    ("waiting_fulfillment",),
+                )
+                self.alert(code, "FULFILLMENT_TIMEOUT")
+                return self.public_row(self.ledger.get_code(code))
+            if is_manual_poll:
+                logger.warning("manual dot status poll failed code=%s detail=%s", code, err_text)
+                self.ledger.touch_poll(code, {"last_polled_at": now_iso()}, allowed=("needs_manual_review",))
+                return self.public_row(self.ledger.get_code(code))
+            return self._handle_poll_failure(code, err_text)
+        except Exception as exc:
+            err_text = f"查询上游订单异常：{type(exc).__name__}"
+            if is_over_24h:
+                now_timeout = now_iso()
+                timeout_updates = {
+                    "last_error_code": "FULFILLMENT_TIMEOUT",
+                    "last_error_message": err_text,
+                    "last_polled_at": now_timeout,
+                }
+                if dot_state or (row.get("dot_fulfillment_json") or "").strip():
+                    timeout_dot_state = {
+                        **dot_state,
+                        "stage": "failed",
+                        "error_code": "FULFILLMENT_TIMEOUT",
+                        "last_updated_at": now_timeout,
+                    }
+                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
+                self.ledger.transition(
+                    code,
+                    "needs_manual_review",
+                    "fulfillment_over_24h",
+                    timeout_updates,
+                    ("waiting_fulfillment",),
+                )
+                self.alert(code, "FULFILLMENT_TIMEOUT")
+                return self.public_row(self.ledger.get_code(code))
+            if is_manual_poll:
+                logger.warning("manual dot status poll failed code=%s detail=%s", code, err_text)
+                self.ledger.touch_poll(code, {"last_polled_at": now_iso()}, allowed=("needs_manual_review",))
+                return self.public_row(self.ledger.get_code(code))
+            return self._handle_poll_failure(code, err_text)
+
+        raw_status = str(response.get("status") or "").strip().lower()
+        now_poll = now_iso()
+        updates: dict[str, Any] = {"upstream_status": raw_status, "last_polled_at": now_poll}
+        confirmed_cost = self._canboso_usd_amount(response.get("cost_usd"))
+        if confirmed_cost is not None:
+            updates["cost_usd"] = confirmed_cost
+        next_dot_state = {
+            **dot_state,
+            "api_last_checked_at": now_poll,
+            "api_last_status": raw_status,
+            "last_updated_at": now_poll,
+        }
+        norm = normalize_dot_status(raw_status)
+        next_dot_state["ordered_seen"] = (
+            bool(dot_state.get("ordered_seen"))
+            or (norm is not None and norm.dot_stage in {"ordered", "pm_sent", "completed"})
+            or bool(row.get("upstream_order_code"))
+            or confirmed_cost is not None
+            or row.get("cost_usd") is not None
+        )
+        if norm is not None and norm.order_status == "completed":
+            next_dot_state.update(
+                {
+                    "stage": "completed",
+                    "error_code": None,
+                    "buyer_action_code": None,
+                    "buyer_action_hint": None,
+                }
+            )
+            updates.update(
+                {
+                    "dot_fulfillment_json": json.dumps(next_dot_state, ensure_ascii=False),
+                    "completed_at": row.get("completed_at") or now_poll,
+                    "delivery_json": None,
+                    "warranty_json": None,
+                    "last_error_code": None,
+                    "last_error_message": None,
+                }
+            )
+            reason = "admin_poll_completed" if is_manual_poll else "exclusive_fulfillment_completed"
+            self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+            return self.public_row(self.ledger.get_code(code))
+        if norm is not None and norm.order_status == "needs_manual_review":
+            resolved_err = (response.get("error_code") or norm.error_code or "DOT_FULFILLMENT_FAILED").strip().upper()[:64]
+            safe_hint = sanitize_buyer_hint(response.get("buyer_hint"), fallback=norm.default_buyer_hint)
+            next_dot_state.update(
+                {
+                    "stage": norm.dot_stage,
+                    "error_code": resolved_err,
+                    "buyer_action_code": resolved_err if norm.dot_stage == "action_required" else None,
+                    "buyer_action_hint": safe_hint,
+                }
+            )
+            updates.update(
+                {
+                    "dot_fulfillment_json": json.dumps(next_dot_state, ensure_ascii=False),
+                    "last_error_code": resolved_err,
+                    "last_error_message": clean_summary_text(response.get("note")) or safe_hint or resolved_err,
+                }
+            )
+            reason = "admin_poll_failed" if is_manual_poll else norm.audit_reason
+            self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+            if not is_manual_poll:
+                self.alert(code, resolved_err)
+            return self.public_row(self.ledger.get_code(code))
+        if is_over_24h:
+            next_dot_state.update({"stage": "failed", "error_code": "FULFILLMENT_TIMEOUT"})
+            updates.update(
+                {
+                    "dot_fulfillment_json": json.dumps(next_dot_state, ensure_ascii=False),
+                    "last_error_code": "FULFILLMENT_TIMEOUT",
+                    "last_error_message": "上游履约超过 24 小时仍未完成，请核对上游订单",
+                }
+            )
+            self.ledger.transition(code, "needs_manual_review", "fulfillment_over_24h", updates, ("waiting_fulfillment",))
+            self.alert(code, "FULFILLMENT_TIMEOUT")
+            return self.public_row(self.ledger.get_code(code))
+        if norm is not None and norm.order_status == "waiting_fulfillment":
+            current_stage = str(next_dot_state.get("stage") or "").strip().lower()
+            stale_poll_stage = (
+                (
+                    current_stage == "pm_sent"
+                    and norm.dot_stage in {"dispatched", "rechecking", "accepted", "processing", "ordered"}
+                )
+                or (
+                    current_stage == "ordered"
+                    and norm.dot_stage in {"dispatched", "accepted", "processing"}
+                )
+                or (
+                    row.get("status") == "needs_manual_review"
+                    and current_stage != "rechecking"
+                    and norm.dot_stage in {"dispatched", "accepted", "processing"}
+                )
+            )
+            if not stale_poll_stage:
+                next_dot_state["stage"] = norm.dot_stage
+        updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
+        prev_status = str(row.get("upstream_status") or "").strip().lower()
+        state_changed = (raw_status != prev_status) or (confirmed_cost is not None and confirmed_cost != row.get("cost_usd"))
+        recovered_from_error = bool(row.get("last_error_code"))
+        if is_manual_poll:
+            if state_changed:
+                self.ledger.transition(code, "needs_manual_review", "admin_poll_sync", updates, ("needs_manual_review",))
+            else:
+                self.ledger.touch_poll(code, updates, allowed=("needs_manual_review",))
+        else:
+            if recovered_from_error:
+                updates.update({"last_error_code": None, "last_error_message": None})
+            if state_changed or recovered_from_error:
+                self.ledger.transition(code, "waiting_fulfillment", "exclusive_poll", updates, ("waiting_fulfillment",))
             else:
                 self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
         return self.public_row(self.ledger.get_code(code))
@@ -1746,11 +3494,14 @@ class Service:
             old_warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else {}
             if old_warranty.get("status") == "registered_upstream" or bool(old_warranty.get("activated_at")):
                 return {}, "WARRANTY_LOCKED"
-            email = admin_email.strip().lower()
+            email = normalize_email_input(admin_email)
             if not is_valid_email(email):
                 return {}, "INVALID_EMAIL"
-            if confirm is not None and confirm.strip() != "" and email != confirm.strip().lower():
+            confirm_norm = normalize_email_input(confirm) if confirm is not None else ""
+            if confirm_norm and email != confirm_norm:
                 return {}, "EMAIL_MISMATCH"
+            if is_non_google_consumer_email(email):
+                return {}, "NON_GOOGLE_EMAIL_NOT_SUPPORTED"
             delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else {}
             store_email = str(delivery.get("account_text") or "").strip().lower() if isinstance(delivery, dict) else ""
             configured_invite_email = self._exclusive_invite_email().lower()
@@ -2876,12 +4627,41 @@ class Service:
             if delivery_on_hold
             else self._elapsed_minutes_from_iso(warranty_submitted_at)
         )
+        is_exclusive_sku = is_exclusive_admin_sku(row["sku_key"])
+        dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+        progress = build_public_dot_progress(
+            row,
+            is_exclusive=is_exclusive_sku,
+            delivery_on_hold=delivery_on_hold,
+        )
+        recheck_eligible, recheck_remaining, recheck_cooldown = self._buyer_recheck_meta(
+            row,
+            dot_state,
+            delivery_on_hold=delivery_on_hold,
+        )
+        if not delivery_on_hold and row["status"] == "needs_manual_review":
+            err_code_upper = str(
+                row.get("last_error_code") or dot_state.get("error_code") or ""
+            ).strip().upper()
+            if progress.get("progress_stage") == "action_required" and progress.get("progress_hint"):
+                hint_text = str(progress["progress_hint"]).strip().rstrip("。")
+                notice = (
+                    f"{hint_text}。如需协助请加微信 {support_wechat} 并发送兑换码。"
+                    if support_wechat
+                    else f"{hint_text}。如需协助请带兑换码联系客服。"
+                )
+            elif err_code_upper == "FULFILLMENT_TIMEOUT":
+                notice = (
+                    f"排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请加微信 {support_wechat}，发送兑换码即可。"
+                    if support_wechat
+                    else "排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请带兑换码联系客服。"
+                )
         sku_meta = SKUS.get(row["sku_key"]) or {}
         fulfillment_flow = str(
             sku_meta.get("fulfillment_flow")
             or (
                 "exclusive_admin"
-                if is_exclusive_admin_sku(row["sku_key"])
+                if is_exclusive_sku
                 else ("google_ultra_slot" if sku["product_type"] == "slot" else "direct_account")
             )
         )
@@ -2889,7 +4669,7 @@ class Service:
             sku_meta.get("delivery_format")
             or (
                 "store_email"
-                if is_exclusive_admin_sku(row["sku_key"])
+                if is_exclusive_sku
                 else ("slot_invite" if sku["product_type"] == "slot" else "email_pass")
             )
         )
@@ -2918,7 +4698,7 @@ class Service:
                 if delivery_on_hold
                 else (self._exclusive_invite_email() or None)
             )
-            if is_exclusive_admin_sku(row["sku_key"])
+            if is_exclusive_sku
             else None,
             "delivery": delivery,
             "warranty": warranty,
@@ -2931,6 +4711,14 @@ class Service:
                 "warranty_submitted_at": warranty_submitted_at,
                 "exclusive_activated_at": exclusive_activated_at,
                 "warranty_elapsed_minutes": warranty_elapsed,
+                "progress_stage": progress["progress_stage"],
+                "progress_label": progress["progress_label"],
+                "progress_hint": progress["progress_hint"],
+                "progress_updated_at": progress["progress_updated_at"],
+                "action_reason": progress.get("action_reason"),
+                "buyer_recheck_eligible": recheck_eligible,
+                "buyer_recheck_remaining": recheck_remaining,
+                "buyer_recheck_cooldown_seconds": recheck_cooldown,
             },
             "buyer_notice": notice,
             "support_hint": self.settings.support_contact_hint,
@@ -2968,7 +4756,16 @@ class Service:
             display_status = row["status"]
         upstream_status_low = str(row.get("upstream_status") or "").strip().lower()
         last_err = row.get("last_error_code")
-        can_poll_upstream = bool(row.get("upstream_order_code") and row["status"] in {"waiting_fulfillment", "needs_manual_review"})
+        dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+        is_dot_order = dot_state.get("provider") == "dot_email" or bool((row.get("dot_fulfillment_json") or "").strip())
+        can_poll_dot_status = bool(
+            self.dot_status_client is not None and getattr(self.dot_status_client, "is_configured", True)
+        )
+        can_poll_upstream = bool(
+            row.get("upstream_order_code")
+            and row["status"] in {"waiting_fulfillment", "needs_manual_review"}
+            and (not is_dot_order or can_poll_dot_status)
+        )
         is_disputed = last_err == "CHANNEL16688_RECIPIENT_DISPUTED" or (
             disputed_codes is not None and row["code"] in disputed_codes
         )
@@ -2978,6 +4775,7 @@ class Service:
         }
         can_reorder = bool(
             row["status"] == "needs_manual_review"
+            and not is_dot_order
             and not is_disputed
             and not unconfirmed_purchase
             and (not row.get("upstream_order_code") or upstream_status_low in CANBOSO_CANCELLED_STATUSES)
@@ -2987,6 +4785,13 @@ class Service:
             if resettable_codes is not None
             else self.ledger.can_reset_to_unused(row)
         )
+        if dot_state.get("provider"):
+            fulfillment_provider: Optional[str] = str(dot_state["provider"])
+        elif is_exclusive_admin_sku(row["sku_key"]):
+            fulfillment_provider = self._exclusive_fulfillment_provider() if row["status"] == "unused" else "canboso"
+        else:
+            fulfillment_provider = None
+        dot_stage = str(dot_state.get("stage") or "").strip() or None
         return {
             "code": row["code"],
             "sku_key": row["sku_key"],
@@ -3008,6 +4813,9 @@ class Service:
             "upstream_refund_usd": row.get("upstream_refund_usd"),
             "upstream_refund_note": row.get("upstream_refund_note"),
             "warranty_status": warranty_status,
+            "fulfillment_provider": fulfillment_provider,
+            "dot_stage": dot_stage,
+            "dot_timeout_alerted_at": dot_state.get("timeout_alerted_at") or None,
             "last_error_code": row.get("last_error_code"),
             "last_error_message": row.get("last_error_message"),
             "is_overdue_24h": bool(elapsed is not None and elapsed > 24 * 60 and row["status"] == "waiting_fulfillment"),
@@ -3049,6 +4857,7 @@ class Service:
             "idempotency_key": row.get("idempotency_key"),
             "delivery": json.loads(row["delivery_json"]) if row.get("delivery_json") else None,
             "warranty": warranty,
+            "dot_fulfillment": self._serialize_admin_dot_fulfillment(parse_dot_state(row.get("dot_fulfillment_json"))),
             "audit_events": self.ledger.audit(row["code"]),
         })
         return result

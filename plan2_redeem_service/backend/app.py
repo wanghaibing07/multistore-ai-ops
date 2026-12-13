@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import csv
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import hmac
 import io
 import json
 import logging
@@ -32,6 +33,7 @@ from .agiso import (
 )
 from .config import Settings
 from .db import Ledger
+from .dot_fulfillment import parse_dot_state
 from .gateways import CanbosoClient, Channel16688Client, DryRun16688, DryRunCanboso, UpstreamError, UpstreamTimeout
 from .models import (
     AgisoOrderRetryRequest,
@@ -40,9 +42,14 @@ from .models import (
     AgisoSkuMappingRequest,
     AgisoSyncOrdersRequest,
     BatchRequest,
+    BuyerRecheckRequest,
     Channel16688ReclaimCodesRequest,
     Channel16688RestockRequest,
+    DotDispatchRequest,
+    DotManualUpdateRequest,
+    DotWebhookRequest,
     ExclusiveActivatedRequest,
+    ExclusiveSettingsPatchRequest,
     IssueRequest,
     RedeemRequest,
     ResetUnusedRequest,
@@ -65,6 +72,7 @@ from .service import (
     Mailer,
     SKUS,
     Service,
+    normalize_public_code,
 )
 
 
@@ -141,6 +149,20 @@ def status_for(code: str) -> int:
         "SMTP_NOT_CONFIGURED": 503,
         "SMTP_ERROR": 503,
         "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED": 503,
+        "DOT_NOT_CONFIGURED": 503,
+        "DOT_WEBHOOK_NOT_CONFIGURED": 503,
+        "DOT_IMAP_NOT_CONFIGURED": 503,
+        "DOT_ALREADY_DISPATCHED": 409,
+        "DOT_INVALID_PAYLOAD": 400,
+        "DOT_NOT_APPLICABLE": 409,
+        "NON_GOOGLE_EMAIL_NOT_SUPPORTED": 400,
+        "DOT_CONFIG_INCOMPLETE": 400,
+        "DOT_CONFLICT_EXISTING_UPSTREAM": 409,
+        "RECHECK_CONFIRM_REQUIRED": 400,
+        "RECHECK_NOT_AVAILABLE": 409,
+        "RECHECK_LIMIT_REACHED": 409,
+        "RECHECK_COOLDOWN": 429,
+        "SERVICE_TEMPORARILY_UNAVAILABLE": 503,
     }.get(code, 503)
 
 
@@ -151,6 +173,8 @@ def create_app(
     mailer: Optional[Mailer] = None,
     agiso: Any = None,
     tg_forwarder: Any = None,
+    imap_client: Any = None,
+    dot_status_client: Any = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     settings.prepare()
@@ -179,7 +203,17 @@ def create_app(
         )
     )
     mailer = mailer or Mailer(settings)
-    service = Service(ledger, settings, canboso, channel, mailer, agiso=agiso, tg_forwarder=tg_forwarder)
+    service = Service(
+        ledger,
+        settings,
+        canboso,
+        channel,
+        mailer,
+        agiso=agiso,
+        tg_forwarder=tg_forwarder,
+        imap_client=imap_client,
+        dot_status_client=dot_status_client,
+    )
 
     async def run_poll_sweep() -> dict[str, int | bool]:
         try:
@@ -192,37 +226,53 @@ def create_app(
         polled = 0
         stopped_reason = ""
         consecutive_timeouts = 0
+        canboso_paused = False
+        canboso_polled = 0
         cooldown_fn = getattr(canboso, "cooldown_remaining", None)
         order_delay = max(0.0, float(settings.poll_order_delay_seconds))
-        for idx, row in enumerate(rows):
+        for row in rows:
+            is_dot = parse_dot_state(row.get("dot_fulfillment_json")).get("provider") == "dot_email"
+            if is_dot:
+                try:
+                    await asyncio.to_thread(service.poll, row["code"])
+                    polled += 1
+                except Exception as exc:
+                    logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
+                    service.alert(row["code"], "UPSTREAM_ERROR")
+                continue
+            if canboso_paused:
+                continue
             if callable(cooldown_fn):
                 remaining = float(cooldown_fn("orders") or 0.0)
                 if remaining > 0:
                     stopped_reason = "cooldown"
+                    canboso_paused = True
                     logger.warning(
                         "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
                         remaining,
                         polled,
                         len(rows),
                     )
-                    break
-            if idx > 0 and order_delay > 0:
+                    continue
+            if canboso_polled > 0 and order_delay > 0:
                 await asyncio.sleep(order_delay)
                 if callable(cooldown_fn):
                     remaining = float(cooldown_fn("orders") or 0.0)
                     if remaining > 0:
                         stopped_reason = "cooldown"
+                        canboso_paused = True
                         logger.warning(
                             "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
                             remaining,
                             polled,
                             len(rows),
                         )
-                        break
+                        continue
             timeouts_before = int(getattr(canboso, "timeout_count", 0) or 0)
             try:
                 await asyncio.to_thread(service.poll, row["code"])
                 polled += 1
+                canboso_polled += 1
             except Exception as exc:
                 logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
                 service.alert(row["code"], "UPSTREAM_ERROR")
@@ -231,13 +281,14 @@ def create_app(
                 consecutive_timeouts += 1
                 if consecutive_timeouts >= 2:
                     stopped_reason = "timeout"
+                    canboso_paused = True
                     logger.warning(
                         "background poll aborted after %s consecutive canboso timeouts processed=%s/%s",
                         consecutive_timeouts,
                         polled,
                         len(rows),
                     )
-                    break
+                    continue
             else:
                 consecutive_timeouts = 0
         return {"total": len(rows), "polled": polled, "aborted": bool(stopped_reason)}
@@ -310,9 +361,41 @@ def create_app(
                 logger.warning("background low-balance recovery failed error=%s", type(exc).__name__)
             await asyncio.sleep(max(15, settings.low_balance_recovery_interval_seconds))
 
+    async def run_dot_reply_sweep() -> dict[str, Any]:
+        active_rows = [
+            row
+            for row in ledger.list_active_dot_waiting_codes(include_recent_manual_review_days=7)
+            if parse_dot_state(row.get("dot_fulfillment_json")).get("provider") == "dot_email"
+        ]
+        if not active_rows:
+            return {"active": 0, "synced": False, "updated_codes": [], "timeout_alerted": []}
+        updated_codes: list[str] = []
+        synced = False
+        if service._dot_imap_enabled() and getattr(service.imap_client, "is_configured", False):
+            sync_result, sync_err = await asyncio.to_thread(service.sync_dot_replies)
+            if not sync_err:
+                synced = True
+                updated_codes = list(sync_result.get("updated_codes") or [])
+        timeout_alerted = await asyncio.to_thread(service.check_dot_reply_timeouts)
+        return {
+            "active": len(active_rows),
+            "synced": synced,
+            "updated_codes": updated_codes,
+            "timeout_alerted": timeout_alerted,
+        }
+
+    async def dot_reply_poller() -> None:
+        await asyncio.sleep(5)
+        while True:
+            try:
+                await run_dot_reply_sweep()
+            except Exception as exc:
+                logger.warning("background dot reply sweep failed error=%s", type(exc).__name__)
+            await asyncio.sleep(max(10, int(settings.dot_imap_poll_interval_seconds or 30)))
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        tasks = [asyncio.create_task(poller())]
+        tasks = [asyncio.create_task(poller()), asyncio.create_task(dot_reply_poller())]
         if settings.low_balance_auto_recovery_enabled:
             tasks.append(asyncio.create_task(low_balance_recovery_poller()))
         if settings.agiso_poll_enabled:
@@ -332,6 +415,9 @@ def create_app(
     app.state.settings, app.state.ledger, app.state.service, app.state.mailer, app.state.agiso = settings, ledger, service, mailer, agiso
     app.state.tg_forwarder = service.tg_forwarder
     app.state.run_poll_sweep = run_poll_sweep
+    app.state.run_dot_reply_sweep = run_dot_reply_sweep
+    app.state.imap_client = service.imap_client
+    app.state.dot_status_client = service.dot_status_client
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(_, exc: HTTPException) -> JSONResponse:
@@ -340,7 +426,10 @@ def create_app(
         return JSONResponse(status_code=exc.status_code, content={"error_code": "HTTP_ERROR", "message": str(exc.detail)})
 
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(_, exc: RequestValidationError) -> JSONResponse:
+    async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path.startswith("/api/v1/public/"):
+            return error("INVALID_INPUT", "提交的信息格式有误，请核对邮箱和必填项后重试", 422)
+
         def _sanitize(obj: Any) -> Any:
             if isinstance(obj, float) and not math.isfinite(obj):
                 return str(obj)
@@ -497,15 +586,23 @@ def create_app(
 
     @app.get("/api/v1/public/codes/{code}")
     def public_code(code: str, svc: Service = Depends(get_service)) -> Any:
-        row = ledger.get_code(code)
+        clean_code = normalize_public_code(code)
+        row = ledger.get_code(clean_code)
         return svc.public_row(row) if row else error("CODE_NOT_FOUND", "没找到这个兑换码，请核对后重试", 404)
 
     @app.post("/api/v1/public/codes/{code}/redeem")
     def public_redeem(code: str, body: RedeemRequest, svc: Service = Depends(get_service)) -> Any:
+        clean_code = normalize_public_code(code)
         result, err_code = svc.redeem(
-            code, body.buyer_email, body.buyer_email_confirm, body.preflight_confirmed,
+            clean_code, body.buyer_email, body.buyer_email_confirm, body.preflight_confirmed,
         )
         if err_code:
+            if err_code in {"DOT_NOT_CONFIGURED", "SMTP_NOT_CONFIGURED", "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED"}:
+                return error(
+                    "SERVICE_TEMPORARILY_UNAVAILABLE",
+                    "当前服务配置正在同步，请稍后重试或联系客服",
+                    503,
+                )
             messages = {
                 "CODE_NOT_FOUND": "没找到这个兑换码，请核对后重试",
                 "CODE_REVOKED": "这个兑换码已作废，有问题请联系客服",
@@ -515,31 +612,77 @@ def create_app(
                 "CHANNEL16688_STOCK_IMPORT_PENDING": "这个兑换码还在核对入库结果，请联系客服",
                 "INVALID_EMAIL": "请填正确的邮箱地址",
                 "EMAIL_MISMATCH": "两次填的邮箱不一样，请核对后再提交",
+                "NON_GOOGLE_EMAIL_NOT_SUPPORTED": "独享整车管理员必须是 Google 邮箱（例如 @gmail.com），暂不支持 QQ / 163 / Outlook 等普通邮箱，请换用你的 Google 邮箱",
                 "PREFLIGHT_REQUIRED": "请先勾选上面的确认项再提交",
                 "WARRANTY_SAME_AS_STORE_EMAIL": "请填写你自己的常用管理员 Gmail，不要填店铺会员邮箱",
-                "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED": "店铺会员邮箱暂未配置完成，请稍后重试或联系客服",
             }
             return error(err_code, messages.get(err_code, "现在暂时处理不了，请稍后再试或联系客服"), status_for(err_code))
         return result
 
     @app.post("/api/v1/public/codes/{code}/refresh")
     def public_refresh(code: str, svc: Service = Depends(get_service)) -> Any:
-        row = ledger.get_code(code)
+        clean_code = normalize_public_code(code)
+        row = ledger.get_code(clean_code)
         if not row:
             return error("CODE_NOT_FOUND", "没找到这个兑换码，请核对后重试", 404)
         if (
             row["status"] == "needs_manual_review"
             and row.get("last_error_code") == "LOW_BALANCE"
             and svc.settings.low_balance_auto_recovery_enabled
+            and parse_dot_state(row.get("dot_fulfillment_json")).get("provider") != "dot_email"
         ):
-            cooldown = svc.try_recover_low_balance_on_public_refresh(code=code)
-            refreshed = ledger.get_code(code)
+            cooldown = svc.try_recover_low_balance_on_public_refresh(code=clean_code)
+            refreshed = ledger.get_code(clean_code)
             result = svc.public_row(refreshed or row)
             result["cooldown_seconds"] = cooldown
             return result
+        if row["status"] == "needs_manual_review":
+            dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+            if dot_state.get("provider") == "dot_email":
+                ts_raw = row.get("updated_at") or row.get("submitted_at")
+                is_recent = True
+                if ts_raw:
+                    try:
+                        is_recent = datetime.fromisoformat(str(ts_raw)) >= (
+                            datetime.now(timezone.utc).astimezone() - timedelta(days=7)
+                        )
+                    except ValueError:
+                        is_recent = True
+                if is_recent:
+                    sync_cd = 0
+                    try:
+                        _, sync_cd = svc.try_sync_dot_replies_on_public_refresh()
+                    except Exception as exc:
+                        logger.warning(
+                            "public refresh dot manual review sync failed code=%s error=%s",
+                            clean_code,
+                            type(exc).__name__,
+                        )
+                    row = ledger.get_code(clean_code) or row
+                    result = svc.public_row(row)
+                    if row["status"] == "completed":
+                        result["cooldown_seconds"] = 0
+                    else:
+                        result["cooldown_seconds"] = max(sync_cd, svc.public_dot_sync_cooldown_remaining())
+                    return result
+            return svc.public_row(row)
         if row["status"] != "waiting_fulfillment":
             return svc.public_row(row)
-        cooldown_fn = getattr(svc.canboso, "cooldown_remaining", None)
+        dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+        is_dot_order = dot_state.get("provider") == "dot_email"
+        dot_sync_cd = 0
+        if is_dot_order:
+            try:
+                _, dot_sync_cd = svc.try_sync_dot_replies_on_public_refresh()
+            except Exception as exc:
+                logger.warning("public refresh dot reply sync failed code=%s error=%s", clean_code, type(exc).__name__)
+            row = ledger.get_code(clean_code) or row
+            if row["status"] != "waiting_fulfillment":
+                result = svc.public_row(row)
+                result["cooldown_seconds"] = 0
+                return result
+        uses_canboso = not is_dot_order
+        cooldown_fn = getattr(svc.canboso, "cooldown_remaining", None) if uses_canboso else None
         if callable(cooldown_fn):
             upstream_cooldown = float(cooldown_fn("orders") or 0.0)
             if upstream_cooldown > 0:
@@ -547,22 +690,67 @@ def create_app(
                 result["cooldown_seconds"] = min(300, max(1, int(math.ceil(upstream_cooldown))))
                 return result
         if row.get("last_polled_at"):
-            from datetime import datetime, timezone
             try:
                 elapsed = (datetime.now(timezone.utc).astimezone() - datetime.fromisoformat(row["last_polled_at"])).total_seconds()
                 if elapsed < 15:
                     result = svc.public_row(row)
-                    result["cooldown_seconds"] = int(15 - elapsed)
+                    result["cooldown_seconds"] = max(dot_sync_cd, int(15 - elapsed))
                     return result
             except ValueError:
                 pass
-        result = svc.poll(code)
+        result = svc.poll(clean_code)
+        if is_dot_order:
+            if result.get("status") != "waiting_fulfillment":
+                result["cooldown_seconds"] = 0
+            else:
+                result["cooldown_seconds"] = max(dot_sync_cd, svc.public_dot_sync_cooldown_remaining(), 15)
+            return result
         post_cooldown = float(cooldown_fn("orders") or 0.0) if callable(cooldown_fn) else 0.0
         result["cooldown_seconds"] = min(300, max(1, int(math.ceil(post_cooldown)))) if post_cooldown > 0 else 0
         return result
 
+    @app.post("/api/v1/public/codes/{code}/recheck")
+    async def public_recheck(
+        code: str,
+        body: BuyerRecheckRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        clean_code = normalize_public_code(code)
+        result, err_code = await asyncio.to_thread(
+            svc.buyer_recheck_dot_order,
+            clean_code,
+            confirmed=body.confirmed,
+            note=body.note,
+        )
+        if err_code:
+            if err_code == "RECHECK_COOLDOWN":
+                retry_after = max(1, int(result.get("retry_after_seconds") or 60))
+                minutes = max(1, int(math.ceil(retry_after / 60.0)))
+                return JSONResponse(
+                    status_code=status_for(err_code),
+                    content={
+                        "error_code": err_code,
+                        "message": f"刚才已经发起过一次重新核对，请约 {minutes} 分钟后再试",
+                        "retry_after_seconds": retry_after,
+                    },
+                )
+            messages = {
+                "CODE_NOT_FOUND": "没找到这个兑换码，请核对后重试",
+                "RECHECK_CONFIRM_REQUIRED": "请先勾选确认你已完成整改，再发起重新核对",
+                "RECHECK_NOT_AVAILABLE": "当前订单状态暂不支持自助重新核对，请刷新页面或联系客服",
+                "RECHECK_LIMIT_REACHED": "自助重新核对次数已达上限，请联系客服人工协助处理",
+                "SERVICE_TEMPORARILY_UNAVAILABLE": "当前服务暂时繁忙，请稍后重试或联系客服",
+            }
+            return error(
+                err_code,
+                messages.get(err_code, "暂时无法发起重新核对，请稍后再试或联系客服"),
+                status_for(err_code),
+            )
+        return result
+
     @app.post("/api/v1/public/codes/{code}/warranty")
     async def public_warranty(code: str, request: Request, svc: Service = Depends(get_service)) -> Any:
+        clean_code = normalize_public_code(code)
         content_type_header = (request.headers.get("content-type") or "").lower()
         content: Optional[bytes] = None
         upload_content_type = ""
@@ -609,7 +797,7 @@ def create_app(
             return error("NOTE_TOO_LONG", "备注最多写 300 字", 422)
         result, err_code = await asyncio.to_thread(
             svc.warranty,
-            code,
+            clean_code,
             admin_email,
             admin_email_confirm,
             note,
@@ -622,6 +810,7 @@ def create_app(
                 "WARRANTY_LOCKED": "主邮箱已完成系统登记，不能再修改了，如有变化请联系客服",
                 "INVALID_EMAIL": "请填正确的邮箱地址",
                 "EMAIL_MISMATCH": "两次填的邮箱不一样，请核对后再提交",
+                "NON_GOOGLE_EMAIL_NOT_SUPPORTED": "独享整车管理员必须是 Google 邮箱（例如 @gmail.com），暂不支持 QQ / 163 / Outlook 等普通邮箱，请换用你的 Google 邮箱",
                 "WARRANTY_SAME_AS_STORE_EMAIL": "这里请填你自己的常用邮箱（家庭组组长邮箱），不要填我们发给你的商店会员邮箱",
                 "INVALID_SCREENSHOT_TYPE": "截图只支持 JPG、PNG 或 WEBP 格式",
                 "SCREENSHOT_TOO_LARGE": "截图太大了，请传 5MB 以内的图片",
@@ -1264,6 +1453,152 @@ def create_app(
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="plan2-reconciliation.csv"'},
         )
+
+    @app.post("/api/v1/webhooks/dot")
+    async def dot_webhook(
+        body: DotWebhookRequest,
+        x_dot_token: Optional[str] = Header(default=None, alias="X-Dot-Token"),
+        authorization: Optional[str] = Header(default=None),
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        expected = (settings.dot_webhook_token or "").strip()
+        if not expected:
+            return error("DOT_WEBHOOK_NOT_CONFIGURED", "Dot Webhook 密钥未配置", 503)
+        provided = (x_dot_token or "").strip()
+        if not provided and authorization:
+            auth_value = authorization.strip()
+            if auth_value.lower().startswith("bearer "):
+                provided = auth_value[7:].strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            return error("UNAUTHORIZED", "Webhook 鉴权失败", 401)
+        result, err_code = await asyncio.to_thread(
+            svc.apply_dot_update,
+            body.code.strip().upper(),
+            body.status,
+            source="webhook",
+            upstream_order_code=body.upstream_order_code,
+            cost_usd=body.cost_usd,
+            pm_sent=body.pm_sent,
+            note=body.note,
+            buyer_hint=body.buyer_hint,
+            error_code=body.error_code,
+            event_id=body.event_id,
+            poll_now=True,
+            actor="webhook",
+        )
+        if err_code:
+            messages = {
+                "CODE_NOT_FOUND": "没找到这个兑换码",
+                "DOT_NOT_APPLICABLE": "该兑换码不支持 Dot 履约状态更新",
+                "DOT_INVALID_PAYLOAD": "Dot 状态回调参数不合法",
+                "DOT_CONFLICT_EXISTING_UPSTREAM": "该订单已关联现有上游履约单，拒绝覆写或跨通道更新",
+            }
+            return error(err_code, messages.get(err_code, "处理 Dot 回调失败"), status_for(err_code))
+        return {
+            "ok": bool(result.get("ok", True)),
+            "code": result.get("code", body.code.strip().upper()),
+            "status": result.get("status"),
+            "dot_stage": result.get("dot_stage"),
+            "duplicate": bool(result.get("duplicate", False)),
+            "ignored": bool(result.get("ignored", False)),
+            "upstream_polled": bool(result.get("upstream_polled", False)),
+        }
+
+    @app.get("/api/v1/admin/settings/exclusive", dependencies=[Depends(require_admin)])
+    def admin_get_exclusive_settings(svc: Service = Depends(get_service)) -> dict[str, Any]:
+        return svc.get_exclusive_settings()
+
+    @app.patch("/api/v1/admin/settings/exclusive", dependencies=[Depends(require_admin)])
+    def admin_patch_exclusive_settings(
+        body: ExclusiveSettingsPatchRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        updates = {field: getattr(body, field) for field in body.model_fields_set}
+        result, err_code = svc.update_exclusive_settings(updates)
+        if err_code:
+            messages = {
+                "INVALID_EMAIL": "邮箱格式不正确，请核对后重试",
+                "DOT_INVALID_PAYLOAD": "独享履约配置参数不合法，请核对后重试",
+                "DOT_CONFIG_INCOMPLETE": str(result.get("message") or "切换或保持 Dot 模式前请先补齐必填配置"),
+            }
+            return error(err_code, messages.get(err_code, "更新独享履约配置失败"), status_for(err_code))
+        return result
+
+    @app.post("/api/v1/admin/dot/sync-replies", dependencies=[Depends(require_admin)])
+    async def admin_dot_sync_replies(svc: Service = Depends(get_service)) -> Any:
+        result, err_code = await asyncio.to_thread(svc.sync_dot_replies)
+        if err_code:
+            messages = {
+                "DOT_IMAP_NOT_CONFIGURED": "IMAP 收信参数未配置完成，请先在服务端 .env 中配置 IMAP/QQ 邮箱授权码",
+            }
+            return error(err_code, messages.get(err_code, "同步 Dot 回信失败"), status_for(err_code))
+        return result
+
+    @app.post("/api/v1/admin/dot/test-email", dependencies=[Depends(require_admin)])
+    async def admin_dot_test_email(svc: Service = Depends(get_service)) -> Any:
+        result, err_code = await asyncio.to_thread(svc.send_dot_test_email)
+        if err_code:
+            messages = {
+                "DOT_NOT_CONFIGURED": "Dot 触发派单邮箱未配置",
+                "SMTP_NOT_CONFIGURED": "SMTP 发信服务未配置完成",
+                "SMTP_ERROR": "发送 Dot 测试邮件失败，请检查 SMTP 配置与网络",
+            }
+            return error(err_code, messages.get(err_code, "发送 Dot 测试邮件失败"), status_for(err_code))
+        return result
+
+    @app.post("/api/v1/admin/codes/{code}/dot-dispatch", dependencies=[Depends(require_admin)])
+    async def admin_dot_dispatch(
+        code: str,
+        body: Optional[DotDispatchRequest] = None,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        result, err_code = await asyncio.to_thread(
+            svc.admin_dot_dispatch,
+            code,
+            force=bool(body.force if body else False),
+        )
+        if err_code:
+            messages = {
+                "CODE_NOT_FOUND": "没找到这个兑换码",
+                "DOT_NOT_APPLICABLE": "当前订单类型或状态不支持 Dot 派单",
+                "DOT_CONFLICT_EXISTING_UPSTREAM": "该订单已有有效非 Dot 上游单号，为防重复扣费已拦截 Dot 派单",
+                "INVALID_EMAIL": "该订单缺少有效的买家管理员邮箱，无法派单",
+                "DOT_ALREADY_DISPATCHED": "该订单已派单，如需重新发送请勾选强制重发（force=true）",
+                "EXCLUSIVE_INVITE_EMAIL_NOT_CONFIGURED": "店铺会员邮箱未配置完成",
+                "DOT_NOT_CONFIGURED": "Dot 触发派单邮箱未配置",
+                "SMTP_NOT_CONFIGURED": "SMTP 发信服务未配置完成",
+                "SMTP_ERROR": "发送 Dot 派单邮件失败，请稍后重试",
+            }
+            return error(err_code, messages.get(err_code, "执行 Dot 派单失败"), status_for(err_code))
+        return result
+
+    @app.post("/api/v1/admin/codes/{code}/dot-update", dependencies=[Depends(require_admin)])
+    async def admin_dot_update(
+        code: str,
+        body: DotManualUpdateRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        result, err_code = await asyncio.to_thread(
+            svc.admin_dot_update,
+            code,
+            status=body.status,
+            upstream_order_code=body.upstream_order_code,
+            cost_usd=body.cost_usd,
+            pm_sent=body.pm_sent,
+            note=body.note,
+            buyer_hint=body.buyer_hint,
+            error_code=body.error_code,
+            poll_now=body.poll_now,
+        )
+        if err_code:
+            messages = {
+                "CODE_NOT_FOUND": "没找到这个兑换码",
+                "DOT_NOT_APPLICABLE": "该订单不支持 Dot 手动状态更新",
+                "DOT_INVALID_PAYLOAD": "状态参数不合法，请核对后重试",
+                "DOT_CONFLICT_EXISTING_UPSTREAM": "该订单已存在非 Dot 上游记录，请勿通过 Dot 状态更新覆盖",
+            }
+            return error(err_code, messages.get(err_code, "手动更新 Dot 状态失败"), status_for(err_code))
+        return result
 
     async def api_fallback(request: Request, path: str = "") -> Response:
         allowed_methods: set[str] = set()

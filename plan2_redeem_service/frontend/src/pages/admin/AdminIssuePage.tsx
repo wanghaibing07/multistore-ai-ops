@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import { ApiError, batchAdminCodes, issueAdminCode } from "../../api/client";
+import { ApiError, batchAdminCodes, issueAdminCode } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { CopyButton } from "../../components/CopyButton";
 import { useToast } from "../../components/ToastProvider";
@@ -16,7 +16,7 @@ import {
   getSkuShortLabel,
   isExclusiveUltraSku,
 } from "../../utils/format";
-import { getSkuProfile } from "../../utils/skuProfiles";
+import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 
 interface AdminIssuePageProps {
   token: string;
@@ -38,7 +38,7 @@ const ISSUE_ALLOWED_SKU_KEYS = new Set<SkuKey>([
 ]);
 
 function getSkuIssueHint(skuKey: SkuKey): string {
-  return getSkuProfile(skuKey).adminIssueHint;
+  return getAdminSkuMeta(skuKey).adminIssueHint;
 }
 
 export function AdminIssuePage({
