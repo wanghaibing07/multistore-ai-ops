@@ -353,6 +353,9 @@ def build_dot_dispatch_email(
     clean_prev_err = _sanitize_single_line(previous_error_code).upper()
     clean_existing_upstream = _sanitize_single_line(existing_upstream_order_code)
     clean_recheck_note = _sanitize_single_line(recheck_note)[:200]
+    clean_max_cost = float(max_cost_usd or 0.0)
+    unlimited_cost = not math.isfinite(clean_max_cost) or clean_max_cost <= 0.0
+    max_cost_display = "UNLIMITED" if unlimited_cost else f"{clean_max_cost:.2f}"
     domain = _extract_domain(from_domain)
     message_id = f"<plan2-dot-{clean_code.lower()}-{seq}-{secrets.token_hex(6)}@{domain}>"
     if clean_action == "RECHECK_ONLY":
@@ -373,7 +376,7 @@ def build_dot_dispatch_email(
         f"SKU_KEY: {clean_sku}",
         f"BUYER_ADMIN_GMAIL: {clean_buyer}",
         f"STORE_INVITE_EMAIL: {clean_store}",
-        f"MAX_COST_USD: {float(max_cost_usd):.2f}",
+        f"MAX_COST_USD: {max_cost_display}",
         f"DISPATCH_SEQ: {seq}",
         f"EXISTING_UPSTREAM_ORDER_CODE: {clean_existing_upstream or 'NONE'}",
     ]
@@ -390,6 +393,12 @@ def build_dot_dispatch_email(
             "1. 若 EXISTING_UPSTREAM_ORDER_CODE 非 NONE，或已存在该 REDEEM_CODE / IDEMPOTENCY_KEY 的有效上游订单，"
             "严禁新建订单或二次扣费，只能核查家庭组邀请/付款资料并重发私信或回报最新状态。\n"
             "2. 若查不到任何历史下单记录，严禁擅自重新下单，请直接回传 status=failed 并在 note 中说明交由商家人工核查。\n\n"
+        )
+    elif unlimited_cost:
+        lead = (
+            "你好，请按下方任务块为独享整车管理员订单执行自动下单并私信上游履约。\n"
+            "安全要求：下单前必须先按 REDEEM_CODE 与 IDEMPOTENCY_KEY 检查是否已下单（严禁重复下单）；"
+            "本单不设成本上限（MAX_COST_USD=UNLIMITED），仍须按既定套餐优先级下单，严禁自动升档。\n\n"
         )
     else:
         lead = (

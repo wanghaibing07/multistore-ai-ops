@@ -123,8 +123,8 @@ export function AdminSettingsPage({
     const draft = drafts[skuKey];
     if (!draft) return;
     const parsedCost = Number(draft.maxCost);
-    if (!Number.isFinite(parsedCost) || parsedCost <= 0) {
-      pushToast("单笔最高进价必须是大于 0 的数字", "error");
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      pushToast("单笔最高进价必须是大于等于 0 的数字（0 表示无上限）", "error");
       return;
     }
 
@@ -389,13 +389,13 @@ export function AdminSettingsPage({
               <div className="field-group">
                 <label className="field-label" htmlFor={`cost-${sku.sku_key}`}>
                   <span>单笔最高进价（USD）</span>
-                  <span className="field-hint">超过自动暂停下单，防上游突然涨价亏钱</span>
+                  <span className="field-hint">填 0 表示不设成本上限；大于 0 时超过自动暂停下单</span>
                 </label>
                 <input
                   id={`cost-${sku.sku_key}`}
                   type="number"
                   step="0.01"
-                  min="0.01"
+                  min="0"
                   className="input"
                   value={draft.maxCost}
                   onChange={(event) =>

@@ -305,7 +305,10 @@ export function AdminOverviewPage({
                   </span>
                 </div>
                 <span className="ops-price-cap">
-                  最高进价上限 <strong className="mono tabular">{formatUsd(sku.max_cost_usd)}</strong>
+                  最高进价上限{" "}
+                  <strong className="mono tabular">
+                    {sku.max_cost_usd > 0 ? formatUsd(sku.max_cost_usd) : "无上限"}
+                  </strong>
                 </span>
               </div>
 

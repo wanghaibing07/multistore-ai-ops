@@ -2592,3 +2592,59 @@ def test_p1_5_buyer_recheck_meta_returns_zero_for_disallowed_error_even_with_coo
     assert fulfillment["buyer_recheck_eligible"] is False
     assert fulfillment["buyer_recheck_remaining"] == 0
     assert fulfillment["buyer_recheck_cooldown_seconds"] == 0
+
+
+def test_unlimited_max_cost_usd_sku_patch_preflight_and_dot_email(tmp_path):
+    settings = _make_settings(tmp_path)
+    canboso = DryRunCanboso()
+    imap = DryRunImapMailClient(configured=True)
+    app = create_app(settings=settings, canboso=canboso, channel=DryRun16688(), imap_client=imap)
+    c = TestClient(app)
+
+    bad_neg = c.patch(
+        "/api/v1/admin/settings/skus/ultra_exclusive_admin",
+        headers=ADMIN,
+        json={"max_cost_usd": -1},
+    )
+    assert bad_neg.status_code == 422
+
+    ok_zero = c.patch(
+        "/api/v1/admin/settings/skus/ultra_exclusive_admin",
+        headers=ADMIN,
+        json={"max_cost_usd": 0},
+    )
+    assert ok_zero.status_code == 200, ok_zero.text
+    sku_status = ok_zero.json()
+    assert sku_status["max_cost_usd"] == 0.0
+    assert sku_status["price_exceeded"] is False
+
+    # Upstream preflight allows arbitrary positive price when max_cost_usd == 0
+    sku_row = app.state.ledger.get_sku("ultra_exclusive_admin")
+    assert sku_row is not None
+    orig_list_products = canboso.list_products
+    canboso.list_products = lambda: {
+        "products": [
+            {
+                "productId": sku_row["product_id"],
+                "price": {"amount": 199.99},
+                "availability": {"available": 5},
+            }
+        ]
+    }
+    try:
+        canboso.balance = 500.0
+        ok, reason, price = app.state.service.upstream_preflight(sku_row)
+        assert ok is True and reason == "OK" and price == pytest.approx(199.99)
+        status_high = app.state.service.sku_status("ultra_exclusive_admin")
+        assert status_high["price_exceeded"] is False
+    finally:
+        canboso.list_products = orig_list_products
+
+    # Dispatching Dot email emits MAX_COST_USD: UNLIMITED without numeric ceiling text
+    code = _issue_exclusive(c)
+    r_redeem = _redeem_exclusive(c, code, "unlimited.buyer@gmail.com")
+    assert r_redeem.status_code == 200, r_redeem.text
+    sent_mail = app.state.mailer.sent[-1]
+    assert "MAX_COST_USD: UNLIMITED" in sent_mail["body"]
+    assert "且实时售价须 <= MAX_COST_USD" not in sent_mail["body"]
+    assert "严禁自动升档" in sent_mail["body"]

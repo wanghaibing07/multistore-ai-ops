@@ -2398,7 +2398,7 @@ class Service:
         if available == 0:
             return False, "UPSTREAM_OUT_OF_STOCK", 0, item
         price = float((item.get("price") or {}).get("amount", 0))
-        if price <= 0 or (not override and price > float(sku["max_cost_usd"])):
+        if price <= 0 or (not override and self._is_price_limit_exceeded(price, sku["max_cost_usd"])):
             return False, "PRICE_LIMIT_EXCEEDED", price, item
         balance_data = self.canboso.get_balance()
         balance = float(balance_data.get("balanceUsd", balance_data.get("balance", 0)))
@@ -3352,9 +3352,15 @@ class Service:
     @staticmethod
     def _preflight_error_message(reason: str, sku: dict[str, Any], cost: float) -> str:
         if reason == "PRICE_LIMIT_EXCEEDED":
-            if cost > 0:
-                return f"上游现价 ${cost:.2f} 超过最高进价上限 ${float(sku['max_cost_usd']):.2f}"
+            limit = float(sku.get("max_cost_usd") or 0.0)
+            if cost > 0 and limit > 0:
+                return f"上游现价 ${cost:.2f} 超过最高进价上限 ${limit:.2f}"
             return "上游商品价格异常，已暂停下单"
+
+    @staticmethod
+    def _is_price_limit_exceeded(price: float, max_cost_usd: Any) -> bool:
+        limit = float(max_cost_usd or 0.0)
+        return limit > 0 and price > limit
         if reason == "LOW_BALANCE":
             return f"Canboso 账户余额不足（需 ${cost:.2f}）"
         if reason == "UPSTREAM_OUT_OF_STOCK":
@@ -3779,7 +3785,7 @@ class Service:
                 except (TypeError, ValueError):
                     skipped_count += 1
                     continue
-                if not math.isfinite(price) or price <= 0 or price > float(sku["max_cost_usd"]):
+                if not math.isfinite(price) or price <= 0 or self._is_price_limit_exceeded(price, sku["max_cost_usd"]):
                     skipped_count += 1
                     continue
                 price_decimal = Decimal(str(price))
@@ -4938,7 +4944,7 @@ class Service:
             "max_cost_usd": s["max_cost_usd"],
             "available": available,
             "is_available": available != 0,
-            "price_exceeded": price is not None and price > s["max_cost_usd"],
+            "price_exceeded": price is not None and self._is_price_limit_exceeded(price, s["max_cost_usd"]),
             "unused_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused'", (sku_key,)),
             "unused_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused'", (sku_key,)),
             "unused_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused'", (sku_key,)),
@@ -6533,7 +6539,7 @@ class Service:
         available = (item.get("availability") or {}).get("available")
         meta["upstream_available"] = available
         meta["upstream_price_usd"] = price
-        if price <= 0 or price > float(sku["max_cost_usd"]):
+        if price <= 0 or self._is_price_limit_exceeded(price, sku["max_cost_usd"]):
             return 0, "price_limit_exceeded", meta
         if available is None:
             return None, None, meta

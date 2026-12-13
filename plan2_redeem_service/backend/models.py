@@ -71,7 +71,7 @@ class ExclusiveActivatedRequest(BaseModel):
 
 
 class SkuPatchRequest(BaseModel):
-    max_cost_usd: float = Field(gt=0, allow_inf_nan=False)
+    max_cost_usd: float = Field(ge=0, allow_inf_nan=False)
     goods_no: Optional[str] = None
 
 
