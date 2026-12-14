@@ -9,6 +9,7 @@ interface ConfirmDialogProps {
   confirmVariant?: "primary" | "danger";
   busy?: boolean;
   confirmDisabled?: boolean;
+  errorMessage?: string | null;
   onConfirm: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -22,6 +23,7 @@ export function ConfirmDialog({
   confirmVariant = "primary",
   busy = false,
   confirmDisabled = false,
+  errorMessage = null,
   onConfirm,
   onClose,
   children,
@@ -112,6 +114,13 @@ export function ConfirmDialog({
         </div>
 
         <div className="stack-sm">{children}</div>
+
+        {errorMessage && (
+          <div className="dialog-inline-error" role="alert">
+            <CastoriceIcon name="alert" size={16} style={{ flex: "0 0 auto" }} />
+            <span>{errorMessage}</span>
+          </div>
+        )}
 
         <div className="dialog-actions">
           <button

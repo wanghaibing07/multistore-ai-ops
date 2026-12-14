@@ -19,6 +19,7 @@ import type {
 } from "../../types/api";
 import {
   copyToClipboard,
+  downloadTextFile,
   formatDateTime,
   formatFen,
   formatSignedFen,
@@ -35,6 +36,7 @@ interface AgentOrdersSectionProps {
   agent: AgentAccount;
   catalog: AgentCatalogItem[];
   initialView: OrdersSubView;
+  initialViewVersion?: number;
   onUnauthorized: () => void;
   onBalanceChanged: (nextBalanceFen: number) => void;
 }
@@ -47,18 +49,57 @@ function buildRedeemUrl(code: string, explicitUrl?: string): string {
   return `/r/${encodeURIComponent(code)}`;
 }
 
+interface OrderCodeStats {
+  codeItems: AgentOrderCodeItem[];
+  unusedItems: AgentOrderCodeItem[];
+  unusedCount: number;
+  usedCount: number;
+  revokedCount: number;
+}
+
+function getOrderCodeStats(order: AgentOrderItem): OrderCodeStats {
+  const fallbackStatus =
+    order.status === "refunded" || order.status === "revoked" ? "revoked" : "unused";
+  const codeItems: AgentOrderCodeItem[] =
+    order.code_items && order.code_items.length > 0
+      ? order.code_items
+      : order.items && order.items.length > 0
+      ? order.items
+      : order.codes.map((code) => ({
+          code,
+          status: fallbackStatus,
+          redeem_url: buildRedeemUrl(code),
+        }));
+  const unusedItems = codeItems.filter((item) => item.status === "unused");
+  const revokedCount = codeItems.filter((item) => item.status === "revoked").length;
+  const usedCount = codeItems.filter(
+    (item) => item.status !== "unused" && item.status !== "revoked"
+  ).length;
+  const unusedCount =
+    codeItems.length > 0
+      ? unusedItems.length
+      : typeof order.unused_count === "number"
+      ? order.unused_count
+      : 0;
+  return { codeItems, unusedItems, unusedCount, usedCount, revokedCount };
+}
+
 function buildOrderDeliverySpeech(order: AgentOrderItem, aftersaleTip: string): string {
-  if (order.delivery_message && order.delivery_message.trim()) {
+  const { codeItems, unusedItems } = getOrderCodeStats(order);
+  if (unusedItems.length === 0) {
+    return "";
+  }
+  if (
+    order.delivery_message &&
+    order.delivery_message.trim() &&
+    unusedItems.length === codeItems.length
+  ) {
     return order.delivery_message.trim();
   }
   const title = order.sku_title || getSkuShortLabel(order.sku_key);
-  const codeItems = order.code_items ?? order.items ?? [];
-  const lines =
-    codeItems.length > 0
-      ? codeItems.map(
-          (item) => `兑换码：${item.code}\n提货链接：${buildRedeemUrl(item.code, item.redeem_url)}`
-        )
-      : order.codes.map((code) => `兑换码：${code}\n提货链接：${buildRedeemUrl(code)}`);
+  const lines = unusedItems.map(
+    (item) => `兑换码：${item.code}\n提货链接：${buildRedeemUrl(item.code, item.redeem_url)}`
+  );
   const parts = [
     `【${title}】自助提货信息：`,
     lines.join("\n\n"),
@@ -71,32 +112,22 @@ function buildOrderDeliverySpeech(order: AgentOrderItem, aftersaleTip: string): 
 }
 
 function buildOrderExportWithUrl(order: AgentOrderItem): string {
-  const codeItems = order.code_items ?? order.items ?? [];
-  if (codeItems.length > 0) {
-    return codeItems
-      .map((item) => `${item.code} ${buildRedeemUrl(item.code, item.redeem_url)}`)
-      .join("\n");
-  }
-  return order.codes.map((code) => `${code} ${buildRedeemUrl(code)}`).join("\n");
+  const { unusedItems } = getOrderCodeStats(order);
+  return unusedItems
+    .map((item) => `提货链接：${buildRedeemUrl(item.code, item.redeem_url)} | 兑换码：${item.code}`)
+    .join("\n");
 }
 
 function buildOrderExportCodeOnly(order: AgentOrderItem): string {
-  const codeItems = order.code_items ?? order.items ?? [];
-  if (codeItems.length > 0) {
-    return codeItems.map((item) => item.code).join("\n");
-  }
-  return order.codes.join("\n");
+  const { unusedItems } = getOrderCodeStats(order);
+  return unusedItems.map((item) => item.code).join("\n");
 }
 
-function getOrderUnusedCount(order: AgentOrderItem): number {
-  if (typeof order.unused_count === "number") {
-    return order.unused_count;
-  }
-  const codeItems = order.code_items ?? order.items ?? [];
-  if (codeItems.length > 0) {
-    return codeItems.filter((item) => item.status === "unused").length;
-  }
-  return 0;
+function buildOrderExportLdxp(order: AgentOrderItem): string {
+  const { unusedItems } = getOrderCodeStats(order);
+  return unusedItems
+    .map((item) => `${item.code} ${buildRedeemUrl(item.code, item.redeem_url)}`)
+    .join("\n");
 }
 
 function getOrderStatusMeta(status: string): {
@@ -125,6 +156,7 @@ export function AgentOrdersSection({
   agent,
   catalog,
   initialView,
+  initialViewVersion = 0,
   onUnauthorized,
   onBalanceChanged,
 }: AgentOrdersSectionProps) {
@@ -147,10 +179,11 @@ export function AgentOrdersSection({
   const [refundTarget, setRefundTarget] = useState<AgentOrderItem | null>(null);
   const [refundNote, setRefundNote] = useState("");
   const [refunding, setRefunding] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
 
   useEffect(() => {
     setSubView(initialView);
-  }, [initialView]);
+  }, [initialView, initialViewVersion]);
 
   const loadOrders = useCallback(async () => {
     setOrdersLoading(true);
@@ -212,6 +245,7 @@ export function AgentOrdersSection({
   const handleConfirmRefundUnused = async () => {
     if (!refundTarget) return;
     setRefunding(true);
+    setRefundError(null);
     try {
       const res = await refundAgentOrderUnused(
         token,
@@ -220,6 +254,7 @@ export function AgentOrdersSection({
       );
       setRefundTarget(null);
       setRefundNote("");
+      setRefundError(null);
       onBalanceChanged(res.balance_after_fen);
       pushToast(
         `已作废 ${res.refunded_codes.length} 张未核销兑换码，退回 ${formatFen(
@@ -233,14 +268,16 @@ export function AgentOrdersSection({
         onUnauthorized();
         return;
       }
-      pushToast(caught instanceof ApiError ? caught.message : "退回未用码失败", "error");
+      const message = caught instanceof ApiError ? caught.message : "退回未用码失败";
+      setRefundError(message);
+      pushToast(message, "error");
     } finally {
       setRefunding(false);
     }
   };
 
   const aftersaleTip = agent.custom_aftersales_tip ?? agent.custom_aftersale_hint ?? "";
-  const refundTargetUnusedCount = refundTarget ? getOrderUnusedCount(refundTarget) : 0;
+  const refundTargetUnusedCount = refundTarget ? getOrderCodeStats(refundTarget).unusedCount : 0;
   const refundTargetEstFen = refundTarget
     ? refundTargetUnusedCount * refundTarget.unit_price_fen
     : 0;
@@ -352,20 +389,12 @@ export function AgentOrdersSection({
                     const isExpanded = expandedOrderId === order.agent_order_id;
                     const qty = order.qty ?? order.quantity ?? order.codes.length;
                     const statusMeta = getOrderStatusMeta(order.status);
-                    const unusedCount = getOrderUnusedCount(order);
-                    const codeItems: AgentOrderCodeItem[] =
-                      order.code_items && order.code_items.length > 0
-                        ? order.code_items
-                        : order.items && order.items.length > 0
-                        ? order.items
-                        : order.codes.map((code) => ({
-                            code,
-                            status: "unused",
-                            redeem_url: buildRedeemUrl(code),
-                          }));
+                    const { codeItems, unusedCount, usedCount, revokedCount } =
+                      getOrderCodeStats(order);
                     const canSelfRefund =
                       Boolean(agent.allow_self_refund_unused) && unusedCount > 0;
                     const extNo = order.out_trade_no || order.external_order_id;
+                    const noUnusedTitle = "当前订单已无未核销有效码";
                     return (
                       <Fragment key={order.agent_order_id}>
                         <tr>
@@ -385,7 +414,9 @@ export function AgentOrdersSection({
                               <strong>{order.sku_title || getSkuShortLabel(order.sku_key)}</strong>
                               <span className="field-hint">
                                 {qty} 张 · 单价 {formatFen(order.unit_price_fen)}
-                                {unusedCount > 0 ? ` · 未兑换 ${unusedCount} 张` : ""}
+                              </span>
+                              <span className="field-hint">
+                                未用 {unusedCount} · 已核销 {usedCount} · 已退 {revokedCount}
                               </span>
                             </div>
                           </td>
@@ -421,14 +452,22 @@ export function AgentOrdersSection({
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
+                                disabled={unusedCount === 0}
+                                title={
+                                  unusedCount === 0
+                                    ? noUnusedTitle
+                                    : `仅复制 ${unusedCount} 张未核销有效码话术`
+                                }
                                 onClick={() =>
                                   void handleCopyText(
                                     buildOrderDeliverySpeech(order, aftersaleTip),
-                                    "已复制买家发货话术"
+                                    `已复制 ${unusedCount} 张未核销有效码话术`
                                   )
                                 }
                               >
-                                <span>复制话术</span>
+                                <span>
+                                  {unusedCount > 0 ? `复制话术 (${unusedCount})` : "无未用码"}
+                                </span>
                               </button>
                               {canSelfRefund && (
                                 <button
@@ -437,6 +476,7 @@ export function AgentOrdersSection({
                                   onClick={() => {
                                     setRefundTarget(order);
                                     setRefundNote("");
+                                    setRefundError(null);
                                   }}
                                 >
                                   <span>退未用码 ({unusedCount})</span>
@@ -450,24 +490,96 @@ export function AgentOrdersSection({
                             <td colSpan={6}>
                               <div className="stack-sm" style={{ padding: "8px 4px" }}>
                                 <div className="row-between">
-                                  <strong>本单兑换码实时状态（共 {codeItems.length} 张）</strong>
+                                  <div className="stack-xs">
+                                    <strong>
+                                      本单兑换码实时状态（共 {codeItems.length} 张 · 未用{" "}
+                                      {unusedCount} · 已核销 {usedCount} · 已退 {revokedCount}）
+                                    </strong>
+                                    <span className="field-hint">
+                                      {unusedCount === 0
+                                        ? "当前订单已无未核销有效码，批量复制与 TXT 导出已禁用（防止误发已用/已退卡密）。"
+                                        : unusedCount < codeItems.length
+                                        ? `所有批量复制与 TXT 导出默认仅包含 ${unusedCount} 张未核销有效码，已自动过滤已核销/已退卡密。`
+                                        : `批量复制与 TXT 导出将包含全部 ${unusedCount} 张未核销有效码。`}
+                                    </span>
+                                  </div>
                                   <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                                    <CopyButton
-                                      text={buildOrderDeliverySpeech(order, aftersaleTip)}
-                                      label="复制发货话术"
-                                      variant="primary"
-                                      toastMessage="已复制完整发货话术"
-                                    />
-                                    <CopyButton
-                                      text={buildOrderExportWithUrl(order)}
-                                      label="复制码+链接"
-                                      toastMessage="已复制兑换码和提货链接"
-                                    />
-                                    <CopyButton
-                                      text={buildOrderExportCodeOnly(order)}
-                                      label="仅复制兑换码"
-                                      toastMessage="已复制纯兑换码"
-                                    />
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      disabled={unusedCount === 0}
+                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
+                                      onClick={() =>
+                                        void handleCopyText(
+                                          buildOrderDeliverySpeech(order, aftersaleTip),
+                                          `已复制 ${unusedCount} 张未核销有效码发货话术`
+                                        )
+                                      }
+                                    >
+                                      <span>复制发货话术 ({unusedCount})</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      disabled={unusedCount === 0}
+                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
+                                      onClick={() =>
+                                        void handleCopyText(
+                                          buildOrderExportWithUrl(order),
+                                          `已复制 ${unusedCount} 张未核销兑换码和提货链接`
+                                        )
+                                      }
+                                    >
+                                      <span>复制码+链接 ({unusedCount})</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      disabled={unusedCount === 0}
+                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
+                                      onClick={() =>
+                                        void handleCopyText(
+                                          buildOrderExportCodeOnly(order),
+                                          `已复制 ${unusedCount} 张未核销纯兑换码`
+                                        )
+                                      }
+                                    >
+                                      <span>仅复制兑换码 ({unusedCount})</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      disabled={unusedCount === 0}
+                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
+                                      onClick={() =>
+                                        void handleCopyText(
+                                          buildOrderExportLdxp(order),
+                                          `已复制 ${unusedCount} 张链动小铺直粘格式`
+                                        )
+                                      }
+                                    >
+                                      <span>复制链动小铺直粘 ({unusedCount})</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      disabled={unusedCount === 0}
+                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
+                                      onClick={() => {
+                                        const orderNo = order.order_no || order.agent_order_id;
+                                        downloadTextFile(
+                                          `${order.sku_key}-${orderNo}-unused.txt`,
+                                          buildOrderDeliverySpeech(order, aftersaleTip)
+                                        );
+                                        pushToast(
+                                          `已下载 ${unusedCount} 张未核销有效码 TXT`,
+                                          "success"
+                                        );
+                                      }}
+                                    >
+                                      <CastoriceIcon name="download" size={14} />
+                                      <span>下载 TXT ({unusedCount})</span>
+                                    </button>
                                   </div>
                                 </div>
 
@@ -626,11 +738,13 @@ export function AgentOrdersSection({
         confirmLabel={`确认作废并退回 ${formatFen(refundTargetEstFen)}`}
         confirmVariant="danger"
         busy={refunding}
+        errorMessage={refundError}
         onConfirm={handleConfirmRefundUnused}
         onClose={() => {
           if (!refunding) {
             setRefundTarget(null);
             setRefundNote("");
+            setRefundError(null);
           }
         }}
       >

@@ -90,6 +90,7 @@ export function AgentApiHubSection({
   }, [me.api_base_url]);
 
   const [requireSig, setRequireSig] = useState(Boolean(agent.require_api_signature));
+  const signatureLockedByAdmin = Boolean(agent.require_api_signature);
   const [ipWhitelist, setIpWhitelist] = useState(agent.ip_whitelist ?? "");
   const [aftersaleTip, setAftersaleTip] = useState(
     agent.custom_aftersales_tip ?? agent.custom_aftersale_hint ?? ""
@@ -98,6 +99,7 @@ export function AgentApiHubSection({
 
   const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
   const [rotatingKeys, setRotatingKeys] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
   const [rotatedResult, setRotatedResult] = useState<AgentRotateKeysResponse | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -154,7 +156,7 @@ export function AgentApiHubSection({
     try {
       const tipTrimmed = aftersaleTip.trim();
       const res = await updateAgentSettings(token, {
-        require_api_signature: requireSig,
+        require_api_signature: signatureLockedByAdmin ? true : requireSig,
         ip_whitelist: ipWhitelist.trim(),
         custom_aftersales_tip: tipTrimmed,
         custom_aftersale_hint: tipTrimmed,
@@ -174,18 +176,22 @@ export function AgentApiHubSection({
 
   const handleRotateKeys = async () => {
     setRotatingKeys(true);
+    setRotateError(null);
     try {
       const res = await rotateAgentApiKeys(token);
       setRotatedResult(res);
       onAgentUpdated(res.agent);
       setRotateConfirmOpen(false);
+      setRotateError(null);
       pushToast("已生成全新 API Key 与 Secret，旧凭证已失效，请立即保存", "success");
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
         return;
       }
-      pushToast(caught instanceof ApiError ? caught.message : "轮换密钥失败", "error");
+      const message = caught instanceof ApiError ? caught.message : "轮换密钥失败";
+      setRotateError(message);
+      pushToast(message, "error");
     } finally {
       setRotatingKeys(false);
     }
@@ -263,6 +269,8 @@ export function AgentApiHubSection({
   };
 
   const displayApiKeyPlaceholder = rotatedResult?.api_key || "YOUR_API_KEY";
+  const displayApiSecretPlaceholder = rotatedResult?.api_secret || "YOUR_API_SECRET";
+  const hasAgisoSignatureConflict = Boolean(agent.require_api_signature || requireSig);
   const agisoUrl = `${apiOrigin}/api/v1/partner/adapters/agiso-custom`;
   const agisoBodyTemplate = `{"productCode": "{$第三方商品编码}", "num": "{$发货数量}", "orderId": "{$订单编号}"}`;
   const agisoHeadersTemplate = `Content-Type: application/json\nX-Api-Key: ${displayApiKeyPlaceholder}`;
@@ -324,7 +332,7 @@ import requests
 
 API_BASE = "${apiOrigin}"
 API_KEY = "${displayApiKeyPlaceholder}"
-API_SECRET = "YOUR_API_SECRET"  # 开启「强制 HMAC 签名」时填写
+API_SECRET = "${displayApiSecretPlaceholder}"  # 开启「强制 HMAC 签名」时填写
 
 def signed_post(path: str, payload: dict) -> dict:
     raw_body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -389,7 +397,7 @@ print("发给买家话术:", result.get("delivery_message"))`;
               toastMessage="已复制新 API Key 与 Secret"
             />
           </div>
-          <div className="agent-handoff-kv">
+          <div className="agent-cred-grid">
             <div className="inset-panel stack-xs">
               <span className="field-hint">X-Api-Key</span>
               <div className="row-between">
@@ -405,6 +413,9 @@ print("发给买家话术:", result.get("delivery_message"))`;
               </div>
             </div>
           </div>
+          <div className="field-hint">
+            新生成的 API Key 与 Secret 已自动填入下方配置卡与 Python 示例代码，仅当前页面内存临时可见，刷新即隐藏。
+          </div>
         </section>
       )}
 
@@ -418,39 +429,95 @@ print("发给买家话术:", result.get("delivery_message"))`;
             <button
               type="button"
               className="btn btn-warm btn-sm"
-              onClick={() => setRotateConfirmOpen(true)}
+              onClick={() => {
+                setRotateError(null);
+                setRotateConfirmOpen(true);
+              }}
             >
               <CastoriceIcon name="refresh" size={15} />
               <span>轮换 API Key & Secret</span>
             </button>
           </div>
 
-          <div className="inset-panel row-between">
-            <div>
-              <div className="field-hint">当前 API Key（脱敏显示）</div>
-              <div className="mono" style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>
-                {rotatedResult?.api_key || agent.api_key_masked || agent.api_key_prefix || "未生成"}
+          <div className="inset-panel stack-xs">
+            <div className="row-between">
+              <div>
+                <div className="field-hint">
+                  {rotatedResult?.api_key
+                    ? "当前 API Key（本次轮换明文 · 仅当前页内存可见）"
+                    : "当前 API Key（脱敏显示）"}
+                </div>
+                <div className="mono" style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>
+                  {rotatedResult?.api_key || agent.api_key_masked || agent.api_key_prefix || "未生成"}
+                </div>
+              </div>
+              <div className="row">
+                {rotatedResult?.api_key && (
+                  <CopyButton
+                    text={rotatedResult.api_key}
+                    label="复制 Key"
+                    toastMessage="已复制新 API Key"
+                  />
+                )}
+                <ToneBadge
+                  tone="info"
+                  label={`限流 ${agent.rate_limit_rpm ?? 120} 次/分`}
+                />
               </div>
             </div>
-            <div className="row">
-              <ToneBadge
-                tone="info"
-                label={`限流 ${agent.rate_limit_rpm ?? 120} 次/分`}
-              />
-            </div>
+            {rotatedResult?.api_secret && (
+              <div
+                className="row-between"
+                style={{
+                  paddingTop: 8,
+                  borderTop: "1px dashed rgba(122, 92, 170, 0.22)",
+                  flexWrap: "wrap",
+                  gap: 8,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div className="field-hint">
+                    当前 API Secret（仅当前页内存临时可见，刷新即隐藏）
+                  </div>
+                  <div
+                    className="mono"
+                    style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2, wordBreak: "break-all" }}
+                  >
+                    {rotatedResult.api_secret}
+                  </div>
+                </div>
+                <CopyButton
+                  text={rotatedResult.api_secret}
+                  label="复制 Secret"
+                  toastMessage="已复制新 API Secret"
+                />
+              </div>
+            )}
           </div>
 
           <form className="stack-sm" onSubmit={handleSaveSettings}>
-            <label className="issue-checkbox-card">
+            <label
+              className="issue-checkbox-card"
+              style={signatureLockedByAdmin ? { opacity: 0.85, cursor: "not-allowed" } : undefined}
+            >
               <input
                 type="checkbox"
-                checked={requireSig}
-                onChange={(event) => setRequireSig(event.target.checked)}
+                checked={signatureLockedByAdmin ? true : requireSig}
+                disabled={signatureLockedByAdmin}
+                onChange={(event) => {
+                  if (signatureLockedByAdmin) return;
+                  setRequireSig(event.target.checked);
+                }}
               />
               <div>
-                <strong>强制 HMAC-SHA256 请求签名</strong>
+                <strong>
+                  强制 HMAC-SHA256 请求签名
+                  {signatureLockedByAdmin ? "（已锁定）" : ""}
+                </strong>
                 <div className="field-hint">
-                  阿奇索 91卡券建议保持关闭（仅用 X-Api-Key）；自建脚本/服务器对接建议开启防重放
+                  {signatureLockedByAdmin
+                    ? "已由管理员强制开启，如需关闭请联系管理员处理"
+                    : "阿奇索 91卡券建议保持关闭（仅用 X-Api-Key）；自建脚本/服务器对接建议开启防重放（开启后仅管理员可关闭）"}
                 </div>
               </div>
             </label>
@@ -604,6 +671,15 @@ print("发给买家话术:", result.get("delivery_message"))`;
 
         {guideTab === "agiso" && (
           <div className="stack-sm">
+            {hasAgisoSignatureConflict && (
+              <div className="issue-intel-warning" role="alert">
+                <CastoriceIcon name="alert" size={16} style={{ flex: "0 0 auto" }} />
+                <span>
+                  <strong>阿奇索 / 91卡券兼容性警告：</strong>
+                  当前账号已开启「强制 API HMAC 签名」，但阿奇索普通自定义接口发卡不支持自定义 HMAC 请求头，开启强制签名会导致自动发卡验签失败。请联系管理员在后台关闭强制签名，或改走支持 HMAC 签名的自建中转服务。
+                </span>
+              </div>
+            )}
             <div className="agent-guide-steps">
               <div className="inset-panel stack-xs">
                 <div className="row-between">
@@ -627,7 +703,7 @@ print("发给买家话术:", result.get("delivery_message"))`;
                 </div>
                 <pre className="code-output mono">{agisoHeadersTemplate}</pre>
                 <span className="field-hint">
-                  将 <code className="mono">YOUR_API_KEY</code> 替换为你的真实 API Key（建议关闭「强制 HMAC 签名」以兼容阿奇索）
+                  将 <code className="mono">YOUR_API_KEY</code> 替换为你的真实 API Key（阿奇索直连需保持「强制 HMAC 签名」关闭，如已开启请联系管理员关闭）
                 </span>
               </div>
 
@@ -783,6 +859,11 @@ print("发给买家话术:", result.get("delivery_message"))`;
                   toastMessage="已复制 Python 示例代码"
                 />
               </div>
+              {rotatedResult?.api_secret && (
+                <span className="field-hint">
+                  已自动注入本次轮换生成的新 API Key 与 API Secret（仅当前页内存临时可见，刷新即隐藏），可直接复制联调。
+                </span>
+              )}
               <pre className="code-output mono">{pythonOpenApiExample}</pre>
             </div>
           </div>
@@ -903,6 +984,16 @@ print("发给买家话术:", result.get("delivery_message"))`;
           </div>
           <ToneBadge tone="success" label="安全演练 · 不扣余额 · 不消耗真码" />
         </div>
+
+        {sandboxMode === "agiso_custom" && hasAgisoSignatureConflict && (
+          <div className="issue-intel-warning" role="alert">
+            <CastoriceIcon name="alert" size={16} style={{ flex: "0 0 auto" }} />
+            <span>
+              <strong>注意：当前已开启「强制 API HMAC 签名」</strong>
+              —— 阿奇索 / 91卡券普通自定义发卡不支持自定义 HMAC 请求头，真实发卡时会被验签拦截。如需直连阿奇索，请联系管理员在后台关闭强制签名，或改走支持 HMAC 签名的中转服务。
+            </span>
+          </div>
+        )}
 
         <form className="agent-sandbox-form" onSubmit={handleRunSandbox}>
           <div className="field-group">
@@ -1060,8 +1151,14 @@ print("发给买家话术:", result.get("delivery_message"))`;
         confirmLabel="确认立即轮换"
         confirmVariant="danger"
         busy={rotatingKeys}
+        errorMessage={rotateError}
         onConfirm={handleRotateKeys}
-        onClose={() => setRotateConfirmOpen(false)}
+        onClose={() => {
+          if (!rotatingKeys) {
+            setRotateConfirmOpen(false);
+            setRotateError(null);
+          }
+        }}
       >
         <p>
           轮换后将立即生成全新的 <strong>API Key</strong> 与 <strong>API Secret</strong>，原凭证会立刻失效。

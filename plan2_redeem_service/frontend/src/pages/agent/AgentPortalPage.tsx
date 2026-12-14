@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -54,6 +55,13 @@ import { AgentOrdersSection, type OrdersSubView } from "./AgentOrdersSection";
 
 type AgentTab = "overview" | "order" | "orders" | "api";
 type DeliveryPreviewFormat = "speech" | "with_url" | "code_only" | "ldxp";
+
+const DELIVERY_FORMAT_LABELS: Record<DeliveryPreviewFormat, string> = {
+  speech: "成品发货话术",
+  with_url: "码 + 提货链接",
+  code_only: "纯兑换码",
+  ldxp: "链动小铺直粘格式",
+};
 
 const AGENT_TAB_PATHS: Record<AgentTab, string> = {
   overview: "/agent/overview",
@@ -153,6 +161,11 @@ export function AgentPortalPage() {
   const [checkingSession, setCheckingSession] = useState<boolean>(() => Boolean(token));
   const [activeTab, setActiveTab] = useState<AgentTab>(() => resolveAgentTab(location.pathname));
   const [ordersInitialView, setOrdersInitialView] = useState<OrdersSubView>("orders");
+  const [ordersViewVersion, setOrdersViewVersion] = useState(0);
+  const [scrollToRechargeTick, setScrollToRechargeTick] = useState(0);
+  const deliveryResultRef = useRef<HTMLElement | null>(null);
+  const rechargeCardRef = useRef<HTMLElement | null>(null);
+  const pendingScrollToRechargeRef = useRef(false);
 
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -171,7 +184,7 @@ export function AgentPortalPage() {
   const [orderCategory, setOrderCategory] = useState<string>("all");
   const [orderKeyword, setOrderKeyword] = useState("");
   const [selectedSku, setSelectedSku] = useState<SkuKey | null>(null);
-  const [orderQty, setOrderQty] = useState(1);
+  const [orderQtyInput, setOrderQtyInput] = useState("1");
   const [externalOrderId, setExternalOrderId] = useState("");
   const [orderNote, setOrderNote] = useState("");
   const [placingOrder, setPlacingOrder] = useState(false);
@@ -192,6 +205,21 @@ export function AgentPortalPage() {
     },
     [location.pathname, navigate]
   );
+
+  const openOrdersSection = useCallback(
+    (view: OrdersSubView = "orders") => {
+      setOrdersInitialView(view);
+      setOrdersViewVersion((prev) => prev + 1);
+      switchTab("orders");
+    },
+    [switchTab]
+  );
+
+  const handleJumpToRechargeGuide = useCallback(() => {
+    pendingScrollToRechargeRef.current = true;
+    setScrollToRechargeTick((prev) => prev + 1);
+    switchTab("overview");
+  }, [switchTab]);
 
   const clearSession = useCallback(
     (reason?: string) => {
@@ -250,10 +278,15 @@ export function AgentPortalPage() {
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 401) {
           handleUnauthorized();
+          return;
         }
+        pushToast(
+          caught instanceof ApiError ? caught.message : "加载最近订单与账单动态失败",
+          "error"
+        );
       }
     },
-    [handleUnauthorized]
+    [handleUnauthorized, pushToast]
   );
 
   useEffect(() => {
@@ -389,7 +422,10 @@ export function AgentPortalPage() {
   }, [catalog, orderCategory, orderKeyword]);
 
   const maxOrderQty = Math.max(1, selectedCatalogItem?.max_qty_per_order ?? 20);
-  const clampedQty = Math.max(1, Math.min(maxOrderQty, Math.floor(orderQty) || 1));
+  const trimmedQtyDraft = orderQtyInput.trim();
+  const parsedDraftQty = /^\d+$/.test(trimmedQtyDraft) ? Number(trimmedQtyDraft) : null;
+  const clampedQty =
+    parsedDraftQty !== null && parsedDraftQty >= 1 ? Math.min(maxOrderQty, parsedDraftQty) : 1;
   const totalOrderFen = selectedCatalogItem ? selectedCatalogItem.price_fen * clampedQty : 0;
   const currentBalanceFen = me?.agent.balance_fen ?? 0;
   const remainingBalanceFen = currentBalanceFen - totalOrderFen;
@@ -399,14 +435,26 @@ export function AgentPortalPage() {
     : null;
 
   useEffect(() => {
-    if (orderQty > maxOrderQty) {
-      setOrderQty(maxOrderQty);
+    if (parsedDraftQty !== null && parsedDraftQty > maxOrderQty) {
+      setOrderQtyInput(String(maxOrderQty));
     }
-  }, [maxOrderQty, orderQty]);
+  }, [maxOrderQty, parsedDraftQty]);
+
+  useEffect(() => {
+    if (activeTab !== "order" || !orderResult) return;
+    deliveryResultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [activeTab, orderResult]);
+
+  useEffect(() => {
+    if (activeTab !== "overview" || !pendingScrollToRechargeRef.current) return;
+    pendingScrollToRechargeRef.current = false;
+    rechargeCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [activeTab, scrollToRechargeTick]);
 
   const handlePlaceOrder = async (event: FormEvent) => {
     event.preventDefault();
     if (!token || !selectedCatalogItem) return;
+    setOrderQtyInput(String(clampedQty));
     if (!selectedStockMeta?.orderable) {
       pushToast("当前规格暂缺，请选择其他现货规格", "error");
       return;
@@ -602,6 +650,10 @@ export function AgentPortalPage() {
   const { agent } = me;
   const agentName = getAgentDisplayName(agent);
   const rechargeMemo = `代理充值 ${agent.username}`;
+  const rechargeGuideCopyText =
+    me.recharge_guide && me.recharge_guide.trim()
+      ? me.recharge_guide.trim()
+      : `请联系渠道管理员获取最新支付宝收款方式，打款时在备注栏填写你的代理账号 ${agent.username}，提供支付宝交易流水号后 1 分钟内人工核验入账。`;
 
   const navItems: Array<{
     id: AgentTab;
@@ -683,7 +735,13 @@ export function AgentPortalPage() {
                   type="button"
                   className={`rail-nav-btn ${isActive ? "is-active" : ""}`}
                   aria-current={isActive ? "page" : undefined}
-                  onClick={() => switchTab(navItem.id)}
+                  onClick={() => {
+                    if (navItem.id === "orders") {
+                      openOrdersSection("orders");
+                    } else {
+                      switchTab(navItem.id);
+                    }
+                  }}
                 >
                   <span className="rail-nav-left">
                     <CastoriceIcon name={navItem.icon} size={22} />
@@ -805,7 +863,7 @@ export function AgentPortalPage() {
                 </div>
               </section>
 
-              <section className="card agent-recharge-card stack-sm">
+              <section ref={rechargeCardRef} className="card agent-recharge-card stack-sm">
                 <div className="row-between">
                   <div>
                     <h2 className="card-title">支付宝人工充值入账指引</h2>
@@ -813,7 +871,7 @@ export function AgentPortalPage() {
                       转账时请务必备注你的代理账号，发送转账截图或支付宝订单号给渠道管理员即可秒入账
                     </p>
                   </div>
-                  <div className="row">
+                  <div className="row" style={{ flexWrap: "wrap" }}>
                     <CopyButton
                       text={agent.username}
                       label={`复制账号 ${agent.username}`}
@@ -824,6 +882,11 @@ export function AgentPortalPage() {
                       label="复制转账备注"
                       variant="primary"
                       toastMessage={`已复制备注：${rechargeMemo}`}
+                    />
+                    <CopyButton
+                      text={rechargeGuideCopyText}
+                      label="复制收款指引"
+                      toastMessage="已复制支付宝人工充值收款指引"
                     />
                   </div>
                 </div>
@@ -847,10 +910,7 @@ export function AgentPortalPage() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        setOrdersInitialView("orders");
-                        switchTab("orders");
-                      }}
+                      onClick={() => openOrdersSection("orders")}
                     >
                       <span>查看全部</span>
                       <CastoriceIcon name="arrow-right" size={14} />
@@ -896,10 +956,7 @@ export function AgentPortalPage() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        setOrdersInitialView("ledger");
-                        switchTab("orders");
-                      }}
+                      onClick={() => openOrdersSection("ledger")}
                     >
                       <span>查看流水</span>
                       <CastoriceIcon name="arrow-right" size={14} />
@@ -968,7 +1025,11 @@ export function AgentPortalPage() {
               </div>
 
               {orderResult && (
-                <section className="card agent-delivery-result stack-sm" aria-live="polite">
+                <section
+                  ref={deliveryResultRef}
+                  className="card agent-delivery-result stack-sm"
+                  aria-live="polite"
+                >
                   <div className="row-between">
                     <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                       <CastoriceIcon name="check" size={22} />
@@ -1036,11 +1097,14 @@ export function AgentPortalPage() {
                           `${orderResult.order.sku_key}-${orderNo}.txt`,
                           deliveryPreviewContent
                         );
-                        pushToast("已下载 TXT 交付文件", "success");
+                        pushToast(
+                          `已下载「${DELIVERY_FORMAT_LABELS[deliveryPreviewTab]}」TXT 文件`,
+                          "success"
+                        );
                       }}
                     >
                       <CastoriceIcon name="download" size={15} />
-                      <span>下载 TXT</span>
+                      <span>下载 TXT（{DELIVERY_FORMAT_LABELS[deliveryPreviewTab]}）</span>
                     </button>
                   </div>
 
@@ -1139,9 +1203,14 @@ export function AgentPortalPage() {
                             }`}
                             onClick={() => {
                               setSelectedSku(item.sku_key);
-                              setOrderQty((prev) =>
-                                Math.max(1, Math.min(item.max_qty_per_order, prev))
-                              );
+                              setOrderQtyInput((prev) => {
+                                const trimmed = prev.trim();
+                                if (!trimmed || !/^\d+$/.test(trimmed)) return "1";
+                                const parsed = Number(trimmed);
+                                return String(
+                                  Math.max(1, Math.min(item.max_qty_per_order, parsed))
+                                );
+                              });
                             }}
                           >
                             <div className="row-between" style={{ alignItems: "flex-start" }}>
@@ -1226,12 +1295,14 @@ export function AgentPortalPage() {
                           className="input"
                           min={1}
                           max={maxOrderQty}
-                          value={clampedQty}
-                          onChange={(event) =>
-                            setOrderQty(
-                              Math.max(1, Math.min(maxOrderQty, Number(event.target.value) || 1))
-                            )
-                          }
+                          value={orderQtyInput}
+                          onChange={(event) => {
+                            const raw = event.target.value;
+                            if (raw === "" || /^\d+$/.test(raw)) {
+                              setOrderQtyInput(raw);
+                            }
+                          }}
+                          onBlur={() => setOrderQtyInput(String(clampedQty))}
                         />
                         <div className="issue-qty-pills">
                           {[1, 5, 10, 20]
@@ -1241,7 +1312,7 @@ export function AgentPortalPage() {
                                 key={preset}
                                 type="button"
                                 className={`filter-pill ${clampedQty === preset ? "is-active" : ""}`}
-                                onClick={() => setOrderQty(preset)}
+                                onClick={() => setOrderQtyInput(String(preset))}
                               >
                                 {preset} 张
                               </button>
@@ -1302,13 +1373,26 @@ export function AgentPortalPage() {
                       </div>
 
                       {isBalanceInsufficient && (
-                        <div className="issue-intel-warning" role="alert">
-                          <CastoriceIcon name="alert" size={16} />
-                          <span>
-                            可用余额不足，还差{" "}
-                            <strong>{formatFen(Math.abs(remainingBalanceFen))}</strong>
-                            。请先回到「工作台与钱包」按支付宝指引充值入账。
-                          </span>
+                        <div
+                          className="issue-intel-warning"
+                          role="alert"
+                          style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
+                        >
+                          <div className="row" style={{ gap: 8, flex: "1 1 200px" }}>
+                            <CastoriceIcon name="alert" size={16} style={{ flex: "0 0 auto" }} />
+                            <span>
+                              可用余额不足，还差{" "}
+                              <strong>{formatFen(Math.abs(remainingBalanceFen))}</strong>
+                              。请先回到「工作台与钱包」按支付宝指引充值入账。
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={handleJumpToRechargeGuide}
+                          >
+                            去查看充值指引
+                          </button>
                         </div>
                       )}
 
@@ -1366,6 +1450,7 @@ export function AgentPortalPage() {
               agent={agent}
               catalog={catalog}
               initialView={ordersInitialView}
+              initialViewVersion={ordersViewVersion}
               onUnauthorized={handleUnauthorized}
               onBalanceChanged={(nextBalanceFen) => {
                 setMe((prev) =>

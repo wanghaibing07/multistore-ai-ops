@@ -528,7 +528,7 @@ class Ledger:
         allowed = ("unused", "validating", "waiting_fulfillment", "delivered_pending_warranty", "needs_manual_review", "revoked")
         with self.transaction(immediate=True) as c:
             row = c.execute(
-                "SELECT status, upstream_order_code, upstream_status FROM codes WHERE code=?",
+                "SELECT status, channel, upstream_order_code, upstream_status FROM codes WHERE code=?",
                 (code,),
             ).fetchone()
             if not row:
@@ -538,13 +538,16 @@ class Ledger:
                 return "CANNOT_REVOKE_COMPLETED"
             if old not in allowed:
                 return "CONCURRENT_IN_PROGRESS"
+            is_agent_unused = str(row["channel"] or "").strip().lower() == "agent" and old == "unused"
+            if is_agent_unused and not force:
+                return "AGENT_UNUSED_USE_REFUND"
             has_active_upstream = (
                 bool(row["upstream_order_code"])
                 and str(row["upstream_status"] or "").strip().lower() not in cancelled_statuses
             )
             if has_active_upstream and not force:
                 return "UPSTREAM_ORDER_ACTIVE"
-            revoke_reason = f"{reason} [force]" if (has_active_upstream and force) else reason
+            revoke_reason = f"{reason} [force]" if ((has_active_upstream or is_agent_unused) and force) else reason
             t = now_iso()
             c.execute(
                 "UPDATE codes SET status='revoked', last_error_code='REVOKED', updated_at=? WHERE code=?",
@@ -555,6 +558,21 @@ class Ledger:
                 (code, old, "revoked", revoke_reason, t),
             )
             return "OK"
+
+    def get_agent_aftersales_tip_by_code(self, code: str) -> str:
+        with closing(self.connect()) as conn:
+            row = conn.execute(
+                """SELECT a.custom_aftersales_tip
+                   FROM agent_order_items i
+                   JOIN agent_orders o ON o.agent_order_id = i.agent_order_id
+                   JOIN agents a ON a.agent_id = o.agent_id
+                   WHERE i.code = ?
+                   LIMIT 1""",
+                (code,),
+            ).fetchone()
+        if not row:
+            return ""
+        return str(row["custom_aftersales_tip"] or "").strip()
 
     def reclaim_channel16688_codes(
         self,

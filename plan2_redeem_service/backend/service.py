@@ -4969,13 +4969,23 @@ class Service:
         if sku["product_type"] == "slot":
             delivery = None
         elapsed = self._elapsed_minutes(row)
-        support_wechat = (self.settings.support_wechat or "").strip()
+        is_agent_channel = str(row.get("channel") or "").strip().lower() == "agent"
+        if is_agent_channel:
+            support_wechat = ""
+            agent_tip = self.ledger.get_agent_aftersales_tip_by_code(row["code"])
+            support_hint = agent_tip or "如有疑问，请联系原购买店铺客服协助处理。"
+        else:
+            support_wechat = (self.settings.support_wechat or "").strip()
+            support_hint = self.settings.support_contact_hint
         if row["status"] == "needs_manual_review":
-            notice = (
-                f"订单提交遇到异常，需要人工处理。请加微信 {support_wechat}，发送兑换码让我帮你处理。"
-                if support_wechat
-                else "订单正在人工处理，请带兑换码联系客服。"
-            )
+            if is_agent_channel:
+                notice = f"订单提交遇到异常，需要人工处理。{support_hint}"
+            else:
+                notice = (
+                    f"订单提交遇到异常，需要人工处理。请加微信 {support_wechat}，发送兑换码让我帮你处理。"
+                    if support_wechat
+                    else "订单正在人工处理，请带兑换码联系客服。"
+                )
         else:
             notice = None
         display_email = (
@@ -4991,11 +5001,14 @@ class Service:
             delivery = None
             warranty = None
             elapsed = None
-            notice = (
-                f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要人工处理请加微信 {support_wechat} 并附上 16688 订单号。"
-                if support_wechat
-                else "这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要帮助时请带 16688 订单号联系客服。"
-            )
+            if is_agent_channel:
+                notice = f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。{support_hint}"
+            else:
+                notice = (
+                    f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要人工处理请加微信 {support_wechat} 并附上 16688 订单号。"
+                    if support_wechat
+                    else "这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要帮助时请带 16688 订单号联系客服。"
+                )
         elif (
             row["channel"] == "16688"
             and (sku["product_type"] == "slot" or is_exclusive_admin_sku(row["sku_key"]))
@@ -5036,17 +5049,23 @@ class Service:
             ).strip().upper()
             if progress.get("progress_stage") == "action_required" and progress.get("progress_hint"):
                 hint_text = str(progress["progress_hint"]).strip().rstrip("。")
-                notice = (
-                    f"{hint_text}。如需协助请加微信 {support_wechat} 并发送兑换码。"
-                    if support_wechat
-                    else f"{hint_text}。如需协助请带兑换码联系客服。"
-                )
+                if is_agent_channel:
+                    notice = f"{hint_text}。{support_hint}"
+                else:
+                    notice = (
+                        f"{hint_text}。如需协助请加微信 {support_wechat} 并发送兑换码。"
+                        if support_wechat
+                        else f"{hint_text}。如需协助请带兑换码联系客服。"
+                    )
             elif err_code_upper == "FULFILLMENT_TIMEOUT":
-                notice = (
-                    f"排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请加微信 {support_wechat}，发送兑换码即可。"
-                    if support_wechat
-                    else "排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请带兑换码联系客服。"
-                )
+                if is_agent_channel:
+                    notice = f"排队等待时间超出预期，系统已自动转交客服加急核对处理。{support_hint}"
+                else:
+                    notice = (
+                        f"排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请加微信 {support_wechat}，发送兑换码即可。"
+                        if support_wechat
+                        else "排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请带兑换码联系客服。"
+                    )
         sku_meta = SKUS.get(row["sku_key"]) or {}
         fulfillment_flow = str(
             sku_meta.get("fulfillment_flow")
@@ -5113,7 +5132,7 @@ class Service:
                 "buyer_recheck_cooldown_seconds": recheck_cooldown,
             },
             "buyer_notice": notice,
-            "support_hint": self.settings.support_contact_hint,
+            "support_hint": support_hint,
             "support_wechat": support_wechat,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -5359,7 +5378,7 @@ class Service:
             "dispatched_unused_codes_agent": self._count("sku_key=? AND channel='agent' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
         }
 
-    def get_cached_upstream_catalog(self) -> dict[str, dict[str, Any]]:
+    def get_cached_upstream_catalog(self, *, allow_stale: bool = False) -> dict[str, dict[str, Any]]:
         catalog_by_product_id: dict[str, dict[str, Any]] = {}
         canboso = self.canboso
         if hasattr(canboso, "_products_cache"):
@@ -5370,6 +5389,18 @@ class Service:
             else:
                 cached = getattr(canboso, "_products_cache", None)
             if isinstance(cached, tuple) and len(cached) >= 2 and isinstance(cached[1], dict):
+                if not allow_stale:
+                    ttl = getattr(canboso, "products_cache_ttl_seconds", None)
+                    cached_at = cached[0]
+                    if ttl is not None:
+                        try:
+                            ttl_val = float(ttl)
+                        except (TypeError, ValueError):
+                            ttl_val = 0.0
+                        if ttl_val <= 0:
+                            return {}
+                        if isinstance(cached_at, (int, float)) and (time.monotonic() - float(cached_at)) >= ttl_val:
+                            return {}
                 for product in cached[1].get("products") or []:
                     if isinstance(product, dict) and product.get("productId"):
                         catalog_by_product_id[str(product["productId"])] = product
@@ -7188,7 +7219,7 @@ class Service:
                 "items": [],
             }
         sku_map = self.ledger.get_all_skus()
-        cached_catalog = self.get_cached_upstream_catalog()
+        cached_catalog = self.get_cached_upstream_catalog(allow_stale=True)
         items: list[dict[str, Any]] = []
         for rule in rules:
             sku_key = rule["sku_key"]
@@ -7684,13 +7715,34 @@ class Service:
         expires_iso = expires_dt.isoformat(timespec="seconds")
         return completed_iso, expires_iso, days_remaining, expires_dt
 
-    def _build_renewal_copy(self, code: str, days_remaining: int, expires_at: str, cycle_days: int = 30) -> str:
+    def _build_renewal_copy(
+        self,
+        code: str,
+        days_remaining: int,
+        expires_at: str,
+        cycle_days: int = 30,
+        *,
+        channel: str = "",
+    ) -> str:
         promo = self.public_promo_config()
         expires_date = expires_at[:10] if len(expires_at) >= 10 else expires_at
         if days_remaining > 0:
             lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）预计还有 {days_remaining} 天到期（到期日约 {expires_date}）。"
         else:
             lead = f"您好，您的 Google AI Ultra 20x 独享整组（兑换码 {code}）的 {cycle_days} 天使用周期已到期（约 {expires_date}）。"
+        resolved_channel = (channel or "").strip().lower()
+        if not resolved_channel and code:
+            code_row = self.ledger.get_code(code)
+            if code_row:
+                resolved_channel = str(code_row.get("channel") or "").strip().lower()
+        if resolved_channel == "agent":
+            agent_tip = self.ledger.get_agent_aftersales_tip_by_code(code)
+            return "\n".join(
+                [
+                    lead,
+                    agent_tip or "如需续费或售后协助，请联系原购买店铺客服处理。",
+                ]
+            )
         lines = [
             lead,
             (
@@ -7704,7 +7756,20 @@ class Service:
             lines.append(f"客服微信：{promo['public_support_wechat']}（备注老客续费或推荐返现）")
         return "\n".join(lines)
 
-    def _build_upgrade_copy(self) -> str:
+    def _build_upgrade_copy(self, *, channel: str = "", code: str = "") -> str:
+        resolved_channel = (channel or "").strip().lower()
+        if not resolved_channel and code:
+            code_row = self.ledger.get_code(code)
+            if code_row:
+                resolved_channel = str(code_row.get("channel") or "").strip().lower()
+        if resolved_channel == "agent":
+            agent_tip = self.ledger.get_agent_aftersales_tip_by_code(code) if code else ""
+            return "\n".join(
+                [
+                    "您好，感谢您使用 Google AI Ultra 20x 共享车位！",
+                    agent_tip or "如需了解独享整组升级方案，请联系原购买店铺客服咨询。",
+                ]
+            )
         promo = self.public_promo_config()
         per_seat = round(promo["exclusive_promo_price_cny"] / 5) if promo["exclusive_promo_price_cny"] else 0
         lines = [
@@ -7759,7 +7824,13 @@ class Service:
                     "days_remaining": days_remaining,
                     "due_soon": days_remaining <= 5,
                     "reminder_sent": reminder_sent,
-                    "copy_text": self._build_renewal_copy(code, days_remaining, expires_at, cycle_days=cycle_days),
+                    "copy_text": self._build_renewal_copy(
+                        code,
+                        days_remaining,
+                        expires_at,
+                        cycle_days=cycle_days,
+                        channel=row["channel"],
+                    ),
                 }
                 exclusive_entries.append((expires_dt, code, item))
             elif bool((SKUS.get(sku_key) or {}).get("retention_upgrade_eligible", False)):
@@ -7796,6 +7867,11 @@ class Service:
                 continue
             latest_code = group["latest_code"]
             reminder_sent = f"retention:upgrade:{latest_code}" in sent_keys
+            group_copy = (
+                self._build_upgrade_copy(channel=group["channel"], code=latest_code)
+                if str(group["channel"] or "").strip().lower() == "agent"
+                else upgrade_copy
+            )
             shared_entries.append(
                 (
                     group["_latest_dt"],
@@ -7808,7 +7884,7 @@ class Service:
                         "channel": group["channel"],
                         "last_completed_at": group["last_completed_at"],
                         "reminder_sent": reminder_sent,
-                        "copy_text": upgrade_copy,
+                        "copy_text": group_copy,
                     },
                 )
             )
@@ -7858,15 +7934,30 @@ class Service:
             return {}, "INVALID_EMAIL"
 
         now_dt = datetime.now(timezone.utc).astimezone()
+        is_agent_channel = str(row.get("channel") or "").strip().lower() == "agent"
         if kind == "renewal":
             _, expires_at, days_remaining, _ = self._compute_exclusive_expiry(row, now_dt)
             cycle_days = 30
-            subject = "Google AI Ultra 20x 独享整组到期续费提醒与老客礼遇"
-            copy_text = self._build_renewal_copy(normalized_code, days_remaining, expires_at, cycle_days=cycle_days)
+            subject = (
+                "Google AI Ultra 20x 独享整组到期提醒"
+                if is_agent_channel
+                else "Google AI Ultra 20x 独享整组到期续费提醒与老客礼遇"
+            )
+            copy_text = self._build_renewal_copy(
+                normalized_code,
+                days_remaining,
+                expires_at,
+                cycle_days=cycle_days,
+                channel=row["channel"],
+            )
             body = f"{copy_text}\n\n如暂不需要续费，直接忽略本邮件即可。祝您使用顺心！"
         else:
-            subject = "Google AI Ultra 20x 老客升级独享整组说明"
-            copy_text = self._build_upgrade_copy()
+            subject = (
+                "Google AI Ultra 20x 使用提醒"
+                if is_agent_channel
+                else "Google AI Ultra 20x 老客升级独享整组说明"
+            )
+            copy_text = self._build_upgrade_copy(channel=row["channel"], code=normalized_code)
             body = f"{copy_text}\n\n如暂不需要升级，直接忽略本邮件即可。祝您使用顺心！"
 
         dedupe_key = f"retention:{kind}:{normalized_code}"

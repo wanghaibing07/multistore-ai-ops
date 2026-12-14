@@ -15,6 +15,8 @@ import {
   updateAdminAgent,
   updateAdminAgentOverridePrices,
   updateAdminAgentPricing,
+  type AdminAgentOverridePriceItemCompat,
+  type AdminAgentsSummaryCompat,
 } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -24,9 +26,8 @@ import { useToast } from "../../components/ToastProvider";
 import type {
   AdminAgentApiLogItem,
   AdminAgentCredentials,
-  AdminAgentOverridePriceItem,
   AdminAgentPricingItem,
-  AdminAgentsSummary,
+  AdminUpdateAgentPricingRequest,
   AgentAccount,
   AgentOrderCodeItem,
   AgentOrderItem,
@@ -80,12 +81,49 @@ interface OverrideDraftRow {
   defaultPriceFen: number;
   overrideMode: "inherit" | "force_on" | "force_off";
   overridePriceYuan: string;
+  initialPriceYuan: string;
   upstreamCostUsd: number | null;
   costRmbFen: number | null;
+  estCostFen: number | null;
+  estProfitFen: number | null;
+  backendIsInverted?: boolean;
 }
 
 const VALID_SUB_TABS = new Set<AgentsSubTab>(["accounts", "pricing", "ledger", "logs"]);
 const QUICK_RECHARGE_AMOUNTS = [100, 500, 1000, 2000, 5000] as const;
+const QUICK_DEBIT_AMOUNTS = [50, 100, 500, 1000] as const;
+
+function useDebouncedValue<T>(value: T, delayMs = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+function getPaymentMethodLabel(method?: string | null): string {
+  switch ((method || "").toLowerCase()) {
+    case "alipay":
+      return "支付宝";
+    case "wechat":
+      return "微信转账";
+    case "bank":
+      return "银行卡";
+    case "manual":
+      return "手工记账";
+    default:
+      return method || "-";
+  }
+}
+
+function parseBoundedInt(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < min || num > max) return null;
+  return num;
+}
 
 function getAgentName(agent: { display_name?: string; name?: string; username?: string }): string {
   return agent.display_name || agent.name || agent.username || "-";
@@ -201,7 +239,10 @@ function buildWechatHandoffText(
     lines.push(`API Secret：${credentials.api_secret}`);
   }
   lines.push(
-    `使用说明：登录后可在「工作台」查看充值方式，「手动提货」随时拿货，「API 对接中心」内含闲鱼/淘宝阿奇索、链动小铺与通用 OpenAPI 一键抄作业模板。`
+    `使用说明：登录后可在「工作台与钱包」查看余额与收款指引，「手动提货台」随时拿货，「订单与账单」导出未用兑换码与对账，「API 自动发货」内含闲鱼/淘宝阿奇索、链动小铺与通用 OpenAPI 一键抄作业模板。`
+  );
+  lines.push(
+    `充值提示：请按工作台收款指引转账，转账备注「代理充值 ${credentials.username}」并联系管理员核账入池。`
   );
   return lines.join("\n");
 }
@@ -230,12 +271,14 @@ export function AdminAgentsPage({
   );
 
   // Core summary & agents list
-  const [summary, setSummary] = useState<AdminAgentsSummary | null>(null);
+  const [summary, setSummary] = useState<AdminAgentsSummaryCompat | null>(null);
   const [agents, setAgents] = useState<AgentAccount[]>([]);
+  const [allAgentOptions, setAllAgentOptions] = useState<AgentAccount[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
   const [accountStatusFilter, setAccountStatusFilter] = useState<"" | "active" | "frozen">("");
   const [accountSearch, setAccountSearch] = useState("");
+  const debouncedAccountSearch = useDebouncedValue(accountSearch, 300);
 
   // Modals: Create / Credentials Handoff
   const [createOpen, setCreateOpen] = useState(false);
@@ -257,18 +300,21 @@ export function AdminAgentsPage({
     agent: AgentAccount;
     credentials: AdminAgentCredentials;
   } | null>(null);
+  const [handoffCopied, setHandoffCopied] = useState(false);
+  const [handoffCloseConfirmOpen, setHandoffCloseConfirmOpen] = useState(false);
 
   // Modal: Wallet Adjust + ConfirmDialog two-step
   const [walletAgent, setWalletAgent] = useState<AgentAccount | null>(null);
   const [walletForm, setWalletForm] = useState({
     entry_type: "recharge" as "recharge" | "adjust_plus" | "adjust_minus",
-    amount_yuan: "500",
+    amount_yuan: "",
     payment_method: "alipay",
     ref_no: "",
     note: "",
   });
   const [walletError, setWalletError] = useState<string | null>(null);
   const [walletConfirmOpen, setWalletConfirmOpen] = useState(false);
+  const [walletConfirmError, setWalletConfirmError] = useState<string | null>(null);
   const [walletBusy, setWalletBusy] = useState(false);
 
   // Modal: Edit Agent + Reset Credentials
@@ -294,26 +340,39 @@ export function AdminAgentsPage({
     new_password: string;
   } | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   // ConfirmDialog: Freeze / Unfreeze Agent
   const [toggleStatusAgent, setToggleStatusAgent] = useState<AgentAccount | null>(null);
   const [toggleStatusBusy, setToggleStatusBusy] = useState(false);
+  const [toggleStatusError, setToggleStatusError] = useState<string | null>(null);
 
   // Modal: Per-agent Override Prices
   const [overrideAgent, setOverrideAgent] = useState<AgentAccount | null>(null);
   const [overrideRows, setOverrideRows] = useState<OverrideDraftRow[]>([]);
   const [overrideFxRate, setOverrideFxRate] = useState(7.3);
   const [overrideDiscountPct, setOverrideDiscountPct] = useState("100");
+  const [initialOverrideDiscountPct, setInitialOverrideDiscountPct] = useState("100");
   const [overrideSearch, setOverrideSearch] = useState("");
   const [overrideLoading, setOverrideLoading] = useState(false);
   const [overrideSaving, setOverrideSaving] = useState(false);
 
   // Sub-tab 2: Global Pricing
   const [fxRateInput, setFxRateInput] = useState("7.30");
+  const [baselineFxRate, setBaselineFxRate] = useState("7.30");
   const [rechargeGuideInput, setRechargeGuideInput] = useState("");
+  const [baselineRechargeGuide, setBaselineRechargeGuide] = useState("");
   const [pricingRows, setPricingRows] = useState<PricingDraftRow[]>([]);
+  const [pricingLoaded, setPricingLoaded] = useState(false);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingSaving, setPricingSaving] = useState(false);
+  const [pricingRiskConfirm, setPricingRiskConfirm] = useState<{
+    zeroCount: number;
+    invertedCount: number;
+    affectedTitles: string[];
+    payload: AdminUpdateAgentPricingRequest;
+  } | null>(null);
+  const [pricingRiskError, setPricingRiskError] = useState<string | null>(null);
   const [pricingCategory, setPricingCategory] = useState<string>("all");
   const [pricingSearch, setPricingSearch] = useState("");
   const [pricingOnlyEnabled, setPricingOnlyEnabled] = useState(false);
@@ -325,6 +384,7 @@ export function AdminAgentsPage({
   const [orderSourceFilter, setOrderSourceFilter] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState("");
   const [orderSearch, setOrderSearch] = useState("");
+  const debouncedOrderSearch = useDebouncedValue(orderSearch, 300);
   const [agentOrders, setAgentOrders] = useState<AgentOrderItem[]>([]);
   const [agentOrdersTotal, setAgentOrdersTotal] = useState(0);
   const [ordersLoading, setOrdersLoading] = useState(false);
@@ -332,9 +392,11 @@ export function AdminAgentsPage({
   const [refundTargetOrder, setRefundTargetOrder] = useState<AgentOrderItem | null>(null);
   const [refundNote, setRefundNote] = useState("");
   const [refundBusy, setRefundBusy] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
 
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState("");
   const [ledgerSearch, setLedgerSearch] = useState("");
+  const debouncedLedgerSearch = useDebouncedValue(ledgerSearch, 300);
   const [walletLedger, setWalletLedger] = useState<AgentWalletLedgerItem[]>([]);
   const [walletLedgerTotal, setWalletLedgerTotal] = useState(0);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -342,9 +404,12 @@ export function AdminAgentsPage({
   // Sub-tab 4: API Logs
   const [logsAgentFilter, setLogsAgentFilter] = useState("");
   const [logsOkFilter, setLogsOkFilter] = useState<"" | "true" | "false">("");
+  const [logsSearch, setLogsSearch] = useState("");
+  const debouncedLogsSearch = useDebouncedValue(logsSearch, 300);
   const [logsLimit, setLogsLimit] = useState(100);
   const [apiLogs, setApiLogs] = useState<AdminAgentApiLogItem[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [expandedLogIds, setExpandedLogIds] = useState<Set<number>>(() => new Set());
 
   const portalOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const portalUrl = `${portalOrigin}/agent`;
@@ -361,16 +426,30 @@ export function AdminAgentsPage({
     [onUnauthorized, pushToast]
   );
 
+  const fetchAllAgentOptions = useCallback(async () => {
+    try {
+      const res = await listAdminAgents(token, {});
+      setAllAgentOptions(res.items || []);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+      }
+    }
+  }, [token, onUnauthorized]);
+
   const fetchAgents = useCallback(async () => {
     setAgentsLoading(true);
     setAgentsError(null);
     try {
       const res = await listAdminAgents(token, {
         status: accountStatusFilter || undefined,
-        q: accountSearch.trim() || undefined,
+        q: debouncedAccountSearch.trim() || undefined,
       });
       setSummary(res.summary);
       setAgents(res.items || []);
+      if (!accountStatusFilter && !debouncedAccountSearch.trim()) {
+        setAllAgentOptions(res.items || []);
+      }
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
@@ -381,14 +460,18 @@ export function AdminAgentsPage({
     } finally {
       setAgentsLoading(false);
     }
-  }, [token, accountStatusFilter, accountSearch, onUnauthorized]);
+  }, [token, accountStatusFilter, debouncedAccountSearch, onUnauthorized]);
 
   const fetchPricing = useCallback(async () => {
     setPricingLoading(true);
     try {
       const res = await getAdminAgentPricing(token);
-      setFxRateInput(Number.isFinite(res.fx_rate) ? res.fx_rate.toFixed(2) : "7.30");
-      setRechargeGuideInput(res.recharge_guide || "");
+      const nextFx = Number.isFinite(res.fx_rate) ? res.fx_rate.toFixed(2) : "7.30";
+      const nextGuide = res.recharge_guide || "";
+      setFxRateInput(nextFx);
+      setBaselineFxRate(nextFx);
+      setRechargeGuideInput(nextGuide);
+      setBaselineRechargeGuide(nextGuide);
       setPricingRows(
         (res.items || []).map((item) => ({
           sku_key: item.sku_key,
@@ -404,6 +487,7 @@ export function AdminAgentsPage({
           dirty: false,
         }))
       );
+      setPricingLoaded(true);
     } catch (caught) {
       handleApiError(caught, "加载全局代理定价失败");
     } finally {
@@ -418,7 +502,7 @@ export function AdminAgentsPage({
         agent_id: ledgerAgentFilter || undefined,
         source: orderSourceFilter || undefined,
         status: orderStatusFilter || undefined,
-        q: orderSearch.trim() || undefined,
+        q: debouncedOrderSearch.trim() || undefined,
         limit: 80,
       });
       setAgentOrders(res.items || []);
@@ -428,7 +512,14 @@ export function AdminAgentsPage({
     } finally {
       setOrdersLoading(false);
     }
-  }, [token, ledgerAgentFilter, orderSourceFilter, orderStatusFilter, orderSearch, handleApiError]);
+  }, [
+    token,
+    ledgerAgentFilter,
+    orderSourceFilter,
+    orderStatusFilter,
+    debouncedOrderSearch,
+    handleApiError,
+  ]);
 
   const fetchWalletLedger = useCallback(async () => {
     setLedgerLoading(true);
@@ -436,7 +527,7 @@ export function AdminAgentsPage({
       const res = await listAdminAgentLedger(token, {
         agent_id: ledgerAgentFilter || undefined,
         entry_type: ledgerTypeFilter || undefined,
-        q: ledgerSearch.trim() || undefined,
+        q: debouncedLedgerSearch.trim() || undefined,
         limit: 100,
       });
       setWalletLedger(res.items || []);
@@ -446,7 +537,7 @@ export function AdminAgentsPage({
     } finally {
       setLedgerLoading(false);
     }
-  }, [token, ledgerAgentFilter, ledgerTypeFilter, ledgerSearch, handleApiError]);
+  }, [token, ledgerAgentFilter, ledgerTypeFilter, debouncedLedgerSearch, handleApiError]);
 
   const fetchApiLogs = useCallback(async () => {
     setLogsLoading(true);
@@ -454,6 +545,7 @@ export function AdminAgentsPage({
       const res = await listAdminAgentApiLogs(token, {
         agent_id: logsAgentFilter || undefined,
         ok: logsOkFilter === "" ? undefined : logsOkFilter === "true",
+        q: debouncedLogsSearch.trim() || undefined,
         limit: logsLimit,
       });
       setApiLogs(res.items || []);
@@ -462,11 +554,15 @@ export function AdminAgentsPage({
     } finally {
       setLogsLoading(false);
     }
-  }, [token, logsAgentFilter, logsOkFilter, logsLimit, handleApiError]);
+  }, [token, logsAgentFilter, logsOkFilter, debouncedLogsSearch, logsLimit, handleApiError]);
 
   useEffect(() => {
     void fetchAgents();
   }, [fetchAgents]);
+
+  useEffect(() => {
+    void fetchAllAgentOptions();
+  }, [fetchAllAgentOptions]);
 
   useEffect(() => {
     if (activeSubTab === "pricing") {
@@ -526,6 +622,8 @@ export function AdminAgentsPage({
         allow_self_refund_unused: true,
         require_api_signature: false,
       });
+      setHandoffCopied(false);
+      setHandoffCloseConfirmOpen(false);
       setHandoffModal({
         title: "新代理创建成功 · 入驻交接卡",
         agent: res.agent,
@@ -533,6 +631,7 @@ export function AdminAgentsPage({
       });
       pushToast(`已创建代理 ${getAgentName(res.agent)}`, "success");
       void fetchAgents();
+      void fetchAllAgentOptions();
       onMutated();
     } catch (caught) {
       handleApiError(caught, "创建代理失败");
@@ -541,15 +640,25 @@ export function AdminAgentsPage({
     }
   };
 
+  const requestCloseHandoffModal = () => {
+    if (handoffCopied) {
+      setHandoffModal(null);
+      setHandoffCloseConfirmOpen(false);
+      return;
+    }
+    setHandoffCloseConfirmOpen(true);
+  };
+
   // Handlers: Wallet Adjust
   const openWalletModal = (agent: AgentAccount) => {
     setWalletAgent(agent);
     setWalletError(null);
+    setWalletConfirmError(null);
     setWalletForm({
       entry_type: "recharge",
-      amount_yuan: "500",
+      amount_yuan: "",
       payment_method: "alipay",
-      ref_no: buildUniqueRefNo("recharge", "alipay"),
+      ref_no: "",
       note: "",
     });
   };
@@ -558,11 +667,11 @@ export function AdminAgentsPage({
     if (!walletAgent) return null;
     const fen = parseYuanToFen(walletForm.amount_yuan);
     if (fen === null || fen <= 0) {
-      return { valid: false, deltaFen: 0, afterFen: walletAgent.balance_fen };
+      return { hasAmount: false, valid: true, deltaFen: 0, afterFen: walletAgent.balance_fen };
     }
     const deltaFen = walletForm.entry_type === "adjust_minus" ? -fen : fen;
     const afterFen = walletAgent.balance_fen + deltaFen;
-    return { valid: afterFen >= 0, deltaFen, afterFen };
+    return { hasAmount: true, valid: afterFen >= 0, deltaFen, afterFen };
   }, [walletAgent, walletForm.amount_yuan, walletForm.entry_type]);
 
   const handleWalletPrepareConfirm = (event: FormEvent) => {
@@ -582,6 +691,7 @@ export function AdminAgentsPage({
       return;
     }
     setWalletError(null);
+    setWalletConfirmError(null);
     setWalletConfirmOpen(true);
   };
 
@@ -594,6 +704,7 @@ export function AdminAgentsPage({
       return;
     }
     setWalletBusy(true);
+    setWalletConfirmError(null);
     try {
       const res = await adjustAdminAgentWallet(token, walletAgent.agent_id, {
         entry_type: walletForm.entry_type,
@@ -603,22 +714,34 @@ export function AdminAgentsPage({
         note: walletForm.note.trim(),
       });
       setWalletConfirmOpen(false);
+      setWalletConfirmError(null);
       setWalletAgent(null);
       pushToast(
         `调账成功：${getAgentName(res.agent)} 最新余额 ${formatFen(res.agent.balance_fen)}`,
         "success"
       );
       void fetchAgents();
+      void fetchAllAgentOptions();
       if (activeSubTab === "ledger" && ledgerSubView === "wallet") {
         void fetchWalletLedger();
       }
       onMutated();
     } catch (caught) {
-      setWalletConfirmOpen(false);
+      if (caught instanceof ApiError && caught.status === 401) {
+        setWalletConfirmOpen(false);
+        onUnauthorized();
+        return;
+      }
       if (caught instanceof ApiError && caught.status === 409) {
-        setWalletError("该交易流水号已入账过（409 防重拦截），请核对勿重复充值！");
+        const dupMsg =
+          (caught.message || "").trim() ||
+          "该交易流水号已入账过（409 防重拦截），请核对勿重复充值！";
+        setWalletError(dupMsg);
+        setWalletConfirmError(dupMsg);
       } else {
-        handleApiError(caught, "钱包充值/调账失败");
+        const msg = caught instanceof ApiError ? caught.message : "钱包充值/调账失败";
+        setWalletError(msg);
+        setWalletConfirmError(msg);
       }
     } finally {
       setWalletBusy(false);
@@ -674,6 +797,7 @@ export function AdminAgentsPage({
       pushToast("已保存代理配置", "success");
       setEditAgent(null);
       void fetchAgents();
+      void fetchAllAgentOptions();
     } catch (caught) {
       handleApiError(caught, "更新代理配置失败");
     } finally {
@@ -684,6 +808,7 @@ export function AdminAgentsPage({
   const handleConfirmResetCredentials = async () => {
     if (!resetMode) return;
     setResetBusy(true);
+    setResetError(null);
     try {
       const res = await resetAdminAgentCredentials(token, resetMode.agent.agent_id, {
         reset_password: resetMode.reset_password,
@@ -691,7 +816,10 @@ export function AdminAgentsPage({
         reset_api_keys: resetMode.reset_api_keys,
       });
       setResetMode(null);
+      setResetError(null);
       setEditAgent(null);
+      setHandoffCopied(false);
+      setHandoffCloseConfirmOpen(false);
       setHandoffModal({
         title: "凭证已重置 · 请及时发给代理",
         agent: res.agent,
@@ -699,8 +827,14 @@ export function AdminAgentsPage({
       });
       pushToast("凭证重置成功，旧登录态或旧密钥已立即失效", "success");
       void fetchAgents();
+      void fetchAllAgentOptions();
     } catch (caught) {
-      handleApiError(caught, "重置代理凭证失败");
+      if (caught instanceof ApiError && caught.status === 401) {
+        setResetMode(null);
+        onUnauthorized();
+        return;
+      }
+      setResetError(caught instanceof ApiError ? caught.message : "重置代理凭证失败");
     } finally {
       setResetBusy(false);
     }
@@ -710,6 +844,7 @@ export function AdminAgentsPage({
     if (!toggleStatusAgent) return;
     const nextStatus = toggleStatusAgent.status === "active" ? "frozen" : "active";
     setToggleStatusBusy(true);
+    setToggleStatusError(null);
     try {
       await updateAdminAgent(token, toggleStatusAgent.agent_id, { status: nextStatus });
       pushToast(
@@ -719,9 +854,16 @@ export function AdminAgentsPage({
         "success"
       );
       setToggleStatusAgent(null);
+      setToggleStatusError(null);
       void fetchAgents();
+      void fetchAllAgentOptions();
     } catch (caught) {
-      handleApiError(caught, "更新代理状态失败");
+      if (caught instanceof ApiError && caught.status === 401) {
+        setToggleStatusAgent(null);
+        onUnauthorized();
+        return;
+      }
+      setToggleStatusError(caught instanceof ApiError ? caught.message : "更新代理状态失败");
     } finally {
       setToggleStatusBusy(false);
     }
@@ -732,29 +874,38 @@ export function AdminAgentsPage({
     setOverrideAgent(agent);
     setOverrideSearch("");
     setOverrideLoading(true);
-    setOverrideDiscountPct(((agent.discount_bps ?? 10000) / 100).toFixed(0));
+    const initDiscount = ((agent.discount_bps ?? 10000) / 100).toFixed(0);
+    setOverrideDiscountPct(initDiscount);
+    setInitialOverrideDiscountPct(initDiscount);
     try {
       const res = await getAdminAgentOverridePrices(token, agent.agent_id);
       setOverrideFxRate(res.fx_rate || summary?.fx_rate || 7.3);
       setOverrideRows(
-        (res.items || []).map((item: AdminAgentOverridePriceItem) => ({
-          sku_key: item.sku_key,
-          title: item.sku_title || item.title || getSkuShortLabel(item.sku_key),
-          globalEnabled: Boolean(item.global_enabled),
-          defaultPriceFen: item.default_price_fen ?? 0,
-          overrideMode:
-            item.override_enabled === null || item.override_enabled === undefined
-              ? "inherit"
-              : item.override_enabled
-                ? "force_on"
-                : "force_off",
-          overridePriceYuan:
+        (res.items || []).map((item: AdminAgentOverridePriceItemCompat) => {
+          const priceStr =
             item.override_price_fen !== null && item.override_price_fen !== undefined
               ? fenToYuanInput(item.override_price_fen)
-              : "",
-          upstreamCostUsd: item.upstream_cost_usd ?? null,
-          costRmbFen: item.cost_rmb_fen ?? null,
-        }))
+              : "";
+          return {
+            sku_key: item.sku_key,
+            title: item.sku_title || item.title || getSkuShortLabel(item.sku_key),
+            globalEnabled: Boolean(item.global_enabled),
+            defaultPriceFen: item.default_price_fen ?? 0,
+            overrideMode:
+              item.override_enabled === null || item.override_enabled === undefined
+                ? "inherit"
+                : item.override_enabled
+                  ? "force_on"
+                  : "force_off",
+            overridePriceYuan: priceStr,
+            initialPriceYuan: priceStr,
+            upstreamCostUsd: item.upstream_cost_usd ?? null,
+            costRmbFen: item.cost_rmb_fen ?? null,
+            estCostFen: item.est_cost_fen ?? item.cost_rmb_fen ?? null,
+            estProfitFen: item.est_profit_fen ?? null,
+            backendIsInverted: item.is_inverted,
+          };
+        })
       );
     } catch (caught) {
       handleApiError(caught, "加载专属密价失败");
@@ -766,21 +917,41 @@ export function AdminAgentsPage({
 
   const handleSaveOverrides = async () => {
     if (!overrideAgent) return;
-    const discountPctNum = Number(overrideDiscountPct);
+    const discountTrimmed = overrideDiscountPct.trim();
+    const discountPctNum = discountTrimmed ? Number(discountTrimmed) : Number.NaN;
     if (!Number.isFinite(discountPctNum) || discountPctNum < 50 || discountPctNum > 150) {
       pushToast("折扣比例需在 50% 至 150% 之间", "error");
       return;
     }
-    setOverrideSaving(true);
-    try {
-      const items = overrideRows.map((row) => ({
+    const invalidRows: string[] = [];
+    const items = overrideRows.map((row) => {
+      const trimmed = row.overridePriceYuan.trim();
+      let overridePriceFen: number | null = null;
+      if (trimmed !== "") {
+        const parsed = parseYuanToFen(trimmed);
+        if (parsed === null) {
+          invalidRows.push(row.title);
+        } else {
+          overridePriceFen = parsed;
+        }
+      }
+      return {
         sku_key: row.sku_key,
-        override_price_fen: row.overridePriceYuan.trim()
-          ? parseYuanToFen(row.overridePriceYuan)
-          : null,
+        override_price_fen: overridePriceFen,
         override_enabled:
           row.overrideMode === "inherit" ? null : row.overrideMode === "force_on",
-      }));
+      };
+    });
+    if (invalidRows.length > 0) {
+      const sample = invalidRows.slice(0, 3).join("、");
+      pushToast(
+        `有 ${invalidRows.length} 项专属密价格式非法（如：${sample}），请填写非负金额且最多两位小数（或留空继承折扣）`,
+        "error"
+      );
+      return;
+    }
+    setOverrideSaving(true);
+    try {
       await updateAdminAgentOverridePrices(token, overrideAgent.agent_id, {
         discount_bps: Math.round(discountPctNum * 100),
         items,
@@ -796,6 +967,13 @@ export function AdminAgentsPage({
   };
 
   // Handlers: Global Pricing
+  const fxRateValid = useMemo(() => {
+    const trimmed = fxRateInput.trim();
+    if (!trimmed) return false;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 && parsed <= 50;
+  }, [fxRateInput]);
+
   const activeFxRate = useMemo(() => {
     const parsed = Number(fxRateInput);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 7.3;
@@ -807,18 +985,53 @@ export function AdminAgentsPage({
     );
   };
 
+  const pricingCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of pricingRows) {
+      const cat = getSkuCategory(row.sku_key);
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return counts;
+  }, [pricingRows]);
+
+  const activePricingCategories = useMemo(() => {
+    if (pricingRows.length === 0) return SKU_CATEGORY_ORDER;
+    return SKU_CATEGORY_ORDER.filter((meta) => (pricingCategoryCounts.get(meta.category) ?? 0) > 0);
+  }, [pricingRows.length, pricingCategoryCounts]);
+
   const computedPricingRows = useMemo(() => {
     const kw = pricingSearch.trim().toLowerCase();
     return pricingRows
       .map((row) => {
-        const priceFen = parseYuanToFen(row.priceYuan) ?? 0;
+        const parsedPriceFen = parseYuanToFen(row.priceYuan);
+        const priceInvalid = parsedPriceFen === null;
+        const retailInvalid =
+          row.retailYuan.trim() !== "" && parseYuanToFen(row.retailYuan) === null;
+        const maxQtyInvalid = parseBoundedInt(row.maxQty, 1, 100) === null;
+        const reserveMinInvalid = parseBoundedInt(row.reserveMin, 0, 1000) === null;
+        const priceFen = parsedPriceFen;
         const refUsd = row.upstreamCostUsd ?? row.maxCostUsd;
         const costRmbFen = refUsd !== null ? Math.round(refUsd * activeFxRate * 100) : null;
-        const profitFen = costRmbFen !== null ? priceFen - costRmbFen : null;
+        const profitFen =
+          priceFen !== null && costRmbFen !== null ? priceFen - costRmbFen : null;
         const marginPct =
-          profitFen !== null && priceFen > 0 ? (profitFen / priceFen) * 100 : null;
-        const isInverted = profitFen !== null && profitFen <= 0;
-        return { ...row, priceFen, refUsd, costRmbFen, profitFen, marginPct, isInverted };
+          profitFen !== null && priceFen !== null && priceFen > 0
+            ? (profitFen / priceFen) * 100
+            : null;
+        const isInverted = profitFen !== null && profitFen < 0;
+        return {
+          ...row,
+          priceFen,
+          priceInvalid,
+          retailInvalid,
+          maxQtyInvalid,
+          reserveMinInvalid,
+          refUsd,
+          costRmbFen,
+          profitFen,
+          marginPct,
+          isInverted,
+        };
       })
       .filter((row) => {
         if (pricingCategory !== "all" && getSkuCategory(row.sku_key) !== pricingCategory) {
@@ -843,56 +1056,141 @@ export function AdminAgentsPage({
   const invertedEnabledCount = useMemo(() => {
     return pricingRows.filter((row) => {
       if (!row.enabled) return false;
-      const priceFen = parseYuanToFen(row.priceYuan) ?? 0;
+      const priceFen = parseYuanToFen(row.priceYuan);
+      if (priceFen === null) return false;
       const refUsd = row.upstreamCostUsd ?? row.maxCostUsd;
       if (refUsd === null) return false;
-      return priceFen - Math.round(refUsd * activeFxRate * 100) <= 0;
+      return priceFen < Math.round(refUsd * activeFxRate * 100);
     }).length;
   }, [pricingRows, activeFxRate]);
+
+  const displayInvertedCount = pricingLoaded
+    ? invertedEnabledCount
+    : (summary?.inverted_enabled_count ?? 0);
 
   const dirtyPricingCount = useMemo(
     () => pricingRows.filter((row) => row.dirty).length,
     [pricingRows]
   );
 
-  const handleSaveGlobalPricing = async () => {
-    const fxNum = Number(fxRateInput);
-    if (!Number.isFinite(fxNum) || fxNum <= 0 || fxNum > 50) {
-      pushToast("请输入合理的汇率数值（例如 7.30）", "error");
-      return;
-    }
+  const globalsPricingDirty =
+    pricingLoaded &&
+    (fxRateInput !== baselineFxRate || rechargeGuideInput !== baselineRechargeGuide);
+
+  const hasUnsavedPricingChanges = dirtyPricingCount > 0 || globalsPricingDirty;
+
+  const executeSaveGlobalPricing = async (
+    payload: AdminUpdateAgentPricingRequest,
+    fromRiskDialog = false
+  ) => {
     setPricingSaving(true);
+    if (fromRiskDialog) {
+      setPricingRiskError(null);
+    }
     try {
-      const payloadItems = pricingRows.map((row) => {
-        const defaultPriceFen = parseYuanToFen(row.priceYuan) ?? 0;
-        const retailFen = parseYuanToFen(row.retailYuan) ?? 0;
-        const maxQty = Math.max(1, Math.min(100, Math.round(Number(row.maxQty) || 20)));
-        const reserveMin = Math.max(0, Math.min(1000, Math.round(Number(row.reserveMin) || 0)));
-        return {
-          sku_key: row.sku_key,
-          agent_enabled: row.enabled,
-          enabled: row.enabled,
-          default_price_fen: defaultPriceFen,
-          price_fen: defaultPriceFen,
-          suggested_retail_fen: retailFen,
-          max_qty_per_order: maxQty,
-          min_upstream_reserve: reserveMin,
-          upstream_reserve_min: reserveMin,
-        };
-      });
-      await updateAdminAgentPricing(token, {
-        fx_rate: fxNum,
-        recharge_guide: rechargeGuideInput.trim(),
-        items: payloadItems,
-      });
+      await updateAdminAgentPricing(token, payload);
+      setPricingRiskConfirm(null);
+      setPricingRiskError(null);
       pushToast("已保存全局代理参数与全量 SKU 定价", "success");
       void fetchPricing();
       void fetchAgents();
     } catch (caught) {
-      handleApiError(caught, "保存全局代理定价失败");
+      if (fromRiskDialog) {
+        if (caught instanceof ApiError && caught.status === 401) {
+          setPricingRiskConfirm(null);
+          onUnauthorized();
+          return;
+        }
+        setPricingRiskError(
+          caught instanceof ApiError ? caught.message : "保存全局代理定价失败"
+        );
+      } else {
+        handleApiError(caught, "保存全局代理定价失败");
+      }
     } finally {
       setPricingSaving(false);
     }
+  };
+
+  const handleSaveGlobalPricing = async () => {
+    if (!fxRateValid) {
+      pushToast("请输入合理的汇率数值（0.01 至 50，例如 7.30）", "error");
+      return;
+    }
+    const fxNum = Number(fxRateInput.trim());
+    const invalidTitles: string[] = [];
+    const zeroEnabledTitles: string[] = [];
+    const invertedEnabledTitles: string[] = [];
+    const payloadItems: AdminUpdateAgentPricingRequest["items"] = [];
+
+    for (const row of pricingRows) {
+      const defaultPriceFen = parseYuanToFen(row.priceYuan);
+      const retailTrimmed = row.retailYuan.trim();
+      const retailFen = retailTrimmed === "" ? 0 : parseYuanToFen(retailTrimmed);
+      const maxQty = parseBoundedInt(row.maxQty, 1, 100);
+      const reserveMin = parseBoundedInt(row.reserveMin, 0, 1000);
+
+      if (
+        defaultPriceFen === null ||
+        retailFen === null ||
+        maxQty === null ||
+        reserveMin === null
+      ) {
+        invalidTitles.push(row.title);
+        continue;
+      }
+
+      if (row.enabled) {
+        if (defaultPriceFen <= 0) {
+          zeroEnabledTitles.push(row.title);
+        }
+        const refUsd = row.upstreamCostUsd ?? row.maxCostUsd;
+        if (refUsd !== null && defaultPriceFen < Math.round(refUsd * fxNum * 100)) {
+          invertedEnabledTitles.push(row.title);
+        }
+      }
+
+      payloadItems.push({
+        sku_key: row.sku_key,
+        agent_enabled: row.enabled,
+        enabled: row.enabled,
+        default_price_fen: defaultPriceFen,
+        price_fen: defaultPriceFen,
+        suggested_retail_fen: retailFen,
+        max_qty_per_order: maxQty,
+        min_upstream_reserve: reserveMin,
+        upstream_reserve_min: reserveMin,
+      });
+    }
+
+    if (invalidTitles.length > 0) {
+      const sample = invalidTitles.slice(0, 3).join("、");
+      pushToast(
+        `有 ${invalidTitles.length} 款商品价格或参数格式非法（如：${sample}），已标红，请修正后再保存`,
+        "error"
+      );
+      return;
+    }
+
+    const payload: AdminUpdateAgentPricingRequest = {
+      fx_rate: fxNum,
+      recharge_guide: rechargeGuideInput.trim(),
+      items: payloadItems,
+    };
+
+    if (zeroEnabledTitles.length > 0 || invertedEnabledTitles.length > 0) {
+      const affectedTitles = Array.from(new Set([...zeroEnabledTitles, ...invertedEnabledTitles]));
+      setPricingRiskError(null);
+      setPricingRiskConfirm({
+        zeroCount: zeroEnabledTitles.length,
+        invertedCount: invertedEnabledTitles.length,
+        affectedTitles,
+        payload,
+      });
+      return;
+    }
+
+    await executeSaveGlobalPricing(payload, false);
   };
 
   // Handlers: Order Refund Unused
@@ -908,6 +1206,7 @@ export function AdminAgentsPage({
   const handleConfirmRefundUnused = async () => {
     if (!refundTargetOrder) return;
     setRefundBusy(true);
+    setRefundError(null);
     try {
       const res = await refundAdminAgentOrderUnused(
         token,
@@ -919,15 +1218,30 @@ export function AdminAgentsPage({
         "success"
       );
       setRefundTargetOrder(null);
+      setRefundError(null);
       setRefundNote("");
       void fetchOrders();
       void fetchAgents();
       onMutated();
     } catch (caught) {
-      handleApiError(caught, "作废退回失败");
+      if (caught instanceof ApiError && caught.status === 401) {
+        setRefundTargetOrder(null);
+        onUnauthorized();
+        return;
+      }
+      setRefundError(caught instanceof ApiError ? caught.message : "作废退回失败");
     } finally {
       setRefundBusy(false);
     }
+  };
+
+  const toggleLogErrorExpand = (logId: number) => {
+    setExpandedLogIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(logId)) next.delete(logId);
+      else next.add(logId);
+      return next;
+    });
   };
 
   const filteredOverrideRows = useMemo(() => {
@@ -938,13 +1252,65 @@ export function AdminAgentsPage({
     );
   }, [overrideRows, overrideSearch]);
 
+  const overrideRiskStats = useMemo(() => {
+    const discountTrimmed = overrideDiscountPct.trim();
+    const discountNum = discountTrimmed ? Number(discountTrimmed) : Number.NaN;
+    const discountFactor =
+      Number.isFinite(discountNum) && discountNum >= 50 && discountNum <= 150
+        ? discountNum / 100
+        : 1;
+    let invalidCount = 0;
+    let invertedCount = 0;
+    for (const row of overrideRows) {
+      const trimmed = row.overridePriceYuan.trim();
+      const customFen = trimmed ? parseYuanToFen(trimmed) : null;
+      if (trimmed !== "" && customFen === null) {
+        invalidCount += 1;
+        continue;
+      }
+      const effectiveFen =
+        customFen !== null ? customFen : Math.round(row.defaultPriceFen * discountFactor);
+      const costFen =
+        row.estCostFen ??
+        (row.upstreamCostUsd !== null
+          ? Math.round(row.upstreamCostUsd * overrideFxRate * 100)
+          : null);
+      const untouched =
+        trimmed === row.initialPriceYuan && overrideDiscountPct === initialOverrideDiscountPct;
+      const profitFen =
+        costFen !== null ? effectiveFen - costFen : untouched ? row.estProfitFen : null;
+      const isInverted =
+        profitFen !== null ? profitFen < 0 : untouched && Boolean(row.backendIsInverted);
+      const rowEnabled =
+        row.overrideMode === "force_on" || (row.overrideMode === "inherit" && row.globalEnabled);
+      if (rowEnabled && isInverted) {
+        invertedCount += 1;
+      }
+    }
+    return { invalidCount, invertedCount };
+  }, [overrideRows, overrideDiscountPct, initialOverrideDiscountPct, overrideFxRate]);
+
+  const coldStartStep1Done =
+    summary?.recharge_guide_configured === true ||
+    (pricingLoaded && baselineRechargeGuide.trim().length > 0);
+  const coldStartStep2Done = (summary?.enabled_skus_count ?? 0) > 0 && displayInvertedCount === 0;
+  const coldStartStep3Done = (summary?.total_agents ?? 0) > 0;
+  const showColdStartBanner = Boolean(
+    summary &&
+      ((summary.total_agents ?? 0) === 0 || summary.recharge_guide_configured === false)
+  );
+
+  const agentFilterOptions = allAgentOptions.length > 0 ? allAgentOptions : agents;
+
   return (
     <div className="stack-lg">
       <header className="admin-header">
         <div>
           <h1 className="admin-page-title">代理分销总控台</h1>
           <p className="admin-page-sub">
-            管理自有代理账户、支付宝手工入账防重、29 款全量防倒挂拿货价、大代专属密价及 API 自动发货监控。
+            管理自有代理账户、支付宝手工入账防重、
+            {pricingLoaded && pricingRows.length > 0 ? `${pricingRows.length} 款` : "全量"}
+            防倒挂拿货价、大代专属密价及 API 自动发货监控。
           </p>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -959,6 +1325,7 @@ export function AdminAgentsPage({
             className="btn btn-secondary btn-sm"
             onClick={() => {
               void fetchAgents();
+              void fetchAllAgentOptions();
               if (activeSubTab === "pricing") void fetchPricing();
               if (activeSubTab === "ledger") {
                 if (ledgerSubView === "orders") void fetchOrders();
@@ -1027,9 +1394,108 @@ export function AdminAgentsPage({
         <div className="card agent-kpi-card">
           <span className="agent-kpi-label">对代理开放规格</span>
           <strong className="agent-kpi-value">{summary?.enabled_skus_count ?? 0} 款</strong>
-          <span className="agent-kpi-sub">可在定价表按品类微调</span>
+          {displayInvertedCount > 0 ? (
+            <button
+              type="button"
+              className="agent-kpi-link-btn"
+              onClick={() => {
+                setPricingOnlyEnabled(true);
+                setPricingOnlyInverted(true);
+                switchSubTab("pricing");
+              }}
+            >
+              {displayInvertedCount} 款倒挂风险，立即排查 →
+            </button>
+          ) : (
+            <span className="agent-kpi-sub">可在定价表按品类微调</span>
+          )}
         </div>
       </section>
+
+      {/* Cold-Start 3-Step Checklist */}
+      {showColdStartBanner && (
+        <section className="card agent-coldstart-card stack-sm" aria-label="开张 3 步冷启动清单">
+          <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <strong style={{ fontSize: 14 }}>开张 3 步冷启动清单</strong>
+              <span className="card-subtitle" style={{ marginLeft: 8 }}>
+                配齐收款指引、代理价并建好首个代理后自动收起
+              </span>
+            </div>
+            <ToneBadge
+              label={`已完成 ${
+                [coldStartStep1Done, coldStartStep2Done, coldStartStep3Done].filter(Boolean).length
+              } / 3`}
+              tone="info"
+            />
+          </div>
+          <div className="agent-coldstart-steps">
+            <button
+              type="button"
+              className={`agent-coldstart-step ${coldStartStep1Done ? "is-done" : ""}`}
+              onClick={() => switchSubTab("pricing")}
+            >
+              <div className="row-between" style={{ gap: 8 }}>
+                <strong style={{ fontSize: 13 }}>① 填收款指引与汇率</strong>
+                <ToneBadge
+                  label={coldStartStep1Done ? "已配置" : "去配置"}
+                  tone={coldStartStep1Done ? "success" : "warning"}
+                />
+              </div>
+              <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                让代理登录后可见支付宝/微信转账与核账说明
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`agent-coldstart-step ${coldStartStep2Done ? "is-done" : ""}`}
+              onClick={() => switchSubTab("pricing")}
+            >
+              <div className="row-between" style={{ gap: 8 }}>
+                <strong style={{ fontSize: 13 }}>② 核对开放商品与代理价</strong>
+                <ToneBadge
+                  label={
+                    displayInvertedCount > 0
+                      ? `${displayInvertedCount} 款倒挂`
+                      : coldStartStep2Done
+                        ? `已开 ${summary?.enabled_skus_count ?? 0} 款`
+                        : "去核对"
+                  }
+                  tone={
+                    displayInvertedCount > 0
+                      ? "danger"
+                      : coldStartStep2Done
+                        ? "success"
+                        : "warning"
+                  }
+                />
+              </div>
+              <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                确认开放规格与防倒挂拿货价，避免零元或亏本出货
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`agent-coldstart-step ${coldStartStep3Done ? "is-done" : ""}`}
+              onClick={() => {
+                switchSubTab("accounts");
+                setCreateOpen(true);
+              }}
+            >
+              <div className="row-between" style={{ gap: 8 }}>
+                <strong style={{ fontSize: 13 }}>③ 建首个代理并复制交接卡</strong>
+                <ToneBadge
+                  label={coldStartStep3Done ? "已创建" : "去新建"}
+                  tone={coldStartStep3Done ? "success" : "info"}
+                />
+              </div>
+              <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                生成登录密码、API 密钥与一键微信入驻交接文案
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Sub Tabs */}
       <nav className="agent-subtabs" aria-label="代理分销功能切换">
@@ -1046,8 +1512,8 @@ export function AdminAgentsPage({
           onClick={() => switchSubTab("pricing")}
         >
           全局代理定价与防倒挂
-          {invertedEnabledCount > 0 && (
-            <span className="agent-tab-alert-dot">{invertedEnabledCount}</span>
+          {displayInvertedCount > 0 && (
+            <span className="agent-tab-alert-dot">{displayInvertedCount}</span>
           )}
         </button>
         <button
@@ -1233,7 +1699,10 @@ export function AdminAgentsPage({
                               className={`btn btn-sm ${
                                 agent.status === "active" ? "btn-danger" : "btn-secondary"
                               }`}
-                              onClick={() => setToggleStatusAgent(agent)}
+                              onClick={() => {
+                                setToggleStatusError(null);
+                                setToggleStatusAgent(agent);
+                              }}
                             >
                               {agent.status === "active" ? "冻结" : "解冻"}
                             </button>
@@ -1290,7 +1759,7 @@ export function AdminAgentsPage({
                   step="0.01"
                   min="1"
                   max="50"
-                  className="input"
+                  className={`input ${!fxRateValid ? "is-invalid" : ""}`}
                   value={fxRateInput}
                   onChange={(event) => setFxRateInput(event.target.value)}
                 />
@@ -1309,6 +1778,29 @@ export function AdminAgentsPage({
                 />
               </div>
             </div>
+
+            {hasUnsavedPricingChanges && (
+              <div className="agent-unsaved-banner" role="status">
+                <span>
+                  有未保存的更改（
+                  {[
+                    globalsPricingDirty ? "汇率/充值指引已修改" : null,
+                    dirtyPricingCount > 0 ? `${dirtyPricingCount} 款商品定价已修改` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  ），请点击保存使其生效。
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={pricingSaving || pricingLoading}
+                  onClick={() => void handleSaveGlobalPricing()}
+                >
+                  立即保存
+                </button>
+              </div>
+            )}
           </section>
 
           <section className="card stack">
@@ -1320,10 +1812,17 @@ export function AdminAgentsPage({
                   value={pricingCategory}
                   onChange={(event) => setPricingCategory(event.target.value)}
                 >
-                  <option value="all">全部 7 大品类</option>
-                  {SKU_CATEGORY_ORDER.map((meta) => (
+                  <option value="all">
+                    {pricingRows.length > 0
+                      ? `全部 ${activePricingCategories.length} 大品类（${pricingRows.length} 款）`
+                      : "全部品类"}
+                  </option>
+                  {activePricingCategories.map((meta) => (
                     <option key={meta.category} value={meta.category}>
                       {meta.label}
+                      {pricingRows.length > 0
+                        ? `（${pricingCategoryCounts.get(meta.category) ?? 0}）`
+                        : ""}
                     </option>
                   ))}
                 </select>
@@ -1439,10 +1938,9 @@ export function AdminAgentsPage({
                         </td>
                         <td>
                           <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            className="input agent-cell-input"
+                            type="text"
+                            inputMode="decimal"
+                            className={`input agent-cell-input ${row.priceInvalid ? "is-invalid" : ""}`}
                             value={row.priceYuan}
                             onChange={(event) =>
                               updatePricingRow(row.sku_key, { priceYuan: event.target.value })
@@ -1451,10 +1949,9 @@ export function AdminAgentsPage({
                         </td>
                         <td>
                           <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            className="input agent-cell-input"
+                            type="text"
+                            inputMode="decimal"
+                            className={`input agent-cell-input ${row.retailInvalid ? "is-invalid" : ""}`}
                             value={row.retailYuan}
                             onChange={(event) =>
                               updatePricingRow(row.sku_key, { retailYuan: event.target.value })
@@ -1463,10 +1960,11 @@ export function AdminAgentsPage({
                         </td>
                         <td>
                           <input
-                            type="number"
-                            min="1"
-                            max="100"
-                            className="input agent-cell-input is-narrow"
+                            type="text"
+                            inputMode="numeric"
+                            className={`input agent-cell-input is-narrow ${
+                              row.maxQtyInvalid ? "is-invalid" : ""
+                            }`}
                             value={row.maxQty}
                             onChange={(event) =>
                               updatePricingRow(row.sku_key, { maxQty: event.target.value })
@@ -1475,10 +1973,11 @@ export function AdminAgentsPage({
                         </td>
                         <td>
                           <input
-                            type="number"
-                            min="0"
-                            max="1000"
-                            className="input agent-cell-input is-narrow"
+                            type="text"
+                            inputMode="numeric"
+                            className={`input agent-cell-input is-narrow ${
+                              row.reserveMinInvalid ? "is-invalid" : ""
+                            }`}
                             value={row.reserveMin}
                             onChange={(event) =>
                               updatePricingRow(row.sku_key, { reserveMin: event.target.value })
@@ -1486,7 +1985,9 @@ export function AdminAgentsPage({
                           />
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          {row.profitFen === null ? (
+                          {row.priceInvalid ? (
+                            <ToneBadge label="价格格式非法" tone="danger" />
+                          ) : row.profitFen === null ? (
                             <span style={{ color: "var(--ink-3)" }}>待查成本</span>
                           ) : (
                             <div className="stack-xs">
@@ -1543,7 +2044,7 @@ export function AdminAgentsPage({
                 onChange={(event) => setLedgerAgentFilter(event.target.value)}
               >
                 <option value="">全部代理</option>
-                {agents.map((agent) => (
+                {agentFilterOptions.map((agent) => (
                   <option key={agent.agent_id} value={agent.agent_id}>
                     {getAgentName(agent)} (@{agent.username})
                   </option>
@@ -1708,6 +2209,7 @@ export function AdminAgentsPage({
                                     type="button"
                                     className="btn btn-danger btn-sm"
                                     onClick={() => {
+                                      setRefundError(null);
                                       setRefundTargetOrder(order);
                                       setRefundNote("");
                                     }}
@@ -1805,7 +2307,9 @@ export function AdminAgentsPage({
                           {(entry.payment_method || entry.related_order_id || entry.related_order_no) && (
                             <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
                               {[
-                                entry.payment_method,
+                                entry.payment_method
+                                  ? getPaymentMethodLabel(entry.payment_method)
+                                  : null,
                                 entry.related_order_id || entry.related_order_no,
                               ]
                                 .filter(Boolean)
@@ -1837,7 +2341,7 @@ export function AdminAgentsPage({
                 onChange={(event) => setLogsAgentFilter(event.target.value)}
               >
                 <option value="">全部代理</option>
-                {agents.map((agent) => (
+                {agentFilterOptions.map((agent) => (
                   <option key={agent.agent_id} value={agent.agent_id}>
                     {getAgentName(agent)} (@{agent.username})
                   </option>
@@ -1853,6 +2357,14 @@ export function AdminAgentsPage({
                 <option value="true">仅成功</option>
                 <option value="false">仅失败排障</option>
               </select>
+              <input
+                type="search"
+                className="input"
+                style={{ maxWidth: 240 }}
+                placeholder="搜索外部单号 / 接口 / 错误原因..."
+                value={logsSearch}
+                onChange={(event) => setLogsSearch(event.target.value)}
+              />
               <select
                 className="select"
                 style={{ maxWidth: 120 }}
@@ -1900,6 +2412,12 @@ export function AdminAgentsPage({
                     const code = log.http_status ?? log.status_code ?? 0;
                     const extNo = log.external_order_id || log.out_trade_no || "-";
                     const qty = log.quantity ?? log.qty;
+                    const errorText = log.ok
+                      ? "-"
+                      : [log.error_code, log.error_message].filter(Boolean).join("：") ||
+                        "请求失败";
+                    const isLongError = !log.ok && errorText.length > 60;
+                    const isErrorExpanded = expandedLogIds.has(log.log_id);
                     return (
                       <tr key={log.log_id}>
                         <td style={{ whiteSpace: "nowrap", fontSize: 12, color: "var(--ink-3)" }}>
@@ -1929,11 +2447,26 @@ export function AdminAgentsPage({
                             tone={log.ok ? "success" : "danger"}
                           />
                         </td>
-                        <td style={{ fontSize: 12, maxWidth: 220, color: log.ok ? "var(--ink-3)" : "#be123c" }}>
-                          {log.ok
-                            ? "-"
-                            : [log.error_code, log.error_message].filter(Boolean).join("：") ||
-                              "请求失败"}
+                        <td style={{ fontSize: 12, color: log.ok ? "var(--ink-3)" : "#be123c" }}>
+                          <div className="agent-log-error-cell">
+                            <span
+                              className={`agent-log-error-text ${
+                                isLongError && !isErrorExpanded ? "is-clamped" : ""
+                              }`}
+                              title={!log.ok ? errorText : undefined}
+                            >
+                              {errorText}
+                            </span>
+                            {isLongError && (
+                              <button
+                                type="button"
+                                className="agent-log-error-toggle"
+                                onClick={() => toggleLogErrorExpand(log.log_id)}
+                              >
+                                {isErrorExpanded ? "收起" : "展开详情"}
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td style={{ whiteSpace: "nowrap", fontSize: 12, color: "var(--ink-3)" }}>
                           <div>{log.client_ip || "-"}</div>
@@ -2058,6 +2591,27 @@ export function AdminAgentsPage({
 
               <div className="field-group">
                 <label className="field-label">
+                  <span>代理自定义买家售后提示（可选）</span>
+                  <span className="field-hint">
+                    终端买家打开兑换页时将展示此提示，自动隐藏主站自营微信
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="例如：售后问题请联系闲鱼旺旺或微信 xxx"
+                  value={createForm.custom_aftersales_tip}
+                  onChange={(event) =>
+                    setCreateForm((prev) => ({
+                      ...prev,
+                      custom_aftersales_tip: event.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label">
                   <span>备注</span>
                 </label>
                 <input
@@ -2127,7 +2681,7 @@ export function AdminAgentsPage({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setHandoffModal(null)}
+                onClick={requestCloseHandoffModal}
               >
                 <CastoriceIcon name="close" size={18} />
               </button>
@@ -2141,7 +2695,9 @@ export function AdminAgentsPage({
             <div className="credential-box stack-xs">
               <div className="row-between">
                 <span>专属登录网址</span>
-                <CopyButton text={handoffModal.credentials.portal_url || portalUrl} label="复制网址" />
+                <span onClickCapture={() => setHandoffCopied(true)}>
+                  <CopyButton text={handoffModal.credentials.portal_url || portalUrl} label="复制网址" />
+                </span>
               </div>
               <div className="credential-value" style={{ fontSize: 13.5 }}>
                 {handoffModal.credentials.portal_url || portalUrl}
@@ -2171,23 +2727,25 @@ export function AdminAgentsPage({
             </div>
 
             <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-              <CopyButton
-                text={buildWechatHandoffText(
-                  handoffModal.agent,
-                  handoffModal.credentials,
-                  portalOrigin
-                )}
-                label="一键复制整段微信交接文案"
-                toastMessage="已复制代理入驻交接文案"
-                variant="primary"
-                size="md"
-              />
+              <span onClickCapture={() => setHandoffCopied(true)}>
+                <CopyButton
+                  text={buildWechatHandoffText(
+                    handoffModal.agent,
+                    handoffModal.credentials,
+                    portalOrigin
+                  )}
+                  label="一键复制整段微信交接文案"
+                  toastMessage="已复制代理入驻交接文案"
+                  variant="primary"
+                  size="md"
+                />
+              </span>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setHandoffModal(null)}
+                onClick={requestCloseHandoffModal}
               >
-                我已保存，关闭
+                {handoffCopied ? "我已保存，关闭" : "关闭"}
               </button>
             </div>
           </div>
@@ -2231,14 +2789,20 @@ export function AdminAgentsPage({
                       key={item.id}
                       type="button"
                       className={`filter-pill ${
+                        item.id === "adjust_minus" ? "is-negative " : ""
+                      }${
                         walletForm.entry_type === item.id ? "is-active" : ""
                       }`}
                       onClick={() =>
-                        setWalletForm((prev) => ({
-                          ...prev,
-                          entry_type: item.id,
-                          ref_no: buildUniqueRefNo(item.id, prev.payment_method),
-                        }))
+                        {
+                          setWalletForm((prev) => ({
+                            ...prev,
+                            entry_type: item.id,
+                            ref_no: prev.ref_no.trim() ? prev.ref_no : "",
+                          }));
+                          setWalletError(null);
+                          setWalletConfirmError(null);
+                        }
                       }
                     >
                       {item.label}
@@ -2257,6 +2821,11 @@ export function AdminAgentsPage({
                     step="0.01"
                     min="0.01"
                     className="input"
+                    placeholder={
+                      walletForm.entry_type === "adjust_minus"
+                        ? "请输入扣减金额，如 100"
+                        : "请输入实收金额，如 500"
+                    }
                     value={walletForm.amount_yuan}
                     onChange={(event) => {
                       setWalletForm((prev) => ({ ...prev, amount_yuan: event.target.value }));
@@ -2264,22 +2833,28 @@ export function AdminAgentsPage({
                     }}
                   />
                   <div className="issue-qty-pills">
-                    {QUICK_RECHARGE_AMOUNTS.map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        className={`filter-pill ${
-                          walletForm.amount_yuan === String(amt) ? "is-active" : ""
-                        }`}
-                        style={{ minHeight: 28, padding: "0 10px" }}
-                        onClick={() => {
-                          setWalletForm((prev) => ({ ...prev, amount_yuan: String(amt) }));
-                          setWalletError(null);
-                        }}
-                      >
-                        +¥{amt}
-                      </button>
-                    ))}
+                    {(walletForm.entry_type === "adjust_minus"
+                      ? QUICK_DEBIT_AMOUNTS
+                      : QUICK_RECHARGE_AMOUNTS
+                    ).map((amt) => {
+                      const isDebit = walletForm.entry_type === "adjust_minus";
+                      return (
+                        <button
+                          key={`${isDebit ? "debit" : "credit"}-${amt}`}
+                          type="button"
+                          className={`filter-pill ${isDebit ? "is-negative " : ""}${
+                            walletForm.amount_yuan === String(amt) ? "is-active" : ""
+                          }`}
+                          style={{ minHeight: 28, padding: "0 10px" }}
+                          onClick={() => {
+                            setWalletForm((prev) => ({ ...prev, amount_yuan: String(amt) }));
+                            setWalletError(null);
+                          }}
+                        >
+                          {isDebit ? `-¥${amt}` : `+¥${amt}`}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2305,13 +2880,15 @@ export function AdminAgentsPage({
               <div className="field-group">
                 <label className="field-label">
                   <span>支付宝交易流水号 / 凭证号 (ref_no) *</span>
-                  <span className="field-hint">后端唯一键拦截，同单号防充两遍</span>
+                  <span className="field-hint">
+                    直接粘贴支付宝/微信交易订单号（系统跨代理唯一防重充）
+                  </span>
                 </label>
                 <div className="issue-inline-action">
                   <input
                     type="text"
                     className="input"
-                    placeholder="粘贴支付宝订单号或点击右侧生成防重单号"
+                    placeholder="直接粘贴支付宝/微信交易订单号（系统跨代理唯一防重充）"
                     value={walletForm.ref_no}
                     onChange={(event) => {
                       setWalletForm((prev) => ({ ...prev, ref_no: event.target.value }));
@@ -2321,14 +2898,15 @@ export function AdminAgentsPage({
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() =>
+                    onClick={() => {
                       setWalletForm((prev) => ({
                         ...prev,
                         ref_no: buildUniqueRefNo(prev.entry_type, prev.payment_method),
-                      }))
-                    }
+                      }));
+                      setWalletError(null);
+                    }}
                   >
-                    生成防重单号
+                    无单号？生成临时凭证
                   </button>
                 </div>
               </div>
@@ -2349,15 +2927,33 @@ export function AdminAgentsPage({
               </div>
 
               {walletPreview && (
-                <div className="agent-balance-preview">
+                <div
+                  className={`agent-balance-preview ${
+                    walletPreview.hasAmount &&
+                    (walletForm.entry_type === "adjust_minus" || !walletPreview.valid)
+                      ? "is-negative"
+                      : ""
+                  }`}
+                >
                   <span>
                     当前余额 <strong>{formatFen(walletAgent.balance_fen)}</strong>
                   </span>
                   <span>→</span>
-                  <span style={{ color: walletPreview.valid ? "#0f766e" : "#be123c" }}>
-                    变动后余额 <strong>{formatFen(walletPreview.afterFen)}</strong>（
-                    {formatSignedFen(walletPreview.deltaFen)}）
-                  </span>
+                  {walletPreview.hasAmount ? (
+                    <span
+                      style={{
+                        color:
+                          !walletPreview.valid || walletForm.entry_type === "adjust_minus"
+                            ? "#be123c"
+                            : "#0f766e",
+                      }}
+                    >
+                      变动后余额 <strong>{formatFen(walletPreview.afterFen)}</strong>（
+                      {formatSignedFen(walletPreview.deltaFen)}）
+                    </span>
+                  ) : (
+                    <span style={{ color: "var(--ink-3)" }}>请输入有效金额后预览变动余额</span>
+                  )}
                 </div>
               )}
 
@@ -2577,42 +3173,45 @@ export function AdminAgentsPage({
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    onClick={() =>
+                    onClick={() => {
+                      setResetError(null);
                       setResetMode({
                         agent: editAgent,
                         reset_password: true,
                         reset_api_keys: false,
                         new_password: "",
-                      })
-                    }
+                      });
+                    }}
                   >
                     重置登录密码
                   </button>
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    onClick={() =>
+                    onClick={() => {
+                      setResetError(null);
                       setResetMode({
                         agent: editAgent,
                         reset_password: false,
                         reset_api_keys: true,
                         new_password: "",
-                      })
-                    }
+                      });
+                    }}
                   >
                     重置 API Key & Secret
                   </button>
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    onClick={() =>
+                    onClick={() => {
+                      setResetError(null);
                       setResetMode({
                         agent: editAgent,
                         reset_password: true,
                         reset_api_keys: true,
                         new_password: "",
-                      })
-                    }
+                      });
+                    }}
                   >
                     同时全部重置
                   </button>
@@ -2669,6 +3268,18 @@ export function AdminAgentsPage({
                 onChange={(event) => setOverrideSearch(event.target.value)}
               />
               <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                {overrideRiskStats.invalidCount > 0 && (
+                  <ToneBadge
+                    label={`${overrideRiskStats.invalidCount} 项格式非法`}
+                    tone="danger"
+                  />
+                )}
+                {overrideRiskStats.invertedCount > 0 && (
+                  <ToneBadge
+                    label={`${overrideRiskStats.invertedCount} 款已开放 SKU 倒挂预警`}
+                    tone="danger"
+                  />
+                )}
                 <span style={{ fontSize: 13 }}>全局折上折（%）：</span>
                 <input
                   type="number"
@@ -2698,23 +3309,47 @@ export function AdminAgentsPage({
                   </thead>
                   <tbody>
                     {filteredOverrideRows.map((row) => {
-                      const discountFactor = (Number(overrideDiscountPct) || 100) / 100;
-                      const customFen = row.overridePriceYuan.trim()
-                        ? parseYuanToFen(row.overridePriceYuan)
-                        : null;
+                      const discountTrimmed = overrideDiscountPct.trim();
+                      const discountNum = discountTrimmed ? Number(discountTrimmed) : Number.NaN;
+                      const discountFactor =
+                        Number.isFinite(discountNum) && discountNum >= 50 && discountNum <= 150
+                          ? discountNum / 100
+                          : 1;
+                      const trimmedPrice = row.overridePriceYuan.trim();
+                      const customFen = trimmedPrice ? parseYuanToFen(trimmedPrice) : null;
+                      const priceInvalid = trimmedPrice !== "" && customFen === null;
                       const effectiveFen =
-                        customFen !== null
-                          ? customFen
-                          : Math.round(row.defaultPriceFen * discountFactor);
+                        priceInvalid
+                          ? null
+                          : customFen !== null
+                            ? customFen
+                            : Math.round(row.defaultPriceFen * discountFactor);
                       const costFen =
+                        row.estCostFen ??
                         row.costRmbFen ??
                         (row.upstreamCostUsd !== null
                           ? Math.round(row.upstreamCostUsd * overrideFxRate * 100)
                           : null);
-                      const profitFen = costFen !== null ? effectiveFen - costFen : null;
-                      const isInverted = profitFen !== null && profitFen <= 0;
+                      const untouched =
+                        trimmedPrice === row.initialPriceYuan &&
+                        overrideDiscountPct === initialOverrideDiscountPct;
+                      const profitFen =
+                        effectiveFen === null
+                          ? null
+                          : costFen !== null
+                            ? effectiveFen - costFen
+                            : untouched
+                              ? row.estProfitFen
+                              : null;
+                      const isInverted =
+                        profitFen !== null
+                          ? profitFen < 0
+                          : untouched && Boolean(row.backendIsInverted);
                       return (
-                        <tr key={row.sku_key} className={isInverted ? "agent-row-inverted" : ""}>
+                        <tr
+                          key={row.sku_key}
+                          className={isInverted || priceInvalid ? "agent-row-inverted" : ""}
+                        >
                           <td>
                             <div style={{ fontWeight: 600 }}>{row.title}</div>
                             <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
@@ -2750,10 +3385,9 @@ export function AdminAgentsPage({
                           </td>
                           <td>
                             <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              className="input agent-cell-input"
+                              type="text"
+                              inputMode="decimal"
+                              className={`input agent-cell-input ${priceInvalid ? "is-invalid" : ""}`}
                               placeholder="留空按折扣"
                               value={row.overridePriceYuan}
                               onChange={(event) => {
@@ -2769,12 +3403,19 @@ export function AdminAgentsPage({
                             />
                           </td>
                           <td style={{ whiteSpace: "nowrap", fontSize: 12.5 }}>
-                            <div>
-                              <strong>{formatFen(effectiveFen)}</strong>
-                            </div>
-                            {profitFen !== null && (
-                              <div style={{ color: isInverted ? "#be123c" : "#0f766e" }}>
-                                毛利 {formatSignedFen(profitFen)}
+                            {priceInvalid || effectiveFen === null ? (
+                              <ToneBadge label="密价格式非法" tone="danger" />
+                            ) : (
+                              <div className="stack-xs">
+                                <div>
+                                  <strong>{formatFen(effectiveFen)}</strong>
+                                </div>
+                                {profitFen !== null && (
+                                  <div style={{ color: isInverted ? "#be123c" : "#0f766e" }}>
+                                    毛利 {formatSignedFen(profitFen)}
+                                  </div>
+                                )}
+                                {isInverted && <ToneBadge label="倒挂预警" tone="danger" />}
                               </div>
                             )}
                           </td>
@@ -2815,8 +3456,12 @@ export function AdminAgentsPage({
         confirmLabel={walletForm.entry_type === "adjust_minus" ? "确认扣减余额" : "确认入账"}
         confirmVariant={walletForm.entry_type === "adjust_minus" ? "danger" : "primary"}
         busy={walletBusy}
+        errorMessage={walletConfirmError}
         onConfirm={() => void handleWalletConfirmSubmit()}
-        onClose={() => setWalletConfirmOpen(false)}
+        onClose={() => {
+          setWalletConfirmOpen(false);
+          setWalletConfirmError(null);
+        }}
       >
         {walletAgent && walletPreview && (
           <div className="stack-xs" style={{ fontSize: 13.5 }}>
@@ -2825,7 +3470,7 @@ export function AdminAgentsPage({
             </p>
             <p>
               类型：<strong>{getLedgerEntryLabel(walletForm.entry_type).label}</strong> · 收款方式：
-              <strong>{walletForm.payment_method}</strong>
+              <strong>{getPaymentMethodLabel(walletForm.payment_method)}</strong>
             </p>
             <p>
               变动金额：
@@ -2850,8 +3495,12 @@ export function AdminAgentsPage({
         confirmLabel={toggleStatusAgent?.status === "active" ? "确认冻结" : "确认解冻"}
         confirmVariant={toggleStatusAgent?.status === "active" ? "danger" : "primary"}
         busy={toggleStatusBusy}
+        errorMessage={toggleStatusError}
         onConfirm={() => void handleConfirmToggleStatus()}
-        onClose={() => setToggleStatusAgent(null)}
+        onClose={() => {
+          setToggleStatusAgent(null);
+          setToggleStatusError(null);
+        }}
       >
         {toggleStatusAgent && (
           <p style={{ fontSize: 13.5 }}>
@@ -2868,8 +3517,12 @@ export function AdminAgentsPage({
         confirmLabel="确认重置并生成新凭证"
         confirmVariant="danger"
         busy={resetBusy}
+        errorMessage={resetError}
         onConfirm={() => void handleConfirmResetCredentials()}
-        onClose={() => setResetMode(null)}
+        onClose={() => {
+          setResetMode(null);
+          setResetError(null);
+        }}
       >
         {resetMode && (
           <div className="stack-sm">
@@ -2906,8 +3559,12 @@ export function AdminAgentsPage({
         confirmLabel="确认作废并退款"
         confirmVariant="danger"
         busy={refundBusy}
+        errorMessage={refundError}
         onConfirm={() => void handleConfirmRefundUnused()}
-        onClose={() => setRefundTargetOrder(null)}
+        onClose={() => {
+          setRefundTargetOrder(null);
+          setRefundError(null);
+        }}
       >
         {refundTargetOrder && (
           <div className="stack-sm">
@@ -2930,6 +3587,75 @@ export function AdminAgentsPage({
             </div>
           </div>
         )}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={Boolean(pricingRiskConfirm)}
+        title="检测到 0 元或倒挂定价 · 确认仍要保存？"
+        confirmLabel="确认风险并保存"
+        confirmVariant="danger"
+        busy={pricingSaving}
+        errorMessage={pricingRiskError}
+        onConfirm={() => {
+          if (pricingRiskConfirm) {
+            void executeSaveGlobalPricing(pricingRiskConfirm.payload, true);
+          }
+        }}
+        onClose={() => {
+          setPricingRiskConfirm(null);
+          setPricingRiskError(null);
+        }}
+      >
+        {pricingRiskConfirm && (
+          <div className="stack-xs" style={{ fontSize: 13.5 }}>
+            <p>
+              当前已开放的商品规格中，检测到
+              {pricingRiskConfirm.zeroCount > 0 ? (
+                <>
+                  {" "}
+                  <strong style={{ color: "#be123c" }}>
+                    {pricingRiskConfirm.zeroCount} 款单价 ≤ 0 元
+                  </strong>
+                </>
+              ) : null}
+              {pricingRiskConfirm.zeroCount > 0 && pricingRiskConfirm.invertedCount > 0
+                ? "、"
+                : ""}
+              {pricingRiskConfirm.invertedCount > 0 ? (
+                <>
+                  {" "}
+                  <strong style={{ color: "#be123c" }}>
+                    {pricingRiskConfirm.invertedCount} 款存在倒挂亏损风险
+                  </strong>
+                </>
+              ) : null}
+              ，保存后代理将按此价格实时拿货。
+            </p>
+            <p style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
+              涉及规格：
+              {pricingRiskConfirm.affectedTitles.slice(0, 6).join("、")}
+              {pricingRiskConfirm.affectedTitles.length > 6
+                ? ` 等共 ${pricingRiskConfirm.affectedTitles.length} 款`
+                : ""}
+            </p>
+          </div>
+        )}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={handoffCloseConfirmOpen && Boolean(handoffModal)}
+        title="尚未复制代理凭证，确认关闭？"
+        confirmLabel="确认直接关闭"
+        confirmVariant="danger"
+        onConfirm={() => {
+          setHandoffCloseConfirmOpen(false);
+          setHandoffModal(null);
+        }}
+        onClose={() => setHandoffCloseConfirmOpen(false)}
+      >
+        <p style={{ fontSize: 13.5 }}>
+          你尚未点击任何复制按钮。初始密码与 API Secret 仅本次展示明文，关闭后将永久无法再次查看，只能重新重置。
+        </p>
       </ConfirmDialog>
     </div>
   );

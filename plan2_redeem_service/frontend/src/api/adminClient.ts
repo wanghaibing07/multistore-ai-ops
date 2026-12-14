@@ -14,9 +14,11 @@ import type {
   AdminAgentApiLogsResponse,
   AdminAgentLedgerResponse,
   AdminAgentOrdersResponse,
+  AdminAgentOverridePriceItem,
   AdminAgentOverridePricesResponse,
   AdminAgentPricingResponse,
   AdminAgentsListResponse,
+  AdminAgentsSummary,
   AdminBatchCodeRequest,
   AdminBatchCodeResponse,
   AdminBatchesResponse,
@@ -636,15 +638,35 @@ export async function updateAdminDotStatus(
    Admin Agent Distribution APIs
    ========================================================================= */
 
+export interface AdminAgentsSummaryCompat extends AdminAgentsSummary {
+  inverted_enabled_count?: number;
+  recharge_guide_configured?: boolean;
+}
+
+export interface AdminAgentsListResponseCompat extends Omit<AdminAgentsListResponse, "summary"> {
+  summary: AdminAgentsSummaryCompat;
+}
+
+export interface AdminAgentOverridePriceItemCompat extends AdminAgentOverridePriceItem {
+  est_cost_fen?: number | null;
+  est_profit_fen?: number | null;
+  is_inverted?: boolean;
+}
+
+export interface AdminAgentOverridePricesResponseCompat
+  extends Omit<AdminAgentOverridePricesResponse, "items"> {
+  items: AdminAgentOverridePriceItemCompat[];
+}
+
 export async function listAdminAgents(
   token: string,
   params: { status?: string; q?: string } = {}
-): Promise<AdminAgentsListResponse> {
+): Promise<AdminAgentsListResponseCompat> {
   const search = new URLSearchParams();
   if (params.status) search.set("status", params.status);
   if (params.q) search.set("q", params.q);
   const qs = search.toString();
-  return requestJson<AdminAgentsListResponse>(`/api/v1/admin/agents${qs ? `?${qs}` : ""}`, {
+  return requestJson<AdminAgentsListResponseCompat>(`/api/v1/admin/agents${qs ? `?${qs}` : ""}`, {
     headers: authHeaders(token),
   });
 }
@@ -725,8 +747,8 @@ export async function updateAdminAgentPricing(
 export async function getAdminAgentOverridePrices(
   token: string,
   agentId: string
-): Promise<AdminAgentOverridePricesResponse> {
-  return requestJson<AdminAgentOverridePricesResponse>(
+): Promise<AdminAgentOverridePricesResponseCompat> {
+  return requestJson<AdminAgentOverridePricesResponseCompat>(
     `/api/v1/admin/agents/${encodeURIComponent(agentId)}/prices`,
     { headers: authHeaders(token) }
   );
@@ -736,8 +758,8 @@ export async function updateAdminAgentOverridePrices(
   token: string,
   agentId: string,
   payload: AdminUpdateAgentOverridePricesRequest
-): Promise<AdminAgentOverridePricesResponse> {
-  return requestJson<AdminAgentOverridePricesResponse>(
+): Promise<AdminAgentOverridePricesResponseCompat> {
+  return requestJson<AdminAgentOverridePricesResponseCompat>(
     `/api/v1/admin/agents/${encodeURIComponent(agentId)}/prices`,
     {
       method: "PUT",
@@ -815,12 +837,14 @@ export async function listAdminAgentApiLogs(
   params: {
     agent_id?: string;
     ok?: boolean;
+    q?: string;
     limit?: number;
   } = {}
 ): Promise<AdminAgentApiLogsResponse> {
   const search = new URLSearchParams();
   if (params.agent_id) search.set("agent_id", params.agent_id);
   if (params.ok !== undefined) search.set("ok", params.ok ? "true" : "false");
+  if (params.q) search.set("q", params.q);
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   const qs = search.toString();
   return requestJson<AdminAgentApiLogsResponse>(

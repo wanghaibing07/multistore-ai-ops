@@ -1122,6 +1122,12 @@ def create_app(
             return error("CODE_NOT_FOUND", "没找到这个兑换码", 404)
         if outcome == "CANNOT_REVOKE_COMPLETED":
             return error("CANNOT_REVOKE_COMPLETED", "这笔单已经完成了，不能作废", 409)
+        if outcome == "AGENT_UNUSED_USE_REFUND":
+            return error(
+                "AGENT_UNUSED_USE_REFUND",
+                "代理渠道未用兑换码请前往「代理分销 → 资金流水 & 提货订单」执行「退未用码」，以同步退还代理钱包余额",
+                409,
+            )
         if outcome == "UPSTREAM_ORDER_ACTIVE":
             return error(
                 "UPSTREAM_ORDER_ACTIVE",
@@ -1813,10 +1819,11 @@ def create_app(
     def admin_list_agent_api_logs(
         agent_id: Optional[str] = None,
         ok: Optional[bool] = None,
+        q: Optional[str] = None,
         limit: int = Query(50, ge=1, le=200),
         agent_svc: AgentService = Depends(get_agent_service),
     ) -> dict[str, Any]:
-        return agent_svc.list_api_logs(agent_id=agent_id, ok=ok, limit=limit)
+        return agent_svc.list_api_logs(agent_id=agent_id, ok=ok, q=q, limit=limit)
 
     @app.patch("/api/v1/admin/agents/{agent_id}", dependencies=[Depends(require_admin)])
     def admin_update_agent(
@@ -1890,10 +1897,12 @@ def create_app(
 
     @app.post("/api/v1/agent/auth/login")
     def agent_login(
+        request: Request,
         body: AgentLoginRequest,
         agent_svc: AgentService = Depends(get_agent_service),
     ) -> dict[str, Any]:
-        return agent_svc.login_agent(body.username, body.password)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        return agent_svc.login_agent(body.username, body.password, client_ip=client_ip)
 
     @app.get("/api/v1/agent/me")
     def agent_me(
@@ -2137,7 +2146,8 @@ def create_app(
     ) -> Any:
         started = time.monotonic()
         raw_body = await request.body()
-        params = _parse_partner_body(request, raw_body)
+        has_header_sig = bool((request.headers.get("x-signature") or "").strip())
+        params = _parse_partner_body(request, raw_body, include_query=not has_header_sig)
         api_key = _extract_partner_api_key(request, params)
         client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
         agent_id = ""
@@ -2155,6 +2165,7 @@ def create_app(
                 headers=dict(request.headers),
                 params=params,
                 client_ip=client_ip,
+                idempotency_key=external_order_id,
             )
             agent_id = agent_row["agent_id"]
             if not sku_key:
@@ -2212,7 +2223,8 @@ def create_app(
     ) -> Any:
         started = time.monotonic()
         raw_body = await request.body()
-        params = _parse_partner_body(request, raw_body)
+        has_header_sig = bool((request.headers.get("x-signature") or "").strip())
+        params = _parse_partner_body(request, raw_body, include_query=not has_header_sig)
         api_key = _extract_partner_api_key(request, params)
         client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
         agent_id = ""
@@ -2240,6 +2252,7 @@ def create_app(
                 headers=dict(request.headers),
                 params=params,
                 client_ip=client_ip,
+                idempotency_key=external_order_id,
             )
             agent_id = agent_row["agent_id"]
             if not sku_key:
@@ -2366,7 +2379,8 @@ def create_app(
     ) -> Any:
         started = time.monotonic()
         raw_body = await request.body()
-        params = _parse_partner_body(request, raw_body)
+        has_header_sig = bool((request.headers.get("x-signature") or "").strip())
+        params = _parse_partner_body(request, raw_body, include_query=not has_header_sig)
         api_key = _extract_partner_api_key(request, params)
         client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
         agent_id = ""
@@ -2379,6 +2393,7 @@ def create_app(
                 headers=dict(request.headers),
                 params=params,
                 client_ip=client_ip,
+                idempotency_key="",
             )
             agent_id = agent_row["agent_id"]
             raw_codes = params.get("codes")
@@ -2505,22 +2520,29 @@ def _is_trusted_proxy_peer(peer: str, trusted_proxy_ips: str) -> bool:
     tokens = [part.strip() for part in re.split(r"[\s,;]+", trusted_proxy_ips or "") if part.strip()]
     if not tokens:
         return False
-    peer_addr: Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]
+    raw_peer_addr: Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]
     try:
-        peer_addr = ipaddress.ip_address(clean_peer)
+        raw_peer_addr = ipaddress.ip_address(clean_peer)
     except ValueError:
-        peer_addr = None
+        raw_peer_addr = None
+    peer_addr = getattr(raw_peer_addr, "ipv4_mapped", None) or raw_peer_addr if raw_peer_addr is not None else None
     for token in tokens:
         if token == clean_peer:
             return True
-        if peer_addr is None:
+        if peer_addr is None or raw_peer_addr is None:
             continue
         try:
             if "/" in token:
-                if peer_addr in ipaddress.ip_network(token, strict=False):
+                net = ipaddress.ip_network(token, strict=False)
+                if (peer_addr.version == net.version and peer_addr in net) or (
+                    raw_peer_addr.version == net.version and raw_peer_addr in net
+                ):
                     return True
-            elif peer_addr == ipaddress.ip_address(token):
-                return True
+            else:
+                token_addr = ipaddress.ip_address(token)
+                token_addr = getattr(token_addr, "ipv4_mapped", None) or token_addr
+                if peer_addr == token_addr:
+                    return True
         except ValueError:
             continue
     return False
@@ -2544,8 +2566,13 @@ def _extract_client_ip(request: Request, trusted_proxy_ips: str = "127.0.0.1,::1
     return peer_ip
 
 
-def _parse_partner_body(request: Request, raw_body: bytes) -> dict[str, Any]:
-    params: dict[str, Any] = {key: value for key, value in request.query_params.items()}
+def _parse_partner_body(
+    request: Request,
+    raw_body: bytes,
+    *,
+    include_query: bool = True,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {key: value for key, value in request.query_params.items()} if include_query else {}
     if not raw_body:
         return params
     content_type = (request.headers.get("content-type") or "").lower()
@@ -2578,6 +2605,10 @@ def _extract_partner_api_key(request: Request, params: dict[str, Any]) -> str:
         return auth[7:].strip()
     for candidate in ("api_key", "app_key", "apiKey", "appKey"):
         value = params.get(candidate)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    for candidate in ("api_key", "app_key", "apiKey", "appKey"):
+        value = request.query_params.get(candidate)
         if value is not None and str(value).strip():
             return str(value).strip()
     return ""

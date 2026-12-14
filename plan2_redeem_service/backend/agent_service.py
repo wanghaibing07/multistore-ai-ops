@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -21,6 +22,8 @@ from .config import Settings
 from .db import Ledger, now_iso
 from .service import SKUS, Service, _mask_email_address
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_AGENT_FX_RATE = 7.30
 DEFAULT_AGENT_RECHARGE_GUIDE = (
     "请先联系管理员获取支付宝收款信息，转账备注您的代理账号，"
@@ -32,6 +35,12 @@ AGENT_STATUSES = frozenset({"active", "frozen"})
 AGENT_ORDER_SOURCES = frozenset({"portal", "api_generic", "api_agiso", "api_ldxp"})
 MAX_TX_FEN = 100_000_000
 MAX_BALANCE_FEN = 10_000_000_000
+LOGIN_FAIL_WINDOW_SECONDS = 600.0
+LOGIN_MAX_FAILURES = 8
+LOGIN_LOCKOUT_SECONDS = 600.0
+LOGIN_TRACKER_MAX_ENTRIES = 4096
+PARTNER_REPLAY_TTL_SECONDS = 600.0
+_DUMMY_PASSWORD_HASH = "scrypt$" + ("00" * 16) + "$" + ("00" * 32)
 
 DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
     "gpt_plus_ggpay": {
@@ -213,8 +222,43 @@ def _mask_api_key(api_key: str) -> str:
 def _normalize_ip_entries(raw: str) -> list[str]:
     if not raw or not raw.strip():
         return []
-    parts = re.split(r"[\s,;]+", raw.strip())
+    cleaned = re.sub(r"[，；、]+", ",", raw.strip())
+    parts = re.split(r"[\s,;]+", cleaned)
     return [item.strip() for item in parts if item.strip()]
+
+
+def normalize_ip_whitelist(raw: str) -> str:
+    entries = _normalize_ip_entries(raw)
+    if not entries:
+        return ""
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if "/" in entry:
+            try:
+                net = ipaddress.ip_network(entry, strict=False)
+            except ValueError as exc:
+                raise AgentServiceError(
+                    "INVALID_IP_WHITELIST",
+                    f"IP 白名单包含非法网段：{entry}（仅支持合法 IPv4、IPv6 或 CIDR 网段）",
+                    400,
+                ) from exc
+            canonical = str(net)
+        else:
+            try:
+                addr = ipaddress.ip_address(entry)
+            except ValueError as exc:
+                raise AgentServiceError(
+                    "INVALID_IP_WHITELIST",
+                    f"IP 白名单包含非法地址：{entry}（仅支持合法 IPv4、IPv6 或 CIDR 网段）",
+                    400,
+                ) from exc
+            addr = getattr(addr, "ipv4_mapped", None) or addr
+            canonical = str(addr)
+        if canonical not in seen:
+            seen.add(canonical)
+            normalized.append(canonical)
+    return ",".join(normalized)
 
 
 def _ip_matches_whitelist(client_ip: str, whitelist_raw: str) -> bool:
@@ -225,21 +269,27 @@ def _ip_matches_whitelist(client_ip: str, whitelist_raw: str) -> bool:
     if not clean_ip:
         return False
     try:
-        addr = ipaddress.ip_address(clean_ip)
+        raw_addr = ipaddress.ip_address(clean_ip)
     except ValueError:
         return clean_ip in entries
+    addr = getattr(raw_addr, "ipv4_mapped", None) or raw_addr
     for entry in entries:
         if entry == "*":
             return True
         if "/" in entry:
             try:
-                if addr in ipaddress.ip_network(entry, strict=False):
+                net = ipaddress.ip_network(entry, strict=False)
+                if (addr.version == net.version and addr in net) or (
+                    raw_addr.version == net.version and raw_addr in net
+                ):
                     return True
             except ValueError:
                 continue
         else:
             try:
-                if addr == ipaddress.ip_address(entry):
+                entry_addr = ipaddress.ip_address(entry)
+                entry_addr = getattr(entry_addr, "ipv4_mapped", None) or entry_addr
+                if addr == entry_addr:
                     return True
             except ValueError:
                 if clean_ip == entry:
@@ -279,6 +329,11 @@ class AgentService:
         self.service = service
         self._rate_lock = threading.Lock()
         self._rate_windows: dict[str, deque[float]] = defaultdict(deque)
+        self._replay_lock = threading.Lock()
+        self._replay_cache: dict[str, float] = {}
+        self._login_lock = threading.Lock()
+        self._login_failures: dict[tuple[str, str], deque[float]] = {}
+        self._login_locked_until: dict[tuple[str, str], float] = {}
         self.ledger.seed_agent_catalog(SKUS, DEFAULT_AGENT_CATALOG)
 
     # ------------------------------------------------------------------
@@ -597,6 +652,10 @@ class AgentService:
                 """SELECT COUNT(*) AS cnt FROM agent_sku_catalog
                    WHERE agent_enabled=1 AND default_price_fen > 0"""
             ).fetchone()
+            enabled_catalog_rows = conn.execute(
+                """SELECT sku_key, default_price_fen FROM agent_sku_catalog
+                   WHERE agent_enabled=1"""
+            ).fetchall()
 
         today_orders_count = len(today_orders)
         today_revenue_fen = 0
@@ -622,6 +681,24 @@ class AgentService:
 
         today_est_profit_fen = today_revenue_fen - today_est_cost_fen
         open_sku_count = int(open_sku_row["cnt"] or 0)
+        inverted_enabled_count = 0
+        for cat_row in enabled_catalog_rows:
+            sku_key = cat_row["sku_key"]
+            if sku_key not in SKUS:
+                continue
+            if sku_key not in cost_cache:
+                _, _, _, _, est_cost = self._sku_est_cost_fen(
+                    sku_key,
+                    fx_rate,
+                    sku_map=sku_map,
+                    cached_catalog=cached_catalog,
+                )
+                cost_cache[sku_key] = est_cost
+            if int(cat_row["default_price_fen"]) < cost_cache[sku_key]:
+                inverted_enabled_count += 1
+        recharge_guide_configured = bool(
+            (self.ledger.get_runtime_settings().get("agent_recharge_guide") or "").strip()
+        )
         return {
             "total_agents": int(agent_agg["total_agents"] or 0),
             "active_agents": int(agent_agg["active_agents"] or 0),
@@ -635,6 +712,8 @@ class AgentService:
             "fx_rate": fx_rate,
             "open_sku_count": open_sku_count,
             "enabled_skus_count": open_sku_count,
+            "inverted_enabled_count": inverted_enabled_count,
+            "recharge_guide_configured": recharge_guide_configured,
         }
 
     def list_agents(self, *, status: Optional[str] = None, q: Optional[str] = None) -> dict[str, Any]:
@@ -697,6 +776,7 @@ class AgentService:
         raw_password = (password or "").strip() or _generate_random_password(12)
         if len(raw_password) < 6:
             raise AgentServiceError("WEAK_PASSWORD", "代理登录密码至少 6 位", 400)
+        clean_ip_whitelist = normalize_ip_whitelist(ip_whitelist)
 
         agent_id = f"AGT-{secrets.token_hex(4).upper()}"
         pwd_hash = hash_password(raw_password)
@@ -735,7 +815,7 @@ class AgentService:
                         api_key_hash,
                         api_key_masked,
                         api_secret_enc,
-                        (ip_whitelist or "").strip(),
+                        clean_ip_whitelist,
                         int(rate_limit_rpm),
                         (contact or "").strip(),
                         (custom_aftersales_tip or "").strip(),
@@ -809,7 +889,10 @@ class AgentService:
                     raise AgentServiceError("INVALID_RATE_LIMIT", "频率限制须在 1 到 6000 RPM 之间", 400)
                 set_clauses.append("rate_limit_rpm=?")
                 params.append(rpm)
-            for str_field in ("ip_whitelist", "contact", "custom_aftersales_tip", "note"):
+            if "ip_whitelist" in updates and updates["ip_whitelist"] is not None:
+                set_clauses.append("ip_whitelist=?")
+                params.append(normalize_ip_whitelist(str(updates["ip_whitelist"])))
+            for str_field in ("contact", "custom_aftersales_tip", "note"):
                 if str_field in updates and updates[str_field] is not None:
                     set_clauses.append(f"{str_field}=?")
                     params.append(str(updates[str_field]).strip())
@@ -910,7 +993,21 @@ class AgentService:
                 400,
             )
         canonical_type, sign = type_map[raw_type]
-        if amount_fen is not None:
+        if amount_fen is not None and amount_yuan is not None:
+            fen_from_int = int(amount_fen)
+            if fen_from_int <= 0:
+                raise AgentServiceError("INVALID_AMOUNT", "金额必须大于 0", 400)
+            if fen_from_int > MAX_TX_FEN:
+                raise AgentServiceError("AMOUNT_TOO_LARGE", "单笔金额不能超过 1,000,000 元", 400)
+            fen_from_yuan = yuan_to_fen(amount_yuan)
+            if fen_from_int != fen_from_yuan:
+                raise AgentServiceError(
+                    "AMOUNT_MISMATCH",
+                    f"amount_fen({fen_from_int}) 与 amount_yuan({amount_yuan} -> {fen_from_yuan}分) 换算不一致，请核对后重试",
+                    400,
+                )
+            abs_fen = fen_from_int
+        elif amount_fen is not None:
             abs_fen = int(amount_fen)
             if abs_fen <= 0:
                 raise AgentServiceError("INVALID_AMOUNT", "金额必须大于 0", 400)
@@ -932,6 +1029,32 @@ class AgentService:
                 row = conn.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
                 if not row:
                     raise AgentServiceError("AGENT_NOT_FOUND", "未找到该代理账号", 404)
+                if canonical_type == "recharge":
+                    global_dup = conn.execute(
+                        """SELECT l.ledger_id, l.agent_id, a.display_name AS agent_name, a.username AS agent_username
+                           FROM agent_wallet_ledger l
+                           LEFT JOIN agents a ON a.agent_id = l.agent_id
+                           WHERE l.entry_type = 'recharge' AND LOWER(l.ref_no) = LOWER(?)
+                           LIMIT 1""",
+                        (clean_ref,),
+                    ).fetchone()
+                    if global_dup:
+                        if str(global_dup["agent_id"]) == str(agent_id):
+                            raise AgentServiceError(
+                                "DUPLICATE_REF_NO",
+                                f"流水号 {clean_ref} 已入账，已拦截防重复操作",
+                                409,
+                            )
+                        other_label = (
+                            global_dup["agent_name"]
+                            or global_dup["agent_username"]
+                            or global_dup["agent_id"]
+                        )
+                        raise AgentServiceError(
+                            "DUPLICATE_REF_NO_OTHER_AGENT",
+                            f"交易单号 {clean_ref} 已给其他代理（{other_label}）入账，已拦截以防重复充值",
+                            409,
+                        )
                 dup = conn.execute(
                     "SELECT ledger_id FROM agent_wallet_ledger WHERE agent_id=? AND ref_no=?",
                     (agent_id, clean_ref),
@@ -1127,9 +1250,7 @@ class AgentService:
             )
             est_profit_fen = default_price_fen - est_cost_fen if default_price_fen > 0 else -est_cost_fen
             est_margin_pct = round(est_profit_fen * 100.0 / default_price_fen, 2) if default_price_fen > 0 else 0.0
-            is_inverted = (default_price_fen > 0 and default_price_fen < est_cost_fen) or (
-                agent_enabled and default_price_fen <= est_cost_fen
-            )
+            is_inverted = (agent_enabled or default_price_fen > 0) and default_price_fen < est_cost_fen
             effective_cost_usd = upstream_price_usd if upstream_price_usd is not None else ref_usd
             items.append(
                 {
@@ -1297,6 +1418,8 @@ class AgentService:
                 sku_map=sku_map,
                 cached_catalog=cached_catalog,
             )
+            est_profit_fen = effective_price_fen - est_cost_fen if effective_price_fen > 0 else -est_cost_fen
+            is_inverted = (effective_enabled or effective_price_fen > 0) and effective_price_fen < est_cost_fen
             items.append(
                 {
                     "sku_key": sku_key,
@@ -1311,6 +1434,9 @@ class AgentService:
                     "effective_price_fen": effective_price_fen,
                     "upstream_cost_usd": upstream_price_usd if upstream_price_usd is not None else ref_usd,
                     "cost_rmb_fen": est_cost_fen,
+                    "est_cost_fen": est_cost_fen,
+                    "est_profit_fen": est_profit_fen,
+                    "is_inverted": is_inverted,
                 }
             )
         return {
@@ -1372,11 +1498,97 @@ class AgentService:
     # Agent Auth & Portal Self-Service
     # ------------------------------------------------------------------
 
-    def login_agent(self, username: str, password: str) -> dict[str, Any]:
+    def _prune_login_trackers_locked(self, now_mono: float) -> None:
+        expired_locks = [key for key, exp in self._login_locked_until.items() if exp <= now_mono]
+        for key in expired_locks:
+            self._login_locked_until.pop(key, None)
+
+        cutoff = now_mono - LOGIN_FAIL_WINDOW_SECONDS
+        expired_fail_keys: list[tuple[str, str]] = []
+        for key, window in self._login_failures.items():
+            while window and window[0] < cutoff:
+                window.popleft()
+            if not window:
+                expired_fail_keys.append(key)
+        for key in expired_fail_keys:
+            self._login_failures.pop(key, None)
+
+        max_entries = max(1, int(LOGIN_TRACKER_MAX_ENTRIES))
+        if len(self._login_locked_until) > max_entries:
+            overflow = len(self._login_locked_until) - max_entries
+            oldest_locks = sorted(self._login_locked_until.items(), key=lambda item: item[1])[:overflow]
+            for key, _ in oldest_locks:
+                self._login_locked_until.pop(key, None)
+
+        if len(self._login_failures) > max_entries:
+            overflow = len(self._login_failures) - max_entries
+            oldest_fails = sorted(
+                self._login_failures.items(),
+                key=lambda item: item[1][-1] if item[1] else 0.0,
+            )[:overflow]
+            for key, _ in oldest_fails:
+                self._login_failures.pop(key, None)
+
+    def login_agent(self, username: str, password: str, *, client_ip: str = "") -> dict[str, Any]:
         clean_user = (username or "").strip().lower()
+        clean_ip = (client_ip or "").strip() or "unknown"
+        fail_key = (clean_ip, clean_user)
+        now_mono = time.monotonic()
+        with self._login_lock:
+            if (
+                len(self._login_failures) >= LOGIN_TRACKER_MAX_ENTRIES
+                or len(self._login_locked_until) >= LOGIN_TRACKER_MAX_ENTRIES
+            ):
+                self._prune_login_trackers_locked(now_mono)
+            locked_until = self._login_locked_until.get(fail_key, 0.0)
+            if locked_until > now_mono:
+                remain_sec = max(1, int(locked_until - now_mono))
+                remain_min = max(1, (remain_sec + 59) // 60)
+                raise AgentServiceError(
+                    "LOGIN_RATE_LIMITED",
+                    f"登录失败次数过多，账号已临时锁定，请约 {remain_min} 分钟后重试",
+                    429,
+                )
+            if fail_key in self._login_locked_until:
+                self._login_locked_until.pop(fail_key, None)
+
         row = self._get_agent_by_username(clean_user)
-        if not row or not verify_password(password or "", row["password_hash"]):
+        if not row:
+            verify_password(password or "", _DUMMY_PASSWORD_HASH)
+            valid_pwd = False
+        else:
+            valid_pwd = verify_password(password or "", row["password_hash"])
+
+        if not valid_pwd:
+            fail_now = time.monotonic()
+            with self._login_lock:
+                if (
+                    len(self._login_failures) >= LOGIN_TRACKER_MAX_ENTRIES
+                    or len(self._login_locked_until) >= LOGIN_TRACKER_MAX_ENTRIES
+                ):
+                    self._prune_login_trackers_locked(fail_now)
+                window = self._login_failures.get(fail_key)
+                if window is None:
+                    window = deque()
+                    self._login_failures[fail_key] = window
+                cutoff = fail_now - LOGIN_FAIL_WINDOW_SECONDS
+                while window and window[0] < cutoff:
+                    window.popleft()
+                window.append(fail_now)
+                if len(window) >= LOGIN_MAX_FAILURES:
+                    self._login_locked_until[fail_key] = fail_now + LOGIN_LOCKOUT_SECONDS
+                    self._login_failures.pop(fail_key, None)
+                if (
+                    len(self._login_failures) > LOGIN_TRACKER_MAX_ENTRIES
+                    or len(self._login_locked_until) > LOGIN_TRACKER_MAX_ENTRIES
+                ):
+                    self._prune_login_trackers_locked(fail_now)
             raise AgentServiceError("INVALID_CREDENTIALS", "用户名或密码错误", 401)
+
+        with self._login_lock:
+            self._login_failures.pop(fail_key, None)
+            self._login_locked_until.pop(fail_key, None)
+
         if row["status"] != "active":
             raise AgentServiceError("AGENT_FROZEN", "该代理账号已被冻结，请联系管理员", 403)
         ts = now_iso()
@@ -1436,11 +1648,17 @@ class AgentService:
                 set_clauses.append("token_version=token_version+1")
                 changed_password = True
             if require_api_signature is not None:
+                if bool(current["require_api_signature"]) and not bool(require_api_signature):
+                    raise AgentServiceError(
+                        "SIGNATURE_DOWNGRADE_FORBIDDEN",
+                        "已开启强制签名校验的账号禁止代理自助关闭，如需调整请联系管理员在后台操作",
+                        403,
+                    )
                 set_clauses.append("require_api_signature=?")
                 params.append(1 if require_api_signature else 0)
             if ip_whitelist is not None:
                 set_clauses.append("ip_whitelist=?")
-                params.append(ip_whitelist.strip())
+                params.append(normalize_ip_whitelist(ip_whitelist))
             if custom_aftersales_tip is not None:
                 set_clauses.append("custom_aftersales_tip=?")
                 params.append(custom_aftersales_tip.strip())
@@ -1536,6 +1754,83 @@ class AgentService:
                 pass
         return info
 
+    @staticmethod
+    def _count_pending_upstream_codes_by_sku(conn: sqlite3.Connection) -> dict[str, int]:
+        return {
+            r["sku_key"]: int(r["cnt"])
+            for r in conn.execute(
+                """SELECT sku_key, COUNT(*) AS cnt FROM codes
+                   WHERE status = 'purchasing'
+                      OR (
+                          status = 'unused'
+                          AND (channel = 'agent' OR COALESCE(TRIM(external_order_id), '') <> '')
+                      )
+                   GROUP BY sku_key"""
+            ).fetchall()
+        }
+
+    @staticmethod
+    def _count_pending_upstream_codes(conn: sqlite3.Connection, sku_key: str) -> int:
+        return int(
+            conn.execute(
+                """SELECT COUNT(*) AS cnt FROM codes
+                   WHERE sku_key = ?
+                     AND (
+                         status = 'purchasing'
+                         OR (
+                             status = 'unused'
+                             AND (channel = 'agent' OR COALESCE(TRIM(external_order_id), '') <> '')
+                         )
+                     )""",
+                (sku_key,),
+            ).fetchone()["cnt"]
+        )
+
+    @staticmethod
+    def _enforce_cost_guard(
+        sku_key: str,
+        unit_price_fen: int,
+        upstream_info: dict[str, Any],
+        fx_rate: float,
+    ) -> None:
+        upstream_price_usd = upstream_info.get("upstream_price_usd")
+        if upstream_price_usd is None:
+            return
+        max_cost_usd = upstream_info.get("max_cost_usd")
+        if max_cost_usd is not None and max_cost_usd > 0 and upstream_price_usd > max_cost_usd:
+            logger.warning(
+                "agent cost guard triggered: UPSTREAM_COST_EXCEEDED sku=%s upstream_usd=%.4f max_cost_usd=%.4f unit_price_fen=%d",
+                sku_key,
+                upstream_price_usd,
+                max_cost_usd,
+                unit_price_fen,
+            )
+            raise AgentServiceError(
+                "UPSTREAM_COST_EXCEEDED",
+                "当前商品上游价格异常波动，已临时暂停出码，请联系管理员核对后再试",
+                409,
+            )
+        est_cost_fen = int(
+            (Decimal(str(upstream_price_usd)) * Decimal(str(fx_rate)) * Decimal("100")).quantize(
+                Decimal("1"),
+                rounding=ROUND_HALF_UP,
+            )
+        )
+        if unit_price_fen < est_cost_fen:
+            logger.warning(
+                "agent cost guard triggered: PRICE_INVERTED sku=%s unit_price_fen=%d est_cost_fen=%d upstream_usd=%.4f fx_rate=%.4f",
+                sku_key,
+                unit_price_fen,
+                est_cost_fen,
+                upstream_price_usd,
+                fx_rate,
+            )
+            raise AgentServiceError(
+                "PRICE_INVERTED",
+                "当前商品代理定价待管理员核对，已临时暂停出码，请联系管理员处理",
+                409,
+            )
+
     def _validate_idempotent_match(self, existing: dict[str, Any], sku_key: str, quantity: int) -> None:
         if existing["sku_key"] != sku_key or int(existing["quantity"]) != int(quantity):
             raise AgentServiceError(
@@ -1567,14 +1862,7 @@ class AgentService:
                     (agent_row["agent_id"],),
                 ).fetchall()
             }
-            pending_by_sku = {
-                r["sku_key"]: int(r["cnt"])
-                for r in conn.execute(
-                    """SELECT sku_key, COUNT(*) AS cnt FROM codes
-                       WHERE channel='agent' AND status IN ('unused', 'purchasing')
-                       GROUP BY sku_key"""
-                ).fetchall()
-            }
+            pending_by_sku = self._count_pending_upstream_codes_by_sku(conn)
         items: list[dict[str, Any]] = []
         for sku_key, sku_meta in SKUS.items():
             cat = catalog_rows.get(sku_key)
@@ -1856,17 +2144,13 @@ class AgentService:
 
         unit_price_fen = int(pricing["effective_price_fen"])
         total_fen = unit_price_fen * int(quantity)
+        fx_rate = self.get_fx_rate()
+        self._enforce_cost_guard(clean_sku, unit_price_fen, upstream_info, fx_rate)
 
         if dry_run:
             if upstream_avail is not None:
                 with closing(self.ledger.connect()) as conn:
-                    pending_agent_codes = int(
-                        conn.execute(
-                            """SELECT COUNT(*) AS cnt FROM codes
-                               WHERE sku_key=? AND channel='agent' AND status IN ('unused', 'purchasing')""",
-                            (clean_sku,),
-                        ).fetchone()["cnt"]
-                    )
+                    pending_agent_codes = self._count_pending_upstream_codes(conn, clean_sku)
                 effective_avail = upstream_avail - pending_agent_codes
                 if effective_avail < quantity + min_reserve:
                     remaining = max(0, effective_avail - min_reserve)
@@ -1979,13 +2263,7 @@ class AgentService:
                     raise AgentServiceError("QUANTITY_OUT_OF_RANGE", f"单笔提货数量须在 1 到 {live_max_qty} 之间", 400)
                 if upstream_avail is not None:
                     live_min_reserve = int(live_pricing["min_upstream_reserve"])
-                    pending_agent_codes = int(
-                        conn.execute(
-                            """SELECT COUNT(*) AS cnt FROM codes
-                               WHERE sku_key=? AND channel='agent' AND status IN ('unused', 'purchasing')""",
-                            (clean_sku,),
-                        ).fetchone()["cnt"]
-                    )
+                    pending_agent_codes = self._count_pending_upstream_codes(conn, clean_sku)
                     effective_avail = upstream_avail - pending_agent_codes
                     if effective_avail < quantity + live_min_reserve:
                         remaining = max(0, effective_avail - live_min_reserve)
@@ -1995,6 +2273,7 @@ class AgentService:
                             409,
                         )
                 unit_price_fen = int(live_pricing["effective_price_fen"])
+                self._enforce_cost_guard(clean_sku, unit_price_fen, upstream_info, fx_rate)
                 total_fen = unit_price_fen * int(quantity)
                 balance_before = int(cur_agent["balance_fen"])
                 if balance_before < total_fen:
@@ -2371,6 +2650,7 @@ class AgentService:
         headers: dict[str, str],
         params: dict[str, Any],
         client_ip: str,
+        idempotency_key: str = "",
     ) -> dict[str, Any]:
         agent_row = self._get_agent_by_api_key(api_key)
         if not agent_row:
@@ -2459,6 +2739,30 @@ class AgentService:
                         401,
                         agent_id=found_agent_id,
                     )
+
+            if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+                has_ext_order_id = bool((idempotency_key or "").strip())
+                if not has_ext_order_id:
+                    if header_sig:
+                        replay_key = f"hdr:{found_agent_id}:{method.upper()}:{path}:{raw_ts}:{header_sig.lower()}"
+                    else:
+                        replay_key = f"prm:{found_agent_id}:{method.upper()}:{path}:{str(raw_ts)}:{param_sig.lower()}"
+                    now_mono = time.monotonic()
+                    with self._replay_lock:
+                        expired_keys = [k for k, exp in self._replay_cache.items() if exp <= now_mono]
+                        for expired_key in expired_keys:
+                            self._replay_cache.pop(expired_key, None)
+                        if replay_key in self._replay_cache:
+                            raise AgentServiceError(
+                                "REPLAY_DETECTED",
+                                "检测到重复的签名写请求重放，请刷新时间戳重新签名或传入唯一 external_order_id",
+                                401,
+                                agent_id=found_agent_id,
+                            )
+                        if len(self._replay_cache) >= 10000:
+                            oldest_key = min(self._replay_cache, key=self._replay_cache.get)
+                            self._replay_cache.pop(oldest_key, None)
+                        self._replay_cache[replay_key] = now_mono + PARTNER_REPLAY_TTL_SECONDS
 
         return agent_row
 
@@ -2622,6 +2926,7 @@ class AgentService:
         *,
         agent_id: Optional[str] = None,
         ok: Optional[bool] = None,
+        q: Optional[str] = None,
         limit: int = 50,
     ) -> dict[str, Any]:
         clauses: list[str] = []
@@ -2632,6 +2937,20 @@ class AgentService:
         if ok is not None:
             clauses.append("l.ok = ?")
             params.append(1 if ok else 0)
+        if q and q.strip():
+            pattern = f"%{q.strip()}%"
+            clauses.append(
+                """(l.agent_id LIKE ?
+                    OR COALESCE(a.display_name, '') LIKE ?
+                    OR COALESCE(a.username, '') LIKE ?
+                    OR l.endpoint LIKE ?
+                    OR l.error_code LIKE ?
+                    OR l.error_message LIKE ?
+                    OR l.external_order_id LIKE ?
+                    OR l.sku_key LIKE ?
+                    OR l.client_ip LIKE ?)"""
+            )
+            params.extend([pattern] * 9)
         where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         safe_limit = max(1, min(int(limit), 200))
         with closing(self.ledger.connect()) as conn:

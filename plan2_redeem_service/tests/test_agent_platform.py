@@ -7,13 +7,15 @@ import hmac
 import json
 from pathlib import Path
 from threading import Barrier
+import threading
 import time
 from urllib.parse import urlencode
 
 from fastapi.testclient import TestClient
 
 from backend.agiso import format_delivery_message
-from backend.app import create_app
+from backend.agent_service import _ip_matches_whitelist, normalize_ip_whitelist
+from backend.app import _is_trusted_proxy_peer, create_app
 from backend.config import Settings
 from backend.db import now_iso
 from backend.gateways import DryRunCanboso, UpstreamError
@@ -1241,3 +1243,801 @@ def test_agent_security_hardening_and_buyer_redeem_e2e(tmp_path: Path):
         raise AssertionError("Expected RuntimeError when live master secret is missing")
     except RuntimeError:
         pass
+
+
+def _sign_partner_request(api_secret: str, method: str, path: str, raw_body: bytes, ts: str) -> str:
+    body_sha = hashlib.sha256(raw_body).hexdigest()
+    signing_str = f"{ts}\n{method.upper()}\n{path}\n{body_sha}"
+    return hmac.new(api_secret.encode("utf-8"), signing_str.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def test_upstream_cache_ttl_expiry_and_cross_channel_anti_oversell(tmp_path: Path):
+    codex_product_id = SKUS["codex_api_10m"]["product_id"]
+
+    class _LiveCachingCanboso:
+        def __init__(self):
+            self.products_cache_ttl_seconds = 60.0
+            self._products_lock = threading.Lock()
+            self._products_cache = None
+            self.list_calls = 0
+            self.current_available = 10
+            self.current_price_usd = 1.50
+
+        def list_products(self, force_refresh: bool = False):
+            if self.products_cache_ttl_seconds > 0 and not force_refresh:
+                now = time.monotonic()
+                with self._products_lock:
+                    if self._products_cache is not None:
+                        cached_at, cached_data = self._products_cache
+                        if now - cached_at < self.products_cache_ttl_seconds:
+                            return cached_data
+            self.list_calls += 1
+            data = {
+                "products": [
+                    {
+                        "productId": codex_product_id,
+                        "name": "Codex API 10M",
+                        "productType": "account",
+                        "price": {"amount": self.current_price_usd, "currency": "USD"},
+                        "availability": {"available": self.current_available},
+                    }
+                ]
+            }
+            with self._products_lock:
+                self._products_cache = (time.monotonic(), data)
+            return data
+
+    canboso = _LiveCachingCanboso()
+    live_settings = Settings(
+        execution_mode="live",
+        db_path=str(tmp_path / "ttl_oversell.sqlite3"),
+        storage_dir=str(tmp_path / "ttl_private"),
+        public_base_url="https://redeem.example.com",
+        admin_token="test-admin",
+        agent_master_secret="ttl-test-master-secret",
+    )
+    app = create_app(settings=live_settings, canboso=canboso, mailer=Mailer(live_settings))
+    c = TestClient(app)
+    svc = app.state.service
+
+    # Seed initial fresh cache
+    canboso.list_products()
+    assert canboso.list_calls == 1
+    assert codex_product_id in svc.get_cached_upstream_catalog()
+
+    # Expire cache timestamp beyond 60s TTL -> default read returns {}, allow_stale=True still reads old cache
+    stale_payload = canboso._products_cache[1]
+    canboso._products_cache = (time.monotonic() - 120.0, stale_payload)
+    assert svc.get_cached_upstream_catalog() == {}
+    stale_map = svc.get_cached_upstream_catalog(allow_stale=True)
+    assert codex_product_id in stale_map
+    assert stale_map[codex_product_id]["availability"]["available"] == 10
+
+    # Prepare agent and set min_upstream_reserve=2 for deterministic calculation
+    created = _create_agent(c, "ttl_agent")
+    agent_id = created["agent"]["agent_id"]
+    assert _recharge_agent(c, agent_id, 500.0, "REF-TTL-1").status_code == 200
+    tok = _login_agent(c, "ttl_agent", created["credentials"]["password"])
+    agent_headers = {"Authorization": f"Bearer {tok}"}
+    assert (
+        c.put(
+            "/api/v1/admin/agents/pricing",
+            headers=ADMIN_HEADERS,
+            json={
+                "items": [
+                    {
+                        "sku_key": "codex_api_10m",
+                        "default_price_fen": 1680,
+                        "agent_enabled": True,
+                        "min_upstream_reserve": 2,
+                    }
+                ]
+            },
+        ).status_code
+        == 200
+    )
+
+    # When upstream changes and cache is expired, agent catalog triggers list_products() refresh
+    canboso.current_available = 12
+    cat_resp = c.get("/api/v1/agent/catalog", headers=agent_headers)
+    assert cat_resp.status_code == 200, cat_resp.text
+    assert canboso.list_calls == 2
+    codex_item = next(item for item in cat_resp.json()["items"] if item["sku_key"] == "codex_api_10m")
+    assert codex_item["stock_state"] == "in_stock"
+    assert codex_item["can_order"] is True
+
+    # Insert mixed-channel codes into DB:
+    # - 3 unsold self-op warehouse codes (channel='16688'/'direct', status='unused', external_order_id='') -> NOT deducted
+    # - 2 dispatched taobao unused codes (external_order_id <> '') -> DEDUCTED
+    # - 1 direct purchasing code -> DEDUCTED
+    # - 1 agent unused code -> DEDUCTED
+    # - 1 completed & 1 revoked -> NOT deducted
+    ts = now_iso()
+    with app.state.ledger.transaction(immediate=True) as conn:
+        rows = [
+            ("CX10-SELF-1", "16688", "", "unused"),
+            ("CX10-SELF-2", "16688", "   ", "unused"),
+            ("CX10-SELF-3", "direct", "", "unused"),
+            ("CX10-TB-1", "taobao", "TB-ORD-1", "unused"),
+            ("CX10-TB-2", "taobao", "TB-ORD-2", "unused"),
+            ("CX10-PUR-1", "direct", "", "purchasing"),
+            ("CX10-AGT-1", "agent", "AGT-EXT-1", "unused"),
+            ("CX10-DONE-1", "taobao", "TB-DONE-1", "completed"),
+            ("CX10-REV-1", "agent", "AGT-REV-1", "revoked"),
+        ]
+        for code_val, ch, ext_id, st in rows:
+            conn.execute(
+                """INSERT INTO codes (code, sku_key, channel, external_order_id, status, created_at, updated_at)
+                   VALUES (?, 'codex_api_10m', ?, ?, ?, ?, ?)""",
+                (code_val, ch, ext_id, st, ts, ts),
+            )
+
+    # Expire cache again and set upstream available to 10; pending = 2 + 1 + 1 = 4; reserve = 2 => max orderable = 4
+    canboso.current_available = 10
+    canboso._products_cache = (time.monotonic() - 120.0, canboso._products_cache[1])
+
+    cat_resp2 = c.get("/api/v1/agent/catalog", headers=agent_headers)
+    assert cat_resp2.status_code == 200
+    assert canboso.list_calls == 3
+    codex_item2 = next(item for item in cat_resp2.json()["items"] if item["sku_key"] == "codex_api_10m")
+    assert codex_item2["stock_state"] == "low_stock"
+    assert codex_item2["can_order"] is True
+
+    # Ordering 5 fails with 409 UPSTREAM_STOCK_LOW; ordering 4 succeeds (proving unsold 16688 codes were not deducted)
+    too_many = c.post(
+        "/api/v1/agent/orders",
+        headers=agent_headers,
+        json={"sku_key": "codex_api_10m", "quantity": 5, "external_order_id": "OV-CROSS-5"},
+    )
+    assert too_many.status_code == 409
+    assert too_many.json()["error_code"] == "UPSTREAM_STOCK_LOW"
+
+    exact_ok = c.post(
+        "/api/v1/agent/orders",
+        headers=agent_headers,
+        json={"sku_key": "codex_api_10m", "quantity": 4, "external_order_id": "OV-CROSS-4"},
+    )
+    assert exact_ok.status_code == 201, exact_ok.text
+    assert len(exact_ok.json()["order"]["codes"]) == 4
+
+    # After ordering 4, effective_avail = 10 - 8 = 2 < 1 + reserve(2) -> catalog shows out_of_stock
+    cat_resp3 = c.get("/api/v1/agent/catalog", headers=agent_headers)
+    assert cat_resp3.status_code == 200
+    codex_item3 = next(item for item in cat_resp3.json()["items"] if item["sku_key"] == "codex_api_10m")
+    assert codex_item3["stock_state"] == "out_of_stock"
+    assert codex_item3["can_order"] is False
+
+
+def test_cost_guard_price_inversion_override_profit_and_admin_summary(components):
+    app, _, canboso, _, _ = components
+    c = TestClient(app)
+    codex_product_id = SKUS["codex_api_10m"]["product_id"]
+
+    # Set predictable upstream price ($1.50) and fx_rate (7.35 -> est_cost_fen = 1103)
+    canboso.products[codex_product_id]["price"]["amount"] = 1.50
+    assert (
+        c.put(
+            "/api/v1/admin/agents/pricing",
+            headers=ADMIN_HEADERS,
+            json={"fx_rate": 7.35},
+        ).status_code
+        == 200
+    )
+
+    # Admin summary new fields before & after configuring recharge guide and creating an inverted default price
+    sum_initial = c.get("/api/v1/admin/agents/summary", headers=ADMIN_HEADERS)
+    assert sum_initial.status_code == 200
+    assert sum_initial.json()["recharge_guide_configured"] is False
+    assert sum_initial.json()["inverted_enabled_count"] == 0
+
+    assert (
+        c.put(
+            "/api/v1/admin/agents/pricing",
+            headers=ADMIN_HEADERS,
+            json={
+                "recharge_guide": "请转账至对公支付宝并联系管理员核销",
+                "items": [{"sku_key": "codex_api_10m", "default_price_fen": 900, "agent_enabled": True}],
+            },
+        ).status_code
+        == 200
+    )
+    sum_inverted = c.get("/api/v1/admin/agents/summary", headers=ADMIN_HEADERS)
+    assert sum_inverted.status_code == 200
+    assert sum_inverted.json()["recharge_guide_configured"] is True
+    assert sum_inverted.json()["inverted_enabled_count"] == 1
+
+    # Break-even boundary (price == est_cost_fen == 1103): strictly `<` means NOT inverted across pricing & summary
+    assert (
+        c.put(
+            "/api/v1/admin/agents/pricing",
+            headers=ADMIN_HEADERS,
+            json={"items": [{"sku_key": "codex_api_10m", "default_price_fen": 1103, "agent_enabled": True}]},
+        ).status_code
+        == 200
+    )
+    pricing_even = c.get("/api/v1/admin/agents/pricing", headers=ADMIN_HEADERS)
+    assert pricing_even.status_code == 200
+    codex_even = next(item for item in pricing_even.json()["items"] if item["sku_key"] == "codex_api_10m")
+    assert codex_even["est_cost_fen"] == 1103
+    assert codex_even["is_inverted"] is False
+    assert c.get("/api/v1/admin/agents/summary", headers=ADMIN_HEADERS).json()["inverted_enabled_count"] == 0
+
+    # Restore global default price to healthy 1680 fen
+    assert (
+        c.put(
+            "/api/v1/admin/agents/pricing",
+            headers=ADMIN_HEADERS,
+            json={"items": [{"sku_key": "codex_api_10m", "default_price_fen": 1680, "agent_enabled": True}]},
+        ).status_code
+        == 200
+    )
+    assert c.get("/api/v1/admin/agents/summary", headers=ADMIN_HEADERS).json()["inverted_enabled_count"] == 0
+
+    # Agent override price below cost -> override endpoint exposes est_cost_fen / est_profit_fen / is_inverted
+    created = _create_agent(c, "cost_guard_agent")
+    agent_id = created["agent"]["agent_id"]
+    api_key = created["credentials"]["api_key"]
+    assert _recharge_agent(c, agent_id, 500.0, "REF-CG-1").status_code == 200
+    tok = _login_agent(c, "cost_guard_agent", created["credentials"]["password"])
+    agent_headers = {"Authorization": f"Bearer {tok}"}
+
+    assert (
+        c.put(
+            f"/api/v1/admin/agents/{agent_id}/prices",
+            headers=ADMIN_HEADERS,
+            json={"items": [{"sku_key": "codex_api_10m", "override_price_fen": 900, "enabled": True}]},
+        ).status_code
+        == 200
+    )
+    ov_resp = c.get(f"/api/v1/admin/agents/{agent_id}/prices", headers=ADMIN_HEADERS)
+    assert ov_resp.status_code == 200
+    ov_codex = next(item for item in ov_resp.json()["items"] if item["sku_key"] == "codex_api_10m")
+    assert ov_codex["est_cost_fen"] == 1103
+    assert ov_codex["est_profit_fen"] == -203
+    assert ov_codex["is_inverted"] is True
+
+    # Inverted price blocked with 409 PRICE_INVERTED (both real order and partner dry_run), wallet untouched
+    inv_ord = c.post(
+        "/api/v1/agent/orders",
+        headers=agent_headers,
+        json={"sku_key": "codex_api_10m", "quantity": 1, "external_order_id": "CG-INV-1"},
+    )
+    assert inv_ord.status_code == 409
+    assert inv_ord.json()["error_code"] == "PRICE_INVERTED"
+    assert "$" not in inv_ord.text
+    assert "1.50" not in inv_ord.text
+    assert "11.03" not in inv_ord.text
+    assert "9.00" not in inv_ord.text
+
+    inv_dry = c.post(
+        "/api/v1/partner/orders",
+        headers={"X-Api-Key": api_key},
+        json={"sku_key": "codex_api_10m", "quantity": 1, "dry_run": True},
+    )
+    assert inv_dry.status_code == 409
+    assert inv_dry.json()["error_code"] == "PRICE_INVERTED"
+    assert "$" not in inv_dry.text
+    assert "11.03" not in inv_dry.text
+    assert c.get("/api/v1/agent/me", headers=agent_headers).json()["agent"]["balance_fen"] == 50000
+
+    # Break-even override (1103 == est_cost_fen) is NOT inverted and passes cost guard
+    assert (
+        c.put(
+            f"/api/v1/admin/agents/{agent_id}/prices",
+            headers=ADMIN_HEADERS,
+            json={"items": [{"sku_key": "codex_api_10m", "override_price_fen": 1103, "enabled": True}]},
+        ).status_code
+        == 200
+    )
+    ov_even = next(
+        item
+        for item in c.get(f"/api/v1/admin/agents/{agent_id}/prices", headers=ADMIN_HEADERS).json()["items"]
+        if item["sku_key"] == "codex_api_10m"
+    )
+    assert ov_even["is_inverted"] is False
+    even_dry = c.post(
+        "/api/v1/partner/orders",
+        headers={"X-Api-Key": api_key},
+        json={"sku_key": "codex_api_10m", "quantity": 1, "dry_run": True},
+    )
+    assert even_dry.status_code == 200, even_dry.text
+
+    # Upstream cost above max_cost_usd -> 409 UPSTREAM_COST_EXCEEDED even when agent price > est_cost_fen
+    max_cost = float(SKUS["codex_api_10m"]["max_cost_usd"])
+    canboso.products[codex_product_id]["price"]["amount"] = max_cost + 1.0
+    assert (
+        c.put(
+            f"/api/v1/admin/agents/{agent_id}/prices",
+            headers=ADMIN_HEADERS,
+            json={"items": [{"sku_key": "codex_api_10m", "override_price_fen": 9900, "enabled": True}]},
+        ).status_code
+        == 200
+    )
+    cap_ord = c.post(
+        "/api/v1/agent/orders",
+        headers=agent_headers,
+        json={"sku_key": "codex_api_10m", "quantity": 1, "external_order_id": "CG-CAP-1"},
+    )
+    assert cap_ord.status_code == 409
+    assert cap_ord.json()["error_code"] == "UPSTREAM_COST_EXCEEDED"
+    assert "$" not in cap_ord.text
+    assert f"{max_cost:.2f}" not in cap_ord.text
+    assert f"{max_cost + 1.0:.2f}" not in cap_ord.text
+    assert c.get("/api/v1/agent/me", headers=agent_headers).json()["agent"]["balance_fen"] == 50000
+
+
+def test_partner_signature_downgrade_query_tamper_and_replay_protection(components):
+    app, _, _, _, _ = components
+    c = TestClient(app)
+
+    created = _create_agent(c, "sig_hardening_agent")
+    agent_id = created["agent"]["agent_id"]
+    api_key = created["credentials"]["api_key"]
+    api_secret = created["credentials"]["api_secret"]
+    assert _recharge_agent(c, agent_id, 500.0, "REF-SIG-1").status_code == 200
+    tok = _login_agent(c, "sig_hardening_agent", created["credentials"]["password"])
+    agent_headers = {"Authorization": f"Bearer {tok}"}
+
+    # Self-service: False -> True is allowed
+    enable_resp = c.patch(
+        "/api/v1/agent/me/settings",
+        headers=agent_headers,
+        json={"require_api_signature": True},
+    )
+    assert enable_resp.status_code == 200
+    assert enable_resp.json()["agent"]["require_api_signature"] is True
+
+    # Self-service: True -> False is forbidden (403)
+    downgrade_resp = c.patch(
+        "/api/v1/agent/me/settings",
+        headers=agent_headers,
+        json={"require_api_signature": False},
+    )
+    assert downgrade_resp.status_code == 403
+    assert downgrade_resp.json()["error_code"] == "SIGNATURE_DOWNGRADE_FORBIDDEN"
+
+    # Admin CAN turn it off and back on
+    assert (
+        c.patch(
+            f"/api/v1/admin/agents/{agent_id}",
+            headers=ADMIN_HEADERS,
+            json={"require_api_signature": False},
+        ).status_code
+        == 200
+    )
+    assert (
+        c.patch(
+            f"/api/v1/admin/agents/{agent_id}",
+            headers=ADMIN_HEADERS,
+            json={"require_api_signature": True},
+        ).status_code
+        == 200
+    )
+
+    # X-Signature POST /api/v1/partner/orders ignores URL query overrides/injections
+    now_ts = str(int(time.time()))
+    order_body = json.dumps({"sku_key": "codex_api_10m", "external_order_id": "SIG-QUERY-1"}).encode("utf-8")
+    order_sig = _sign_partner_request(api_secret, "POST", "/api/v1/partner/orders", order_body, now_ts)
+    tampered_order = c.post(
+        "/api/v1/partner/orders?quantity=5&sku_key=gpt_pro_100&dry_run=true",
+        content=order_body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": api_key,
+            "X-Timestamp": now_ts,
+            "X-Signature": order_sig,
+        },
+    )
+    assert tampered_order.status_code == 201, tampered_order.text
+    ord_data = tampered_order.json()["order"]
+    assert ord_data["sku_key"] == "codex_api_10m"
+    assert ord_data["quantity"] == 1
+    assert len(ord_data["codes"]) == 1
+
+    # X-Signature POST /api/v1/partner/adapters/agiso-custom ignores URL query injections
+    agiso_body = json.dumps({"productCode": "codex_api_10m", "orderId": "AG-QUERY-1"}).encode("utf-8")
+    agiso_sig = _sign_partner_request(api_secret, "POST", "/api/v1/partner/adapters/agiso-custom", agiso_body, now_ts)
+    tampered_agiso = c.post(
+        "/api/v1/partner/adapters/agiso-custom?num=8&productCode=gpt_pro_100&dryRun=true",
+        content=agiso_body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": api_key,
+            "X-Timestamp": now_ts,
+            "X-Signature": agiso_sig,
+        },
+    )
+    assert tampered_agiso.status_code == 200, tampered_agiso.text
+    assert len(tampered_agiso.json()["data"]["cards"]) == 1
+
+    # X-Signature POST refund ignores URL query ?codes=INVALID-CODE
+    refund_path = f"/api/v1/partner/orders/{ord_data['agent_order_id']}/refund-unused"
+    refund_body = b"{}"
+    refund_sig = _sign_partner_request(api_secret, "POST", refund_path, refund_body, now_ts)
+    tampered_refund = c.post(
+        f"{refund_path}?codes=NON-EXISTENT-CODE",
+        content=refund_body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": api_key,
+            "X-Timestamp": now_ts,
+            "X-Signature": refund_sig,
+        },
+    )
+    assert tampered_refund.status_code == 200, tampered_refund.text
+    assert len(tampered_refund.json()["refunded_codes"]) == 1
+
+    # Replay protection for signed POST write without external_order_id -> 401 REPLAY_DETECTED
+    no_ext_body = json.dumps({"sku_key": "codex_api_10m", "quantity": 1}).encode("utf-8")
+    no_ext_sig = _sign_partner_request(api_secret, "POST", "/api/v1/partner/orders", no_ext_body, now_ts)
+    no_ext_headers = {
+        "Content-Type": "application/json",
+        "X-Api-Key": api_key,
+        "X-Timestamp": now_ts,
+        "X-Signature": no_ext_sig,
+    }
+    first_call = c.post("/api/v1/partner/orders", content=no_ext_body, headers=no_ext_headers)
+    assert first_call.status_code == 201, first_call.text
+    replay_call = c.post("/api/v1/partner/orders", content=no_ext_body, headers=no_ext_headers)
+    assert replay_call.status_code == 401
+    assert replay_call.json()["error_code"] == "REPLAY_DETECTED"
+
+    # Regression: passing ignored tid/orderId to /partner/orders CANNOT bypass replay cache
+    bal_before_bypass = c.get("/api/v1/agent/me", headers=agent_headers).json()["agent"]["balance_fen"]
+    bypass_body = json.dumps(
+        {"sku_key": "codex_api_10m", "quantity": 1, "tid": "FAKE-TID-1", "orderId": "FAKE-OID-1"}
+    ).encode("utf-8")
+    bypass_sig = _sign_partner_request(api_secret, "POST", "/api/v1/partner/orders", bypass_body, now_ts)
+    bypass_headers = {
+        "Content-Type": "application/json",
+        "X-Api-Key": api_key,
+        "X-Timestamp": now_ts,
+        "X-Signature": bypass_sig,
+    }
+    bypass_first = c.post("/api/v1/partner/orders", content=bypass_body, headers=bypass_headers)
+    assert bypass_first.status_code == 201, bypass_first.text
+    bal_after_first = c.get("/api/v1/agent/me", headers=agent_headers).json()["agent"]["balance_fen"]
+    assert bal_after_first < bal_before_bypass
+    bypass_second = c.post("/api/v1/partner/orders", content=bypass_body, headers=bypass_headers)
+    assert bypass_second.status_code == 401
+    assert bypass_second.json()["error_code"] == "REPLAY_DETECTED"
+    assert c.get("/api/v1/agent/me", headers=agent_headers).json()["agent"]["balance_fen"] == bal_after_first
+
+    # Signed POST write WITH external_order_id keeps idempotency (not blocked as replay)
+    idem_retry = c.post(
+        "/api/v1/partner/orders",
+        content=order_body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": api_key,
+            "X-Timestamp": now_ts,
+            "X-Signature": order_sig,
+        },
+    )
+    assert idem_retry.status_code == 201
+    assert idem_retry.json()["idempotent_replay"] is True
+
+
+def test_buyer_brand_isolation_and_generic_revoke_guard(tmp_path: Path):
+    settings = Settings(
+        execution_mode="dry_run",
+        db_path=str(tmp_path / "brand_iso.sqlite3"),
+        storage_dir=str(tmp_path / "brand_private"),
+        public_base_url="https://redeem.example.com",
+        admin_token="test-admin",
+        agent_master_secret="brand-isolation-secret",
+        support_wechat="platform_self_wx_999",
+        public_support_wechat="platform_promo_wx_888",
+        public_shop_url="https://self-shop.example.com/buy",
+    )
+    app = create_app(settings=settings, canboso=DryRunCanboso(), mailer=Mailer(settings))
+    c = TestClient(app)
+
+    # Create agent with custom aftersales tip & agent without tip
+    a1 = _create_agent(c, "brand_agent_tip", custom_aftersales_tip="请联系代理A专属客服 QQ123456")
+    a2 = _create_agent(c, "brand_agent_notip", custom_aftersales_tip="")
+    assert _recharge_agent(c, a1["agent"]["agent_id"], 500.0, "REF-BR-1").status_code == 200
+    assert _recharge_agent(c, a2["agent"]["agent_id"], 500.0, "REF-BR-2").status_code == 200
+    tok1 = _login_agent(c, "brand_agent_tip", a1["credentials"]["password"])
+    tok2 = _login_agent(c, "brand_agent_notip", a2["credentials"]["password"])
+
+    o1 = c.post(
+        "/api/v1/agent/orders",
+        headers={"Authorization": f"Bearer {tok1}"},
+        json={"sku_key": "codex_api_10m", "quantity": 2, "external_order_id": "BR-ORD-1"},
+    )
+    assert o1.status_code == 201
+    code_tip_1, code_tip_2 = o1.json()["order"]["codes"]
+
+    o2 = c.post(
+        "/api/v1/agent/orders",
+        headers={"Authorization": f"Bearer {tok2}"},
+        json={"sku_key": "codex_api_10m", "quantity": 1, "external_order_id": "BR-ORD-2"},
+    )
+    assert o2.status_code == 201
+    code_notip = o2.json()["order"]["codes"][0]
+
+    # Buyer public query hides platform support_wechat and shows agent tip / fallback
+    pub_tip = c.get(f"/api/v1/public/codes/{code_tip_1}")
+    assert pub_tip.status_code == 200
+    assert pub_tip.json()["support_wechat"] == ""
+    assert pub_tip.json()["support_hint"] == "请联系代理A专属客服 QQ123456"
+    assert "platform_self_wx_999" not in pub_tip.text
+
+    # Force agent codes into needs_manual_review & FULFILLMENT_TIMEOUT -> buyer_notice still omits platform wechat
+    with app.state.ledger.transaction(immediate=True) as conn:
+        conn.execute(
+            "UPDATE codes SET status='needs_manual_review', last_error_code='FULFILLMENT_TIMEOUT' WHERE code=?",
+            (code_tip_1,),
+        )
+        conn.execute(
+            "UPDATE codes SET status='needs_manual_review', last_error_code='UPSTREAM_ERR' WHERE code=?",
+            (code_notip,),
+        )
+    pub_tip_err = c.get(f"/api/v1/public/codes/{code_tip_1}")
+    assert pub_tip_err.status_code == 200
+    assert pub_tip_err.json()["support_wechat"] == ""
+    assert "请联系代理A专属客服 QQ123456" in (pub_tip_err.json()["buyer_notice"] or "")
+    assert "platform_self_wx_999" not in pub_tip_err.text
+
+    pub_notip_err = c.get(f"/api/v1/public/codes/{code_notip}")
+    assert pub_notip_err.status_code == 200
+    assert pub_notip_err.json()["support_wechat"] == ""
+    assert pub_notip_err.json()["support_hint"] == "如有疑问，请联系原购买店铺客服协助处理。"
+    assert "如有疑问，请联系原购买店铺客服协助处理。" in (pub_notip_err.json()["buyer_notice"] or "")
+    assert "platform_self_wx_999" not in pub_notip_err.text
+
+    # Non-agent direct code keeps platform support_wechat as before
+    direct_code = "CX10-DIRECT-BRAND-1"
+    ts_now = now_iso()
+    app.state.ledger.insert_code(
+        {
+            "code": direct_code,
+            "sku_key": "codex_api_10m",
+            "channel": "direct",
+            "status": "unused",
+            "created_at": ts_now,
+            "updated_at": ts_now,
+        }
+    )
+    with app.state.ledger.transaction(immediate=True) as conn:
+        conn.execute("UPDATE codes SET status='needs_manual_review' WHERE code=?", (direct_code,))
+    pub_direct = c.get(f"/api/v1/public/codes/{direct_code}")
+    assert pub_direct.status_code == 200
+    assert pub_direct.json()["support_wechat"] == "platform_self_wx_999"
+    assert "platform_self_wx_999" in (pub_direct.json()["buyer_notice"] or "")
+
+    # Buyer retention/upgrade email copy for channel='agent' strips self-op shop URL & self-op wechat
+    svc = app.state.service
+    agent_renewal = svc._build_renewal_copy(code_tip_1, 3, "2027-01-01T00:00:00+08:00", channel="agent")
+    assert "请联系代理A专属客服 QQ123456" in agent_renewal
+    assert "self-shop.example.com" not in agent_renewal
+    assert "platform_promo_wx_888" not in agent_renewal
+
+    agent_upgrade = svc._build_upgrade_copy(channel="agent", code=code_notip)
+    assert "原购买店铺客服" in agent_upgrade
+    assert "self-shop.example.com" not in agent_upgrade
+    assert "platform_promo_wx_888" not in agent_upgrade
+
+    # Fallback channel lookup when caller passes code without explicit channel, plus send_retention_reminder E2E
+    assert "self-shop.example.com" not in svc._build_renewal_copy(code_tip_1, 3, "2027-01-01T00:00:00+08:00")
+    assert "platform_promo_wx_888" not in svc._build_upgrade_copy(code=code_notip)
+
+    sent_mails: list[tuple[str, str, str]] = []
+    orig_send = svc.mailer.send
+    svc.mailer.send = lambda subject, body, attachment=None, to_email=None: sent_mails.append((subject, body, str(to_email or "")))
+    try:
+        with app.state.ledger.transaction(immediate=True) as conn:
+            conn.execute(
+                "UPDATE codes SET sku_key='ultra_shared_slot', status='completed', buyer_email='buyer_agent_shared@example.com' WHERE code=?",
+                (code_notip,),
+            )
+            conn.execute(
+                "UPDATE codes SET sku_key='ultra_exclusive_admin', status='completed', buyer_email='buyer_agent_excl@example.com' WHERE code=?",
+                (code_tip_1,),
+            )
+        candidates = svc.retention_candidates()
+        shared_cand = next(x for x in candidates["shared_upgrade_targets"] if x["latest_code"] == code_notip)
+        assert "self-shop.example.com" not in shared_cand["copy_text"]
+        assert "platform_promo_wx_888" not in shared_cand["copy_text"]
+        excl_cand = next(x for x in candidates["exclusive_renewals"] if x["code"] == code_tip_1)
+        assert "请联系代理A专属客服 QQ123456" in excl_cand["copy_text"]
+        assert "self-shop.example.com" not in excl_cand["copy_text"]
+        assert "platform_promo_wx_888" not in excl_cand["copy_text"]
+
+        ret_payload, ret_err = svc.send_retention_reminder(code_notip, "upgrade", force=True)
+        assert ret_err is None, ret_err
+        assert ret_payload["ok"] is True
+        ret_payload2, ret_err2 = svc.send_retention_reminder(code_tip_1, "renewal", force=True)
+        assert ret_err2 is None, ret_err2
+        assert ret_payload2["ok"] is True
+        assert len(sent_mails) == 2
+        for _, sent_body, _ in sent_mails:
+            assert "self-shop.example.com" not in sent_body
+            assert "platform_promo_wx_888" not in sent_body
+        assert "原购买店铺客服" in sent_mails[0][1]
+        assert "请联系代理A专属客服 QQ123456" in sent_mails[1][1]
+    finally:
+        svc.mailer.send = orig_send
+
+    direct_renewal = svc._build_renewal_copy(direct_code, 3, "2027-01-01T00:00:00+08:00", channel="direct")
+    assert "self-shop.example.com" in direct_renewal
+    assert "platform_promo_wx_888" in direct_renewal
+
+    # Generic admin revoke blocks unused channel='agent' code unless force=True
+    blocked_revoke = c.post(
+        f"/api/v1/admin/codes/{code_tip_2}/revoke",
+        headers=ADMIN_HEADERS,
+        json={"reason": "误点作废", "force": False},
+    )
+    assert blocked_revoke.status_code == 409
+    assert blocked_revoke.json()["error_code"] == "AGENT_UNUSED_USE_REFUND"
+    assert "退未用码" in blocked_revoke.json()["message"]
+    assert app.state.ledger.get_code(code_tip_2)["status"] == "unused"
+
+    forced_revoke = c.post(
+        f"/api/v1/admin/codes/{code_tip_2}/revoke",
+        headers=ADMIN_HEADERS,
+        json={"reason": "确认强制作废", "force": True},
+    )
+    assert forced_revoke.status_code == 200, forced_revoke.text
+    assert app.state.ledger.get_code(code_tip_2)["status"] == "revoked"
+
+
+def test_login_rate_limit_ip_whitelist_dual_stack_ref_no_and_api_log_search(components):
+    app, _, _, _, _ = components
+    c = TestClient(app)
+
+    # 1. Login brute-force sliding window lockout (8 failures -> 9th returns 429) & success resets counter
+    brute = _create_agent(c, "brute_target")
+    brute_pwd = brute["credentials"]["password"]
+    for _ in range(8):
+        bad = c.post("/api/v1/agent/auth/login", json={"username": "brute_target", "password": "wrong-password"})
+        assert bad.status_code == 401
+    locked = c.post("/api/v1/agent/auth/login", json={"username": "brute_target", "password": brute_pwd})
+    assert locked.status_code == 429
+    assert locked.json()["error_code"] == "LOGIN_RATE_LIMITED"
+    # Lockout pops failure queue instead of retaining empty deque
+    assert all(key[1] != "brute_target" for key in app.state.agent_service._login_failures)
+
+    # Memory cap & expired-entry cleanup for login brute-force trackers
+    from backend import agent_service as agent_service_mod
+
+    orig_cap = agent_service_mod.LOGIN_TRACKER_MAX_ENTRIES
+    agent_service_mod.LOGIN_TRACKER_MAX_ENTRIES = 8
+    try:
+        agent_svc = app.state.agent_service
+        stale_ts = time.monotonic() - 1200.0
+        with agent_svc._login_lock:
+            agent_svc._login_locked_until[("198.51.100.1", "stale_lock")] = stale_ts
+        for idx in range(15):
+            resp_spam = c.post(
+                "/api/v1/agent/auth/login",
+                json={"username": f"random_probe_{idx}", "password": "wrong"},
+            )
+            assert resp_spam.status_code == 401
+        with agent_svc._login_lock:
+            assert ("198.51.100.1", "stale_lock") not in agent_svc._login_locked_until
+            assert len(agent_svc._login_failures) <= 8
+            assert len(agent_svc._login_locked_until) <= 8
+    finally:
+        agent_service_mod.LOGIN_TRACKER_MAX_ENTRIES = orig_cap
+
+    # Success clears failure count
+    ok_user = _create_agent(c, "reset_target")
+    ok_pwd = ok_user["credentials"]["password"]
+    for _ in range(5):
+        assert c.post("/api/v1/agent/auth/login", json={"username": "reset_target", "password": "bad"}).status_code == 401
+    assert c.post("/api/v1/agent/auth/login", json={"username": "reset_target", "password": ok_pwd}).status_code == 200
+    for _ in range(5):
+        assert c.post("/api/v1/agent/auth/login", json={"username": "reset_target", "password": "bad"}).status_code == 401
+    assert c.post("/api/v1/agent/auth/login", json={"username": "reset_target", "password": ok_pwd}).status_code == 200
+
+    # 2. IP whitelist strict validation, Chinese comma normalization, and dual-stack matching
+    assert normalize_ip_whitelist("10.20.30.40，::ffff:192.168.1.5；172.16.0.0/16") == "10.20.30.40,192.168.1.5,172.16.0.0/16"
+    assert _ip_matches_whitelist("::ffff:10.20.30.40", "10.20.30.40") is True
+    assert _ip_matches_whitelist("10.20.30.40", "::ffff:10.20.30.40") is True
+    assert _ip_matches_whitelist("::ffff:172.16.8.9", "172.16.0.0/16") is True
+    assert _is_trusted_proxy_peer("::ffff:127.0.0.1", "127.0.0.1,::1") is True
+    assert _is_trusted_proxy_peer("::ffff:10.0.0.5", "10.0.0.0/8") is True
+    assert _is_trusted_proxy_peer("::ffff:8.8.8.8", "127.0.0.1,::1") is False
+
+    bad_create = c.post(
+        "/api/v1/admin/agents",
+        headers=ADMIN_HEADERS,
+        json={"username": "bad_ip_agent", "display_name": "非法IP代理", "ip_whitelist": "10.0.0.1，not_an_ip"},
+    )
+    assert bad_create.status_code == 400
+    assert bad_create.json()["error_code"] == "INVALID_IP_WHITELIST"
+    assert "not_an_ip" in bad_create.json()["message"]
+
+    good_ip_created = _create_agent(
+        c,
+        "good_ip_agent",
+        display_name="双栈白名单代理",
+        ip_whitelist="10.20.30.40，::ffff:192.168.1.8；172.16.0.0/16",
+    )
+    agent_a_id = good_ip_created["agent"]["agent_id"]
+    assert good_ip_created["agent"]["ip_whitelist"] == "10.20.30.40,192.168.1.8,172.16.0.0/16"
+
+    bad_admin_patch = c.patch(
+        f"/api/v1/admin/agents/{agent_a_id}",
+        headers=ADMIN_HEADERS,
+        json={"ip_whitelist": "999.1.1.1"},
+    )
+    assert bad_admin_patch.status_code == 400
+    assert bad_admin_patch.json()["error_code"] == "INVALID_IP_WHITELIST"
+
+    agent_a_tok = _login_agent(c, "good_ip_agent", good_ip_created["credentials"]["password"])
+    bad_self_patch = c.patch(
+        "/api/v1/agent/me/settings",
+        headers={"Authorization": f"Bearer {agent_a_tok}"},
+        json={"ip_whitelist": "10.0.0.1/99"},
+    )
+    assert bad_self_patch.status_code == 400
+    assert bad_self_patch.json()["error_code"] == "INVALID_IP_WHITELIST"
+
+    ok_self_patch = c.patch(
+        "/api/v1/agent/me/settings",
+        headers={"Authorization": f"Bearer {agent_a_tok}"},
+        json={"ip_whitelist": ""},
+    )
+    assert ok_self_patch.status_code == 200
+
+    # 3. Wallet amount_fen/amount_yuan mismatch (400) & cross-agent recharge ref_no dedupe (409)
+    agent_b = _create_agent(c, "wallet_agent_b", display_name="钱包防重代理B")
+    agent_b_id = agent_b["agent"]["agent_id"]
+
+    mismatch = c.post(
+        f"/api/v1/admin/agents/{agent_a_id}/wallet-adjust",
+        headers=ADMIN_HEADERS,
+        json={"entry_type": "recharge", "amount_fen": 1000, "amount_yuan": 25.0, "ref_no": "REF-MISMATCH-1"},
+    )
+    assert mismatch.status_code == 400
+    assert mismatch.json()["error_code"] == "AMOUNT_MISMATCH"
+
+    r1 = _recharge_agent(c, agent_a_id, 100.0, "  AliPay-20261215-XYZ  ")
+    assert r1.status_code == 200, r1.text
+
+    r_same = _recharge_agent(c, agent_a_id, 100.0, "alipay-20261215-xyz")
+    assert r_same.status_code == 409
+    assert r_same.json()["error_code"] == "DUPLICATE_REF_NO"
+
+    r_other = _recharge_agent(c, agent_b_id, 100.0, "ALIPAY-20261215-XYZ ")
+    assert r_other.status_code == 409
+    assert r_other.json()["error_code"] == "DUPLICATE_REF_NO_OTHER_AGENT"
+    agent_b_row = app.state.agent_service._get_agent_row(agent_b_id)
+    assert agent_b_row["balance_fen"] == 0
+
+    # 4. Admin API logs fuzzy search via q parameter
+    api_key_a = good_ip_created["credentials"]["api_key"]
+    ok_ord = c.post(
+        "/api/v1/partner/orders",
+        headers={"X-Api-Key": api_key_a},
+        json={"sku_key": "codex_api_10m", "quantity": 1, "external_order_id": "LOG-FIND-9988"},
+    )
+    assert ok_ord.status_code == 201
+    bad_ord = c.post(
+        "/api/v1/partner/orders",
+        headers={"X-Api-Key": api_key_a},
+        json={"external_order_id": "LOG-ERR-7766"},
+    )
+    assert bad_ord.status_code == 400
+
+    by_ext = c.get("/api/v1/admin/agents/api-logs?q=LOG-FIND-9988", headers=ADMIN_HEADERS)
+    assert by_ext.status_code == 200
+    assert len(by_ext.json()["items"]) == 1
+    assert by_ext.json()["items"][0]["external_order_id"] == "LOG-FIND-9988"
+
+    by_err = c.get("/api/v1/admin/agents/api-logs?q=SKU_REQUIRED", headers=ADMIN_HEADERS)
+    assert by_err.status_code == 200
+    assert len(by_err.json()["items"]) == 1
+    assert by_err.json()["items"][0]["error_code"] == "SKU_REQUIRED"
+
+    by_agent_name = c.get("/api/v1/admin/agents/api-logs?q=双栈白名单代理", headers=ADMIN_HEADERS)
+    assert by_agent_name.status_code == 200
+    assert len(by_agent_name.json()["items"]) >= 2
+
+    by_miss = c.get("/api/v1/admin/agents/api-logs?q=NO-SUCH-LOG-TOKEN-XYZ", headers=ADMIN_HEADERS)
+    assert by_miss.status_code == 200
+    assert by_miss.json()["items"] == []
