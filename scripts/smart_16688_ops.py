@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -34,6 +35,8 @@ DEFAULT_REMOTE_DIR = "/opt/plan2_redeem_service"
 DEFAULT_EGO_BASE_DIR = Path(r"C:\Users\whaib\ego")
 LOW_BALANCE_WARN_USD = 150.0
 LOW_BALANCE_URGENT_USD = 80.0
+EXCLUSIVE_ADMIN_SKU_KEYS = frozenset({"ultra_exclusive_admin"})
+DOT_FULFILLMENT_PROVIDERS = frozenset({"canboso", "dot_email"})
 
 
 def hard_reserve(upstream_available: int) -> int:
@@ -60,6 +63,29 @@ def comfort_reserve(upstream_available: int) -> int:
 
 def is_policy_blocked(note: str) -> bool:
     return bool(POLICY_BLOCK_PATTERN.search((note or "").strip()))
+
+
+def is_exclusive_admin_sku(sku_key: Optional[str]) -> bool:
+    return bool(sku_key and sku_key in EXCLUSIVE_ADMIN_SKU_KEYS)
+
+
+def normalize_exclusive_provider(provider: Any) -> str:
+    raw = str(provider or "canboso").strip().lower()
+    return raw if raw in DOT_FULFILLMENT_PROVIDERS else "canboso"
+
+
+def parse_max_cost_usd(max_cost_usd: Any) -> float:
+    try:
+        limit = float(max_cost_usd or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return limit if math.isfinite(limit) else 0.0
+
+
+def is_price_limit_exceeded(price_usd: float, max_cost_usd: Any) -> bool:
+    """Align with Plan 2 service._is_price_limit_exceeded: <= 0 means unlimited."""
+    limit = parse_max_cost_usd(max_cost_usd)
+    return limit > 0 and price_usd > limit
 
 
 def allocate_proportional_caps(total_cap: int, weights: dict[str, int]) -> dict[str, int]:
@@ -94,6 +120,7 @@ def plan_smart_16688_actions(
     ledger_by_sku: dict[str, dict[str, Any]],
     shelf_by_gid: dict[str, dict[str, Any]],
     balance_usd: Optional[float] = None,
+    exclusive_admin_fulfillment_provider: str = "canboso",
     allow_relist: bool = True,
     allow_restock: bool = True,
     allow_reclaim: bool = True,
@@ -101,6 +128,7 @@ def plan_smart_16688_actions(
     goods_filter: Optional[set[str]] = None,
 ) -> dict[str, Any]:
     """Pure planner computing hysteresis-safe shelf, reclaim, and restock actions."""
+    normalized_exclusive_provider = normalize_exclusive_provider(exclusive_admin_fulfillment_provider)
     resolved_rules: list[dict[str, Any]] = []
     for raw_rule in c16688_rules:
         sku_key = str(raw_rule.get("sku_key") or "").strip()
@@ -200,10 +228,16 @@ def plan_smart_16688_actions(
             if sku_key in sku_eval_by_key:
                 continue
             sku = sku_settings[sku_key]
-            max_cost_usd = float(sku.get("max_cost_usd") or 0.0)
+            max_cost_usd = parse_max_cost_usd(sku.get("max_cost_usd"))
+            is_dot_sku = is_exclusive_admin_sku(sku_key) and normalized_exclusive_provider == "dot_email"
             if upstream is None:
                 upstream_status = "upstream_delisted"
-            elif pool_upstream_price_usd is None or pool_upstream_price_usd <= 0 or pool_upstream_price_usd > max_cost_usd:
+            elif (
+                pool_upstream_price_usd is None
+                or not math.isfinite(pool_upstream_price_usd)
+                or pool_upstream_price_usd <= 0
+                or is_price_limit_exceeded(pool_upstream_price_usd, max_cost_usd)
+            ):
                 upstream_status = "price_limit_exceeded"
             elif pool_upstream_available is not None and pool_upstream_available <= 0:
                 upstream_status = "upstream_out_of_stock"
@@ -217,6 +251,7 @@ def plan_smart_16688_actions(
                 "max_cost_usd": max_cost_usd,
                 "upstream_status": upstream_status,
                 "balance_ok": balance_ok,
+                "is_dot_sku": is_dot_sku,
             }
 
         if upstream is not None and pool_upstream_available is not None and pool_upstream_available > 0:
@@ -272,6 +307,7 @@ def plan_smart_16688_actions(
             max_cost_usd = sku_eval["max_cost_usd"]
             upstream_status = sku_eval["upstream_status"]
             balance_ok = sku_eval["balance_ok"]
+            is_dot_sku = bool(sku_eval["is_dot_sku"])
             ledger = ledger_by_sku.get(sku_key) or {}
             external_unused = int(ledger.get("external_unused") or 0)
             c16688_sold_unredeemed = int(ledger.get("c16688_sold_unredeemed") or 0)
@@ -300,6 +336,7 @@ def plan_smart_16688_actions(
                 "upstream_available": pool_upstream_available,
                 "upstream_price_usd": pool_upstream_price_usd,
                 "max_cost_usd": max_cost_usd,
+                "fulfillment_provider": "dot_email" if is_dot_sku else "canboso",
                 "external_unused": external_unused,
                 "c16688_sold_unredeemed": c16688_sold_unredeemed,
                 "product_committed_outside_shelf": product_committed_outside_shelf,
@@ -371,6 +408,26 @@ def plan_smart_16688_actions(
                 continue
 
             if upstream_status != "ok":
+                if is_dot_sku and upstream_status in {"upstream_delisted", "upstream_out_of_stock"}:
+                    if not rule["enabled"] and not shelf_on:
+                        base_item["decision"] = "noop"
+                        base_item["reason"] = "rule_disabled_off_shelf"
+                    elif shelf_on:
+                        base_item["decision"] = "noop"
+                        base_item["reason"] = f"dot_email_preserve_on_shelf_{upstream_status}"
+                        warnings.append(
+                            f"DOT_EMAIL_UPSTREAM_UNVERIFIED: {sku_key} ({gid}) 当前走 Dot 邮件履约，"
+                            f"Canboso API 状态为 {upstream_status}，保留在售现状并暂停自动下架/补卡"
+                        )
+                    else:
+                        base_item["decision"] = "noop"
+                        base_item["reason"] = f"dot_email_skip_relist_{upstream_status}"
+                        warnings.append(
+                            f"DOT_EMAIL_UPSTREAM_UNVERIFIED: {sku_key} ({gid}) 当前走 Dot 邮件履约，"
+                            f"Canboso API 状态为 {upstream_status}，暂停自动上架/补卡"
+                        )
+                    items.append(base_item)
+                    continue
                 if shelf_on:
                     base_item["actions"].append({"type": "off_shelf", "reason": upstream_status})
                     base_item["decision"] = "off_shelf"
@@ -502,6 +559,7 @@ def plan_smart_16688_actions(
 
     return {
         "balance_usd": balance_usd,
+        "exclusive_admin_fulfillment_provider": normalized_exclusive_provider,
         "warnings": warnings,
         "items": items,
         "actionable_count": sum(1 for item in items if item["actions"]),
@@ -611,6 +669,22 @@ try:
         row["sku_key"]: dict(row)
         for row in conn.execute("SELECT * FROM sku_settings ORDER BY sku_key").fetchall()
     }
+
+    rt_provider = ""
+    try:
+        rt_row = conn.execute(
+            "SELECT value FROM runtime_settings WHERE key='exclusive_admin_fulfillment_provider'"
+        ).fetchone()
+        if rt_row and rt_row["value"]:
+            rt_provider = str(rt_row["value"]).strip().lower()
+    except sqlite3.OperationalError:
+        rt_provider = ""
+    exclusive_admin_fulfillment_provider = (
+        rt_provider
+        or str(getattr(settings, "exclusive_admin_fulfillment_provider", "canboso") or "canboso").strip().lower()
+    )
+    if exclusive_admin_fulfillment_provider not in {"canboso", "dot_email"}:
+        exclusive_admin_fulfillment_provider = "canboso"
 
     status_totals = {
         row["status"]: int(row["cnt"])
@@ -776,6 +850,7 @@ print(json.dumps({
     "checked_at_utc": now_utc.isoformat(),
     "service_active": service_active,
     "health": health_info,
+    "exclusive_admin_fulfillment_provider": exclusive_admin_fulfillment_provider,
     "balance_usd": round(balance_usd, 2),
     "upstream_total_products": len(upstream_by_product_id),
     "upstream_by_product_id": upstream_by_product_id,
@@ -1755,9 +1830,13 @@ def build_human_summary(
     lines: list[str] = []
     bal = cloud.get("balance_usd")
     bal_str = f"${bal:.2f}" if bal is not None else "N/A"
+    exclusive_provider = normalize_exclusive_provider(
+        cloud.get("exclusive_admin_fulfillment_provider") or plan.get("exclusive_admin_fulfillment_provider")
+    )
     lines.append(
         f"[smart_16688_ops] mode={mode} | service={cloud.get('service_active')} | "
         f"exec_mode={(cloud.get('health') or {}).get('execution_mode')} | "
+        f"exclusive={exclusive_provider} | "
         f"balance={bal_str} | "
         f"16688_logged_in={shelf_result.get('loggedIn')}"
     )
@@ -1775,17 +1854,19 @@ def build_human_summary(
     if plan.get("warnings"):
         lines.append("warnings: " + " ; ".join(plan["warnings"]))
     lines.append(
-        f"{'SKU':<26} {'GID':<10} {'EN':<3} {'UP_QTY':<7} {'UP_$':<11} {'EXT':<4} {'16688':<11} "
+        f"{'SKU':<26} {'GID':<10} {'EN':<3} {'UP_QTY':<7} {'UP_$':<12} {'EXT':<4} {'16688':<11} "
         f"{'CAP(H/C)':<10} {'PLAN':<28} {'REASON'}"
     )
     for item in plan["items"]:
         up_qty = "unlim" if item["upstream_status"] == "ok" and item["upstream_available"] is None else (
             "DELIST" if item["upstream_status"] == "upstream_delisted" else str(item["upstream_available"])
         )
+        raw_max_cost = parse_max_cost_usd(item.get("max_cost_usd"))
+        max_cost_str = f"{raw_max_cost:.2f}" if raw_max_cost > 0 else "unlim"
         up_price = (
-            f"{item['upstream_price_usd']:.2f}/{item['max_cost_usd']:.2f}"
+            f"{item['upstream_price_usd']:.2f}/{max_cost_str}"
             if item["upstream_price_usd"] is not None
-            else f"-/{item['max_cost_usd']:.2f}"
+            else f"-/{max_cost_str}"
         )
         shelf_str = (
             f"{'ON' if item['shelf_on'] else 'OFF'}:{'人工' if item.get('manual_delivery') else item['shelf_stock']}"
@@ -1803,7 +1884,7 @@ def build_human_summary(
         )
         en_str = "Y" if item["enabled"] else ("BLK" if item["policy_blocked"] else "N")
         lines.append(
-            f"{item['sku_key']:<26} {item['goods_no']:<10} {en_str:<3} {up_qty:<7} {up_price:<11} "
+            f"{item['sku_key']:<26} {item['goods_no']:<10} {en_str:<3} {up_qty:<7} {up_price:<12} "
             f"{item.get('product_committed_outside_shelf', item['external_unused'] + item['c16688_sold_unredeemed']):<4} {shelf_str:<11} "
             f"{cap_str:<10} {item['decision']:<28} {item['reason']}"
         )
@@ -1875,6 +1956,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             ledger_by_sku=cloud["ledger_by_sku"],
             shelf_by_gid=shelf_by_gid,
             balance_usd=cloud.get("balance_usd"),
+            exclusive_admin_fulfillment_provider=cloud.get("exclusive_admin_fulfillment_provider", "canboso"),
             allow_relist=args.allow_relist,
             allow_restock=args.allow_restock,
             allow_reclaim=args.allow_reclaim,
@@ -1917,6 +1999,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "checked_at_utc": cloud.get("checked_at_utc"),
                 "service_active": cloud.get("service_active"),
                 "health": cloud.get("health"),
+                "exclusive_admin_fulfillment_provider": plan["exclusive_admin_fulfillment_provider"],
                 "balance_usd": cloud.get("balance_usd"),
                 "status_totals": cloud.get("status_totals"),
                 "recent_1h": cloud.get("recent_1h"),

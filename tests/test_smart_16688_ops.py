@@ -772,3 +772,349 @@ def test_fetch_16688_shelf_template_checks_manual_delivery_and_audit_badges(tmp_
     assert "警告下架" in js_code
     assert "审核不通过" in js_code
     assert "manual_delivery: manualDelivery" in js_code
+
+
+def test_unlimited_max_cost_zero_relists_new_exclusive_and_guards_invalid_prices():
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 0.0, "G80111131")}
+    rules = [
+        _rule(
+            "ultra_exclusive_admin",
+            "G63442398",
+            min_stock=10,
+            target_stock=30,
+            max_push=25,
+            enabled=False,
+            note="16688平台强制下架(Gemini Ultra 20X成品号违规)，严禁自动上架或补卡",
+        ),
+        _rule(
+            "ultra_exclusive_admin",
+            "G91219531",
+            min_stock=10,
+            target_stock=30,
+            max_push=25,
+            enabled=False,
+            note="PriceAI商品风险已下架，已切换新链G80111131",
+        ),
+        _rule(
+            "ultra_exclusive_admin",
+            "G80111131",
+            min_stock=10,
+            target_stock=30,
+            max_push=25,
+            enabled=True,
+            note="独享家庭组主号-799新链",
+        ),
+    ]
+    shelf = {
+        "G63442398": _shelf("G63442398", on_shelf=False, stock=28),
+        "G91219531": _shelf("G91219531", on_shelf=False, stock=0),
+        "G80111131": _shelf("G80111131", on_shelf=False, stock=17),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ultra": {"available": 608, "price_usd": 68.60}},
+        ledger_by_sku={"ultra_exclusive_admin": {"external_unused": 8, "c16688_sold_unredeemed": 0}},
+        shelf_by_gid=shelf,
+        balance_usd=5918.73,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert plan["actionable_count"] == 1
+    assert by_gid["G63442398"]["actions"] == []
+    assert by_gid["G63442398"]["reason"] == "policy_blocked_off_shelf"
+    assert by_gid["G91219531"]["actions"] == []
+    assert by_gid["G91219531"]["reason"] == "rule_disabled_off_shelf"
+    assert by_gid["G80111131"]["upstream_status"] == "ok"
+    assert by_gid["G80111131"]["actions"] == [{"type": "relist", "reason": "upstream_and_stock_ready"}]
+    assert by_gid["G80111131"]["projected_on"] is True
+    assert by_gid["G80111131"]["projected_stock"] == 17
+
+    summary = ops.build_human_summary(
+        mode="audit",
+        cloud={"service_active": "active", "health": {"execution_mode": "live"}, "balance_usd": 5918.73, "exclusive_admin_fulfillment_provider": "dot_email"},
+        shelf_result={"loggedIn": True, "goods": []},
+        plan=plan,
+        apply_result=None,
+    )
+    assert "exclusive=dot_email" in summary
+    assert "68.60/unlim" in summary
+
+    zero_price_plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[rules[2]],
+        upstream_by_product_id={"p-ultra": {"available": 608, "price_usd": 0.0}},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=True, stock=17)},
+        balance_usd=5918.73,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    assert zero_price_plan["items"][0]["upstream_status"] == "price_limit_exceeded"
+    assert [a["type"] for a in zero_price_plan["items"][0]["actions"]] == ["off_shelf"]
+
+
+def test_dot_email_provider_preserves_on_shelf_on_canboso_delist_without_blind_relist():
+    sku_settings = {
+        "ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 0.0, "G80111131"),
+        "gpt_plus_ggpay": _sku("gpt_plus_ggpay", "p-ggpay", 6.5, "G81569337"),
+    }
+    rules = [
+        _rule(
+            "ultra_exclusive_admin",
+            "G63442398",
+            min_stock=10,
+            target_stock=30,
+            enabled=False,
+            note="16688平台强制下架，严禁自动上架或补卡",
+        ),
+        _rule(
+            "ultra_exclusive_admin",
+            "G91219531",
+            min_stock=10,
+            target_stock=30,
+            enabled=False,
+            note="PriceAI商品风险已下架，已切换新链G80111131",
+        ),
+        _rule(
+            "ultra_exclusive_admin",
+            "G80111131",
+            min_stock=10,
+            target_stock=30,
+            enabled=True,
+            note="独享家庭组主号-799新链",
+        ),
+        _rule("gpt_plus_ggpay", "G81569337", min_stock=5, target_stock=15, enabled=True),
+    ]
+    shelf_on = {
+        "G63442398": _shelf("G63442398", on_shelf=False, stock=28),
+        "G91219531": _shelf("G91219531", on_shelf=False, stock=0),
+        "G80111131": _shelf("G80111131", on_shelf=True, stock=17),
+        "G81569337": _shelf("G81569337", on_shelf=True, stock=10),
+    }
+    plan_dot_delist = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={},
+        ledger_by_sku={},
+        shelf_by_gid=shelf_on,
+        balance_usd=5000.0,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    by_gid = {item["goods_no"]: item for item in plan_dot_delist["items"]}
+    assert by_gid["G80111131"]["actions"] == []
+    assert by_gid["G80111131"]["projected_on"] is True
+    assert by_gid["G80111131"]["reason"] == "dot_email_preserve_on_shelf_upstream_delisted"
+    assert by_gid["G63442398"]["reason"] == "policy_blocked_off_shelf"
+    assert by_gid["G91219531"]["reason"] == "rule_disabled_off_shelf"
+    assert [a["type"] for a in by_gid["G81569337"]["actions"]] == ["off_shelf"]
+    dot_warnings = [w for w in plan_dot_delist["warnings"] if "DOT_EMAIL_UPSTREAM_UNVERIFIED" in w]
+    assert len(dot_warnings) == 1
+    assert "G80111131" in dot_warnings[0]
+
+    plan_dot_off = ops.plan_smart_16688_actions(
+        sku_settings={"ultra_exclusive_admin": sku_settings["ultra_exclusive_admin"]},
+        c16688_rules=[rules[2]],
+        upstream_by_product_id={"p-ultra": {"available": 0, "price_usd": 68.60}},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=False, stock=17)},
+        balance_usd=5000.0,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    assert plan_dot_off["actionable_count"] == 0
+    assert plan_dot_off["items"][0]["reason"] == "dot_email_skip_relist_upstream_out_of_stock"
+    assert plan_dot_off["items"][0]["projected_on"] is False
+
+    plan_canboso_delist = ops.plan_smart_16688_actions(
+        sku_settings={"ultra_exclusive_admin": sku_settings["ultra_exclusive_admin"]},
+        c16688_rules=[rules[2]],
+        upstream_by_product_id={},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=True, stock=17)},
+        balance_usd=5000.0,
+        exclusive_admin_fulfillment_provider="canboso",
+    )
+    assert [a["type"] for a in plan_canboso_delist["items"][0]["actions"]] == ["off_shelf"]
+    assert plan_canboso_delist["items"][0]["reason"] == "upstream_delisted"
+
+    plan_dot_price_cap = ops.plan_smart_16688_actions(
+        sku_settings={"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 65.0, "G80111131")},
+        c16688_rules=[rules[2]],
+        upstream_by_product_id={"p-ultra": {"available": 500, "price_usd": 68.60}},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=True, stock=17)},
+        balance_usd=5000.0,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    assert [a["type"] for a in plan_dot_price_cap["items"][0]["actions"]] == ["off_shelf"]
+    assert plan_dot_price_cap["items"][0]["reason"] == "price_limit_exceeded"
+
+    assert "exclusive_admin_fulfillment_provider" in ops.REMOTE_SNAPSHOT_SCRIPT
+
+
+def test_price_limit_and_parse_max_cost_edge_cases():
+    assert ops.parse_max_cost_usd(None) == 0.0
+    assert ops.parse_max_cost_usd(-5.0) == -5.0
+    assert ops.parse_max_cost_usd(float("nan")) == 0.0
+    assert ops.parse_max_cost_usd(float("inf")) == 0.0
+    assert ops.parse_max_cost_usd("bad") == 0.0
+
+    for unlimited_cap in (-5.0, None, float("nan"), "bad"):
+        assert ops.is_price_limit_exceeded(68.60, unlimited_cap) is False
+        plan = ops.plan_smart_16688_actions(
+            sku_settings={
+                "ultra_exclusive_admin": {
+                    **_sku("ultra_exclusive_admin", "p-ultra", 0.0, "G80111131"),
+                    "max_cost_usd": unlimited_cap,
+                }
+            },
+            c16688_rules=[_rule("ultra_exclusive_admin", "G80111131", min_stock=10, target_stock=30, enabled=True)],
+            upstream_by_product_id={"p-ultra": {"available": 100, "price_usd": 68.60}},
+            ledger_by_sku={},
+            shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=False, stock=17)},
+            balance_usd=500.0,
+            exclusive_admin_fulfillment_provider="dot_email",
+        )
+        assert plan["items"][0]["upstream_status"] == "ok"
+        assert [a["type"] for a in plan["items"][0]["actions"]] == ["relist"]
+
+    exact_cap_plan = ops.plan_smart_16688_actions(
+        sku_settings={"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 68.60, "G80111131")},
+        c16688_rules=[_rule("ultra_exclusive_admin", "G80111131", min_stock=10, target_stock=30, enabled=True)],
+        upstream_by_product_id={"p-ultra": {"available": 100, "price_usd": 68.60}},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=False, stock=17)},
+        balance_usd=500.0,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    assert ops.is_price_limit_exceeded(68.60, 68.60) is False
+    assert exact_cap_plan["items"][0]["upstream_status"] == "ok"
+    assert [a["type"] for a in exact_cap_plan["items"][0]["actions"]] == ["relist"]
+
+    for invalid_price in (float("nan"), float("inf"), -1.0):
+        bad_price_plan = ops.plan_smart_16688_actions(
+            sku_settings={"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 0.0, "G80111131")},
+            c16688_rules=[_rule("ultra_exclusive_admin", "G80111131", min_stock=10, target_stock=30, enabled=True)],
+            upstream_by_product_id={"p-ultra": {"available": 100, "price_usd": invalid_price}},
+            ledger_by_sku={},
+            shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=True, stock=17)},
+            balance_usd=500.0,
+            exclusive_admin_fulfillment_provider="dot_email",
+        )
+        assert bad_price_plan["items"][0]["upstream_status"] == "price_limit_exceeded"
+        assert [a["type"] for a in bad_price_plan["items"][0]["actions"]] == ["off_shelf"]
+
+
+def test_dot_email_guards_and_out_of_stock_preserve_on_shelf():
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 0.0, "G80111131")}
+    rules = [
+        _rule(
+            "ultra_exclusive_admin",
+            "G63442398",
+            min_stock=10,
+            target_stock=30,
+            enabled=False,
+            note="16688平台强制下架，严禁自动上架或补卡",
+        ),
+        _rule("ultra_exclusive_admin", "G91219531", min_stock=10, target_stock=30, enabled=False),
+        _rule("ultra_exclusive_admin", "G80111131", min_stock=10, target_stock=30, enabled=True),
+        _rule("ultra_exclusive_admin", "G80111132", min_stock=10, target_stock=30, enabled=True),
+        _rule("ultra_exclusive_admin", "G80111133", min_stock=10, target_stock=30, enabled=True),
+    ]
+    shelf = {
+        "G63442398": _shelf("G63442398", on_shelf=True, stock=28),
+        "G91219531": _shelf("G91219531", on_shelf=True, stock=5),
+        "G80111131": _shelf("G80111131", on_shelf=True, stock=17),
+        "G80111132": {**_shelf("G80111132", on_shelf=False, stock=10), "force_off_shelf": True},
+        "G80111133": {**_shelf("G80111133", on_shelf=True, stock=10), "manual_delivery": True},
+    }
+    plan_oos = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ultra": {"available": 0, "price_usd": 68.60}},
+        ledger_by_sku={},
+        shelf_by_gid=shelf,
+        balance_usd=5000.0,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    by_gid = {item["goods_no"]: item for item in plan_oos["items"]}
+    assert [a["type"] for a in by_gid["G63442398"]["actions"]] == ["off_shelf"]
+    assert by_gid["G63442398"]["reason"] == "policy_blocked"
+    assert by_gid["G91219531"]["actions"] == []
+    assert by_gid["G91219531"]["reason"] == "dot_email_preserve_on_shelf_upstream_out_of_stock"
+    assert by_gid["G80111131"]["actions"] == []
+    assert by_gid["G80111131"]["projected_on"] is True
+    assert by_gid["G80111131"]["reason"] == "dot_email_preserve_on_shelf_upstream_out_of_stock"
+    assert by_gid["G80111132"]["actions"] == []
+    assert by_gid["G80111132"]["reason"] == "platform_force_off_shelf"
+    assert by_gid["G80111133"]["actions"] == []
+    assert by_gid["G80111133"]["reason"] == "manual_delivery_mode"
+
+    low_bal_plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[_rule("ultra_exclusive_admin", "G80111131", min_stock=10, target_stock=30, enabled=True)],
+        upstream_by_product_id={"p-ultra": {"available": 200, "price_usd": 68.60}},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=False, stock=17)},
+        balance_usd=50.0,
+        exclusive_admin_fulfillment_provider="dot_email",
+    )
+    assert low_bal_plan["actionable_count"] == 0
+    assert low_bal_plan["items"][0]["actions"] == []
+    assert low_bal_plan["items"][0]["reason"] == "skip_relist_insufficient_balance"
+    assert low_bal_plan["items"][0]["projected_on"] is False
+
+
+def test_build_human_summary_provider_fallback_and_unlimited_max_cost_formatting():
+    base_item = {
+        "sku_key": "ultra_exclusive_admin",
+        "goods_no": "G80111131",
+        "enabled": True,
+        "policy_blocked": False,
+        "upstream_status": "ok",
+        "upstream_available": 608,
+        "upstream_price_usd": 68.60,
+        "max_cost_usd": None,
+        "external_unused": 0,
+        "c16688_sold_unredeemed": 0,
+        "product_committed_outside_shelf": 0,
+        "shelf_found": True,
+        "shelf_on": True,
+        "shelf_stock": 17,
+        "manual_delivery": False,
+        "gid_hard_cap": 585,
+        "gid_comfort_cap": 578,
+        "decision": "noop",
+        "reason": "healthy",
+        "actions": [],
+    }
+    plan = {
+        "exclusive_admin_fulfillment_provider": "dot_email",
+        "warnings": [],
+        "items": [
+            {**base_item, "goods_no": "G80111131", "max_cost_usd": None},
+            {**base_item, "goods_no": "G80111132", "max_cost_usd": -5.0},
+            {**base_item, "goods_no": "G80111133", "max_cost_usd": float("nan")},
+            {**base_item, "goods_no": "G80111134", "max_cost_usd": "bad", "upstream_price_usd": None},
+        ],
+        "actionable_count": 0,
+    }
+    for cloud_provider_payload in (
+        {},
+        {"exclusive_admin_fulfillment_provider": None},
+        {"exclusive_admin_fulfillment_provider": ""},
+    ):
+        summary = ops.build_human_summary(
+            mode="audit",
+            cloud={
+                "service_active": "active",
+                "health": {"execution_mode": "live"},
+                "balance_usd": 5918.73,
+                **cloud_provider_payload,
+            },
+            shelf_result={"loggedIn": True, "goods": []},
+            plan=plan,
+            apply_result=None,
+        )
+        assert "exclusive=dot_email" in summary
+        assert summary.count("68.60/unlim") == 3
+        assert "-/unlim" in summary
