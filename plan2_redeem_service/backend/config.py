@@ -52,6 +52,8 @@ class Settings:
     storage_dir: str = "./data/private"
     public_base_url: str = "http://127.0.0.1:8000"
     admin_token: str = "change-me"
+    agent_master_secret: str = field(default="", repr=False)
+    trusted_proxy_ips: str = "127.0.0.1,::1"
     canboso_base_url: str = "https://canboso.com"
     canboso_api_secret: str = ""
     canboso_proxy_url: str = field(default="", repr=False)

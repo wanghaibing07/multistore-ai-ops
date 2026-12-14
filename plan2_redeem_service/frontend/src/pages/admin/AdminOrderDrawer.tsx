@@ -158,6 +158,7 @@ export function AdminOrderDrawer({
   const [newBuyerEmail, setNewBuyerEmail] = useState("");
   const [retryNote, setRetryNote] = useState("");
   const [merchantVerifiedOrderNo, setMerchantVerifiedOrderNo] = useState("");
+  const [merchantVerifiedRecipientEmail, setMerchantVerifiedRecipientEmail] = useState("");
   const [retryConfirmOpen, setRetryConfirmOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [resetNote, setResetNote] = useState("");
@@ -217,6 +218,7 @@ export function AdminOrderDrawer({
     setNewBuyerEmail("");
     setRetryNote("");
     setMerchantVerifiedOrderNo("");
+    setMerchantVerifiedRecipientEmail("");
     setRetryConfirmOpen(false);
     setResetNote("");
     setResetConfirmOpen(false);
@@ -464,6 +466,7 @@ export function AdminOrderDrawer({
         override_price_limit: overridePriceLimit,
         note: retryNote.trim() || undefined,
         merchant_verified_order_no: merchantVerifiedOrderNo.trim() || undefined,
+        merchant_verified_recipient_email: merchantVerifiedRecipientEmail.trim() || undefined,
         force_new_order: effectiveForceNewOrder || undefined,
         new_buyer_email:
           canEditNewBuyerEmail && newBuyerEmailValidation?.valid
@@ -477,6 +480,7 @@ export function AdminOrderDrawer({
       setNewBuyerEmail("");
       setRetryNote("");
       setMerchantVerifiedOrderNo("");
+      setMerchantVerifiedRecipientEmail("");
       onMutated();
       if (updated.upstream_order_code) {
         pushToast("已取得上游订单号", "success");
@@ -1970,17 +1974,38 @@ export function AdminOrderDrawer({
                           </div>
                         )}
                         {detail.channel === "16688" && (
-                          <label className="stack-sm">
-                            <span>人工核验的 16688 订单号（OpenAPI 暂停时使用）</span>
-                            <input
-                              type="text"
-                              className="input mono"
-                              maxLength={100}
-                              value={merchantVerifiedOrderNo}
-                              onChange={(event) => setMerchantVerifiedOrderNo(event.target.value)}
-                            />
-                            <small>请先在 16688 商家后台确认该订单已付款、兑换码和商品相符，且没有退款或投诉。</small>
-                          </label>
+                          <div className="stack-sm">
+                            <label className="stack-sm">
+                              <span>人工核验的 16688 订单号（OpenAPI 暂停时使用）</span>
+                              <input
+                                type="text"
+                                className="input mono"
+                                maxLength={100}
+                                value={merchantVerifiedOrderNo}
+                                onChange={(event) => setMerchantVerifiedOrderNo(event.target.value)}
+                              />
+                              <small>请先在 16688 商家后台确认该订单已付款、兑换码和商品相符，且没有退款或投诉。</small>
+                            </label>
+                            <label className="stack-sm">
+                              <span>人工核验的买家收件邮箱（16688 降级补验 / 改邮箱核对，可选）</span>
+                              <input
+                                type="email"
+                                className="input mono"
+                                autoComplete="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                maxLength={254}
+                                placeholder={detail.buyer_email || "buyer@example.com"}
+                                value={merchantVerifiedRecipientEmail}
+                                onChange={(event) =>
+                                  setMerchantVerifiedRecipientEmail(event.target.value)
+                                }
+                              />
+                              <small>
+                                若 16688 降级待补验且涉及收件邮箱复核，请填写与买家核实无误的邮箱。
+                              </small>
+                            </label>
+                          </div>
                         )}
                         <label className={`check-card ${overridePriceLimit ? "is-checked" : ""}`}>
                           <input
@@ -2205,6 +2230,12 @@ export function AdminOrderDrawer({
         )}
         {merchantVerifiedOrderNo.trim() && (
           <p>确认你已在 16688 商家后台核验订单 <strong className="mono">{merchantVerifiedOrderNo.trim()}</strong>。</p>
+        )}
+        {merchantVerifiedRecipientEmail.trim() && (
+          <p>
+            人工核验的买家收件邮箱为{" "}
+            <strong className="mono">{merchantVerifiedRecipientEmail.trim()}</strong>。
+          </p>
         )}
       </ConfirmDialog>
 

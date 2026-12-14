@@ -8,7 +8,9 @@ import {
 import { CastoriceIcon, type CastoriceIconName } from "../../components/CastoriceIcon";
 import { useToast } from "../../components/ToastProvider";
 import type { AdminOverviewResponse } from "../../types/api";
+import { copyToClipboard } from "../../utils/format";
 import "../../styles/admin-glass.css";
+import { AdminAgentsPage } from "./AdminAgentsPage";
 import { AdminAutomationPage } from "./AdminAutomationPage";
 import { AdminIssuePage } from "./AdminIssuePage";
 import { AdminLoginPage } from "./AdminLoginPage";
@@ -20,13 +22,14 @@ import { AdminWallpaperBackdrop } from "./AdminWallpaperBackdrop";
 
 const ADMIN_TOKEN_STORAGE_KEY = "plan2_admin_token";
 
-type AdminTab = "overview" | "issue" | "orders" | "automation" | "settings";
+type AdminTab = "overview" | "issue" | "orders" | "automation" | "agents" | "settings";
 
 const TAB_PATHS: Record<AdminTab, string> = {
   overview: "/admin",
   issue: "/admin/issue",
   orders: "/admin/orders",
   automation: "/admin/automation",
+  agents: "/admin/agents",
   settings: "/admin/settings",
 };
 
@@ -45,6 +48,9 @@ function resolveTabFromPath(pathname: string): AdminTab {
   }
   if (normalized === "/admin/automation" || normalized.startsWith("/admin/automation/")) {
     return "automation";
+  }
+  if (normalized === "/admin/agents" || normalized.startsWith("/admin/agents/")) {
+    return "agents";
   }
   if (normalized === "/admin/settings" || normalized.startsWith("/admin/settings/")) {
     return "settings";
@@ -245,8 +251,21 @@ export function AdminPage() {
       count: manualAttentionCount,
     },
     { id: "automation", label: "渠道自动化", icon: "admin-wallet" },
+    { id: "agents", label: "代理分销", icon: "admin-happy" },
     { id: "settings", label: "价格与设置", icon: "admin-settings" },
   ];
+
+  const agentPortalUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/agent` : "/agent";
+
+  const handleCopyAgentPortalUrl = async () => {
+    const ok = await copyToClipboard(agentPortalUrl);
+    if (ok) {
+      pushToast(`已复制代理门户链接：${agentPortalUrl}`, "success");
+    } else {
+      pushToast("复制失败，请手动复制 /agent 地址", "error");
+    }
+  };
 
   return (
     <div className="admin-glass-stage">
@@ -263,7 +282,7 @@ export function AdminPage() {
               <CastoriceIcon name="admin-brand" size={32} />
             </span>
             <div>
-              <div className="admin-rail-title">Ultra 20x 商家台</div>
+              <div className="admin-rail-title">小猫 AI 商家台</div>
               <div className="admin-rail-sub">自助提货后台</div>
             </div>
           </Link>
@@ -307,6 +326,30 @@ export function AdminPage() {
         </nav>
 
         <div className="admin-rail-footer">
+          <div className="admin-rail-portal-row">
+            <a
+              href="/agent"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rail-nav-btn admin-rail-portal-link"
+              title="在新窗口打开独立代理工作台 (/agent)"
+            >
+              <span className="rail-nav-left">
+                <CastoriceIcon name="external" size={17} />
+                <span>代理端入口</span>
+              </span>
+              <span className="admin-rail-portal-path">/agent</span>
+            </a>
+            <button
+              type="button"
+              className="rail-nav-btn admin-rail-portal-copy"
+              title="一键复制代理端登录链接"
+              aria-label="一键复制代理端登录链接"
+              onClick={handleCopyAgentPortalUrl}
+            >
+              <CastoriceIcon name="paste" size={16} />
+            </button>
+          </div>
           <Link to="/" className="rail-nav-btn">
             <span className="rail-nav-left">
               <CastoriceIcon name="arrow-left" size={18} />
@@ -367,6 +410,15 @@ export function AdminPage() {
             onUnauthorized={handleUnauthorized}
             onMutated={handleDataMutated}
             onSelectCode={(targetCode) => setSelectedCode(targetCode)}
+          />
+        )}
+
+        {activeTab === "agents" && (
+          <AdminAgentsPage
+            token={token}
+            onUnauthorized={handleUnauthorized}
+            onMutated={handleDataMutated}
+            onOpenCode={(targetCode) => setSelectedCode(targetCode)}
           />
         )}
 

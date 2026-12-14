@@ -11,13 +11,22 @@ import type {
   AdminAgisoStockResponse,
   AdminAgisoSyncOrdersRequest,
   AdminAgisoSyncOrdersResponse,
+  AdminAgentApiLogsResponse,
+  AdminAgentLedgerResponse,
+  AdminAgentOrdersResponse,
+  AdminAgentOverridePricesResponse,
+  AdminAgentPricingResponse,
+  AdminAgentsListResponse,
   AdminBatchCodeRequest,
   AdminBatchCodeResponse,
+  AdminBatchesResponse,
   AdminChannel16688RestockResponse,
   AdminChannel16688StockResponse,
   AdminCodeDetail,
   AdminCodeListResponse,
   AdminCreateAgisoSkuMappingRequest,
+  AdminCreateAgentRequest,
+  AdminCreateAgentResponse,
   AdminDotDispatchRequest,
   AdminDotSyncRepliesResponse,
   AdminDotTestEmailResponse,
@@ -26,11 +35,19 @@ import type {
   AdminIssueCodeRequest,
   AdminIssueCodeResponse,
   AdminOverviewResponse,
+  AdminResetAgentCredentialsRequest,
   AdminSkuStatus,
   AdminTestEmailResponse,
+  AdminUpdateAgentOverridePricesRequest,
+  AdminUpdateAgentPricingRequest,
+  AdminUpdateAgentRequest,
   AdminUpdateExclusiveSettingsRequest,
   AdminUpdateSkuRequest,
   AdminUpstreamRefundRequest,
+  AdminWalletAdjustRequest,
+  AdminWalletAdjustResponse,
+  AgentAccount,
+  AgentRefundUnusedResponse,
   ApiErrorEnvelope,
   SkuKey,
 } from "../types/api";
@@ -87,6 +104,7 @@ export interface ListCodesParams {
   status?: string;
   channel?: string;
   sku_key?: string;
+  batch_id?: string;
   q?: string;
   error_code?: string;
   start_date?: string;
@@ -103,6 +121,7 @@ export async function listAdminCodes(
   if (params.status) search.set("status", params.status);
   if (params.channel) search.set("channel", params.channel);
   if (params.sku_key) search.set("sku_key", params.sku_key);
+  if (params.batch_id) search.set("batch_id", params.batch_id);
   if (params.q) search.set("q", params.q);
   if (params.error_code) search.set("error_code", params.error_code);
   if (params.start_date) search.set("start_date", params.start_date);
@@ -111,6 +130,20 @@ export async function listAdminCodes(
   if (params.page_size) search.set("page_size", String(params.page_size));
 
   return requestJson<AdminCodeListResponse>(`/api/v1/admin/codes?${search.toString()}`, {
+    headers: authHeaders(token),
+  });
+}
+
+export async function listAdminBatches(
+  token: string,
+  params: { limit?: number; channel?: string; sku_key?: string } = {}
+): Promise<AdminBatchesResponse> {
+  const search = new URLSearchParams();
+  if (params.limit) search.set("limit", String(params.limit));
+  if (params.channel) search.set("channel", params.channel);
+  if (params.sku_key) search.set("sku_key", params.sku_key);
+  const qs = search.toString();
+  return requestJson<AdminBatchesResponse>(`/api/v1/admin/batches${qs ? `?${qs}` : ""}`, {
     headers: authHeaders(token),
   });
 }
@@ -580,5 +613,202 @@ export async function updateAdminDotStatus(
       headers: authHeaders(token, true),
       body: JSON.stringify(payload),
     }
+  );
+}
+
+/* =========================================================================
+   Admin Agent Distribution APIs
+   ========================================================================= */
+
+export async function listAdminAgents(
+  token: string,
+  params: { status?: string; q?: string } = {}
+): Promise<AdminAgentsListResponse> {
+  const search = new URLSearchParams();
+  if (params.status) search.set("status", params.status);
+  if (params.q) search.set("q", params.q);
+  const qs = search.toString();
+  return requestJson<AdminAgentsListResponse>(`/api/v1/admin/agents${qs ? `?${qs}` : ""}`, {
+    headers: authHeaders(token),
+  });
+}
+
+export async function createAdminAgent(
+  token: string,
+  payload: AdminCreateAgentRequest
+): Promise<AdminCreateAgentResponse> {
+  return requestJson<AdminCreateAgentResponse>("/api/v1/admin/agents", {
+    method: "POST",
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminAgent(
+  token: string,
+  agentId: string,
+  payload: AdminUpdateAgentRequest
+): Promise<{ agent: AgentAccount }> {
+  return requestJson<{ agent: AgentAccount }>(
+    `/api/v1/admin/agents/${encodeURIComponent(agentId)}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function resetAdminAgentCredentials(
+  token: string,
+  agentId: string,
+  payload: AdminResetAgentCredentialsRequest = {}
+): Promise<AdminCreateAgentResponse> {
+  return requestJson<AdminCreateAgentResponse>(
+    `/api/v1/admin/agents/${encodeURIComponent(agentId)}/reset-credentials`,
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function adjustAdminAgentWallet(
+  token: string,
+  agentId: string,
+  payload: AdminWalletAdjustRequest
+): Promise<AdminWalletAdjustResponse> {
+  return requestJson<AdminWalletAdjustResponse>(
+    `/api/v1/admin/agents/${encodeURIComponent(agentId)}/wallet-adjust`,
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function getAdminAgentPricing(token: string): Promise<AdminAgentPricingResponse> {
+  return requestJson<AdminAgentPricingResponse>("/api/v1/admin/agents/pricing", {
+    headers: authHeaders(token),
+  });
+}
+
+export async function updateAdminAgentPricing(
+  token: string,
+  payload: AdminUpdateAgentPricingRequest
+): Promise<AdminAgentPricingResponse> {
+  return requestJson<AdminAgentPricingResponse>("/api/v1/admin/agents/pricing", {
+    method: "PUT",
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminAgentOverridePrices(
+  token: string,
+  agentId: string
+): Promise<AdminAgentOverridePricesResponse> {
+  return requestJson<AdminAgentOverridePricesResponse>(
+    `/api/v1/admin/agents/${encodeURIComponent(agentId)}/prices`,
+    { headers: authHeaders(token) }
+  );
+}
+
+export async function updateAdminAgentOverridePrices(
+  token: string,
+  agentId: string,
+  payload: AdminUpdateAgentOverridePricesRequest
+): Promise<AdminAgentOverridePricesResponse> {
+  return requestJson<AdminAgentOverridePricesResponse>(
+    `/api/v1/admin/agents/${encodeURIComponent(agentId)}/prices`,
+    {
+      method: "PUT",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function listAdminAgentLedger(
+  token: string,
+  params: {
+    agent_id?: string;
+    entry_type?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<AdminAgentLedgerResponse> {
+  const search = new URLSearchParams();
+  if (params.agent_id) search.set("agent_id", params.agent_id);
+  if (params.entry_type) search.set("entry_type", params.entry_type);
+  if (params.q) search.set("q", params.q);
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  if (params.offset !== undefined) search.set("offset", String(params.offset));
+  const qs = search.toString();
+  return requestJson<AdminAgentLedgerResponse>(`/api/v1/admin/agents/ledger${qs ? `?${qs}` : ""}`, {
+    headers: authHeaders(token),
+  });
+}
+
+export async function listAdminAgentOrders(
+  token: string,
+  params: {
+    agent_id?: string;
+    sku_key?: string;
+    source?: string;
+    status?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<AdminAgentOrdersResponse> {
+  const search = new URLSearchParams();
+  if (params.agent_id) search.set("agent_id", params.agent_id);
+  if (params.sku_key) search.set("sku_key", params.sku_key);
+  if (params.source) search.set("source", params.source);
+  if (params.status) search.set("status", params.status);
+  if (params.q) search.set("q", params.q);
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  if (params.offset !== undefined) search.set("offset", String(params.offset));
+  const qs = search.toString();
+  return requestJson<AdminAgentOrdersResponse>(`/api/v1/admin/agents/orders${qs ? `?${qs}` : ""}`, {
+    headers: authHeaders(token),
+  });
+}
+
+export async function refundAdminAgentOrderUnused(
+  token: string,
+  agentOrderId: string,
+  note = ""
+): Promise<AgentRefundUnusedResponse> {
+  return requestJson<AgentRefundUnusedResponse>(
+    `/api/v1/admin/agents/orders/${encodeURIComponent(agentOrderId)}/refund-unused`,
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify({ note }),
+    }
+  );
+}
+
+export async function listAdminAgentApiLogs(
+  token: string,
+  params: {
+    agent_id?: string;
+    ok?: boolean;
+    limit?: number;
+  } = {}
+): Promise<AdminAgentApiLogsResponse> {
+  const search = new URLSearchParams();
+  if (params.agent_id) search.set("agent_id", params.agent_id);
+  if (params.ok !== undefined) search.set("ok", params.ok ? "true" : "false");
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  const qs = search.toString();
+  return requestJson<AdminAgentApiLogsResponse>(
+    `/api/v1/admin/agents/api-logs${qs ? `?${qs}` : ""}`,
+    { headers: authHeaders(token) }
   );
 }

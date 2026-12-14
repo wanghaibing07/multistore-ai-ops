@@ -1,22 +1,37 @@
-import { useId, useState, type FormEvent } from "react";
-import { ApiError, batchAdminCodes, issueAdminCode } from "../../api/adminClient";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  ApiError,
+  batchAdminCodes,
+  issueAdminCode,
+  listAdminBatches,
+} from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { CopyButton } from "../../components/CopyButton";
+import { ToneBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
 import type {
   AdminBatchCodeResponse,
+  AdminBatchSummary,
   AdminIssueCodeResponse,
   AdminOverviewResponse,
+  AdminSkuStatus,
   Channel,
   SkuKey,
 } from "../../types/api";
 import {
   ALL_SKU_OPTIONS,
+  MAINTENANCE_SKU_KEYS,
   downloadTextFile,
+  formatDateTime,
+  formatUsd,
+  getChannelLabel,
   getSkuShortLabel,
+  groupBySkuCategory,
   isExclusiveUltraSku,
 } from "../../utils/format";
 import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
+import { isKnownSkuKey } from "../../utils/skuProfiles";
 
 interface AdminIssuePageProps {
   token: string;
@@ -26,19 +41,126 @@ interface AdminIssuePageProps {
   onOpenCode: (code: string) => void;
 }
 
-const ISSUE_ALLOWED_SKU_KEYS = new Set<SkuKey>([
-  "ultra_shared_slot",
-  "ultra_shared_slot_random",
-  "ultra_exclusive_slot",
-  "ultra_exclusive_admin",
-  "gmail_ytb_trial",
-  "gmail_new_recovery",
-  "gmail_multi_trial",
-  "gmail_old_ytb_trial",
-]);
+type BatchExportFormat = "with_url" | "code_only" | "multiline_16688";
+
+const VALID_CHANNELS = new Set<Channel>(["taobao", "16688", "ldxp", "agent"]);
+const BATCH_QTY_PRESETS = [5, 10, 20, 50] as const;
+const HIGH_TICKET_CONTROL_SKU: SkuKey = "gpt_pro_100";
 
 function getSkuIssueHint(skuKey: SkuKey): string {
   return getAdminSkuMeta(skuKey).adminIssueHint;
+}
+
+function getLocalInStockCount(sku: AdminSkuStatus | undefined): number {
+  if (!sku) return 0;
+  const inStockSum =
+    (sku.in_stock_codes_16688 ?? 0) +
+    (sku.in_stock_codes_taobao ?? 0) +
+    (sku.in_stock_codes_ldxp ?? 0) +
+    (sku.in_stock_codes_agent ?? 0);
+  if (inStockSum > 0) return inStockSum;
+  return (
+    (sku.unused_codes_16688 ?? 0) +
+    (sku.unused_codes_taobao ?? 0) +
+    (sku.unused_codes_ldxp ?? 0) +
+    (sku.unused_codes_agent ?? 0)
+  );
+}
+
+function buildTempOrderNo(channel: Channel): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(
+    now.getHours()
+  )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const prefixMap: Record<Channel, string> = {
+    ldxp: "LDXP",
+    taobao: "TB",
+    agent: "AGT",
+    "16688": "16688M",
+  };
+  return `${prefixMap[channel]}-${stamp}-${suffix}`;
+}
+
+function SkuIntelStrip({
+  skuKey,
+  skuStatus,
+  requestedQty,
+}: {
+  skuKey: SkuKey;
+  skuStatus: AdminSkuStatus | undefined;
+  requestedQty?: number;
+}) {
+  const upstreamAvailable = skuStatus?.available ?? null;
+  const localInStock = getLocalInStockCount(skuStatus);
+  const warnings: string[] = [];
+
+  if (skuKey === HIGH_TICKET_CONTROL_SKU) {
+    warnings.push("高客单人工控库规格（gpt_pro_100）：请先核对上游货源与资金余额，谨慎批量出码防超卖。");
+  }
+  if (upstreamAvailable !== null && upstreamAvailable === 0) {
+    warnings.push("上游实时库存为 0，买家提货时可能暂时无法自动履约。");
+  } else if (
+    requestedQty !== undefined &&
+    requestedQty > 0 &&
+    upstreamAvailable !== null &&
+    requestedQty > upstreamAvailable
+  ) {
+    warnings.push(
+      `本次批量数量（${requestedQty}）大于上游实时余量（${upstreamAvailable}），请注意控制上货节奏防超卖！`
+    );
+  }
+  if (skuStatus?.price_exceeded) {
+    warnings.push(
+      `当前上游进价 ${formatUsd(skuStatus.current_price_usd)} 已超过熔断上限 ${formatUsd(
+        skuStatus.max_cost_usd
+      )}，买家提货将触发熔断保护。`
+    );
+  }
+  if (MAINTENANCE_SKU_KEYS.has(skuKey)) {
+    warnings.push("该规格属于已停售/维护规格，仅建议用于定向补发或测试排查。");
+  }
+
+  const stockTone =
+    upstreamAvailable === null
+      ? "neutral"
+      : upstreamAvailable === 0
+        ? "danger"
+        : upstreamAvailable <= 5
+          ? "warning"
+          : "success";
+
+  return (
+    <div className="issue-intel-strip stack-xs">
+      <div className="issue-intel-metrics">
+        <span className="issue-intel-pill">
+          <span>上游实时库存</span>
+          <ToneBadge
+            label={upstreamAvailable === null ? "未查到" : `${upstreamAvailable} 件`}
+            tone={stockTone}
+          />
+        </span>
+        <span className="issue-intel-pill">
+          <span>进价 / 熔断</span>
+          <strong>
+            {formatUsd(skuStatus?.current_price_usd)} / {formatUsd(skuStatus?.max_cost_usd)}
+          </strong>
+        </span>
+        <span className="issue-intel-pill">
+          <span>当前在库余量</span>
+          <strong>{localInStock} 码</strong>
+        </span>
+      </div>
+      <div className="issue-intel-hint">{getSkuIssueHint(skuKey)}</div>
+      {warnings.map((warning) => (
+        <div key={warning} className="issue-intel-warning" role="status">
+          <CastoriceIcon name="admin-alert" size={16} />
+          <span>{warning}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function AdminIssuePage({
@@ -49,24 +171,50 @@ export function AdminIssuePage({
   onOpenCode,
 }: AdminIssuePageProps) {
   const { pushToast } = useToast();
-  const rawSkuOptions =
-    overview.skus.length > 0
-      ? overview.skus.map((sku) => ({ value: sku.sku_key, label: sku.title }))
-      : ALL_SKU_OPTIONS.map((item) => ({ value: item.value, label: item.label }));
-  const filteredSkuOptions = rawSkuOptions.filter((option) =>
-    ISSUE_ALLOWED_SKU_KEYS.has(option.value)
-  );
-  const skuOptions =
-    filteredSkuOptions.length > 0
-      ? filteredSkuOptions
-      : ALL_SKU_OPTIONS.filter((item) => ISSUE_ALLOWED_SKU_KEYS.has(item.value)).map((item) => ({
-          value: item.value,
-          label: item.label,
-        }));
+  const [searchParams] = useSearchParams();
+
+  const skuStatusMap = useMemo(() => {
+    const map = new Map<SkuKey, AdminSkuStatus>();
+    for (const sku of overview.skus) {
+      map.set(sku.sku_key, sku);
+    }
+    return map;
+  }, [overview.skus]);
+
+  const allSkuOptions = useMemo(() => {
+    const seen = new Set<SkuKey>();
+    const merged: Array<{ value: SkuKey; label: string; shortLabel: string }> = [];
+    for (const option of ALL_SKU_OPTIONS) {
+      const live = skuStatusMap.get(option.value);
+      merged.push({
+        value: option.value,
+        label: live?.title || option.label,
+        shortLabel: option.shortLabel,
+      });
+      seen.add(option.value);
+    }
+    for (const live of overview.skus) {
+      if (!seen.has(live.sku_key)) {
+        merged.push({
+          value: live.sku_key,
+          label: live.title,
+          shortLabel: getSkuShortLabel(live.sku_key),
+        });
+      }
+    }
+    return merged;
+  }, [overview.skus, skuStatusMap]);
+
+  const defaultSku: SkuKey = allSkuOptions[0]?.value ?? "gpt_plus_apple";
+
+  // Filter controls for 29 SKUs
+  const [skuKeyword, setSkuKeyword] = useState("");
+  const [showMaintenanceSkus, setShowMaintenanceSkus] = useState(false);
+  const [focusedMode, setFocusedMode] = useState<"single" | "batch" | null>(null);
 
   // Single issue state
-  const [singleSku, setSingleSku] = useState<SkuKey>("ultra_shared_slot");
-  const [singleChannel, setSingleChannel] = useState<Channel>("taobao");
+  const [singleSku, setSingleSku] = useState<SkuKey>(defaultSku);
+  const [singleChannel, setSingleChannel] = useState<Channel>("ldxp");
   const [externalOrderId, setExternalOrderId] = useState("");
   const [remark, setRemark] = useState("");
   const [singleLoading, setSingleLoading] = useState(false);
@@ -74,19 +222,26 @@ export function AdminIssuePage({
   const [singleResult, setSingleResult] = useState<AdminIssueCodeResponse | null>(null);
 
   // Batch issue state
-  const [batchSku, setBatchSku] = useState<SkuKey>("ultra_shared_slot");
+  const [batchSku, setBatchSku] = useState<SkuKey>(defaultSku);
   const [batchChannel, setBatchChannel] = useState<Channel>("16688");
-  const [batchCount, setBatchCount] = useState("20");
+  const [batchCount, setBatchCount] = useState("10");
   const [batchGoodsNo, setBatchGoodsNo] = useState(() => {
-    const matched = overview.skus.find((sku) => sku.sku_key === "ultra_shared_slot");
+    const matched = overview.skus.find((sku) => sku.sku_key === defaultSku);
     return matched?.goods_no || "";
   });
   const [batchLabel, setBatchLabel] = useState("");
+  const [skipChannelPush, setSkipChannelPush] = useState(false);
   const [batchLoading, setBatchLoading] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchResult, setBatchResult] = useState<AdminBatchCodeResponse | null>(null);
-  const [exportFormat, setExportFormat] = useState<"with_url" | "code_only">("with_url");
+  const [exportFormat, setExportFormat] = useState<BatchExportFormat>("with_url");
 
+  // Recent batches state
+  const [recentBatches, setRecentBatches] = useState<AdminBatchSummary[]>([]);
+  const [batchesLoading, setBatchesLoading] = useState(false);
+  const [batchesError, setBatchesError] = useState<string | null>(null);
+
+  const skuSearchId = useId();
   const singleSkuId = useId();
   const singleChannelId = useId();
   const singleOrderId = useId();
@@ -97,10 +252,148 @@ export function AdminIssuePage({
   const batchGoodsId = useId();
   const batchLabelId = useId();
 
+  // URL Query prefill: /admin/issue?sku_key=...&channel=...&goods_no=...&count=...&mode=single|batch
+  useEffect(() => {
+    const qSku = searchParams.get("sku_key")?.trim() || "";
+    const qChannel = searchParams.get("channel")?.trim() || "";
+    const qGoodsNo = searchParams.get("goods_no")?.trim() || "";
+    const qCount = searchParams.get("count")?.trim() || "";
+    const qMode = searchParams.get("mode")?.trim().toLowerCase() || "";
+
+    if (!qSku && !qChannel && !qGoodsNo && !qCount && !qMode) return;
+
+    const validSku = qSku && isKnownSkuKey(qSku) ? qSku : null;
+    const validChannel =
+      qChannel && VALID_CHANNELS.has(qChannel as Channel) ? (qChannel as Channel) : null;
+
+    if (validSku && MAINTENANCE_SKU_KEYS.has(validSku)) {
+      setShowMaintenanceSkus(true);
+    }
+
+    if (qMode === "single") {
+      setFocusedMode("single");
+      if (validSku) setSingleSku(validSku);
+      if (validChannel) setSingleChannel(validChannel);
+    } else if (qMode === "batch") {
+      setFocusedMode("batch");
+      if (validSku) {
+        setBatchSku(validSku);
+        const matched = skuStatusMap.get(validSku);
+        setBatchGoodsNo(qGoodsNo || matched?.goods_no || "");
+      } else if (qGoodsNo) {
+        setBatchGoodsNo(qGoodsNo);
+      }
+      if (validChannel) setBatchChannel(validChannel);
+      if (qCount) {
+        const parsed = Number(qCount);
+        if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 500) {
+          setBatchCount(String(parsed));
+        }
+      }
+    } else {
+      setFocusedMode(null);
+      if (validSku) {
+        setSingleSku(validSku);
+        setBatchSku(validSku);
+        const matched = skuStatusMap.get(validSku);
+        setBatchGoodsNo(qGoodsNo || matched?.goods_no || "");
+      } else if (qGoodsNo) {
+        setBatchGoodsNo(qGoodsNo);
+      }
+      if (validChannel) {
+        setSingleChannel(validChannel);
+        setBatchChannel(validChannel);
+      }
+      if (qCount) {
+        const parsed = Number(qCount);
+        if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 500) {
+          setBatchCount(String(parsed));
+        }
+      }
+    }
+  }, [searchParams, skuStatusMap]);
+
+  const loadRecentBatches = useCallback(async () => {
+    setBatchesLoading(true);
+    setBatchesError(null);
+    try {
+      const res = await listAdminBatches(token, { limit: 12 });
+      setRecentBatches(res.items || []);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setBatchesError(caught instanceof ApiError ? caught.message : "加载最近制码批次失败");
+    } finally {
+      setBatchesLoading(false);
+    }
+  }, [token, onUnauthorized]);
+
+  useEffect(() => {
+    void loadRecentBatches();
+  }, [loadRecentBatches]);
+
+  const visibleSkuCount = useMemo(() => {
+    const kw = skuKeyword.trim().toLowerCase();
+    return allSkuOptions.filter((option) => {
+      if (!showMaintenanceSkus && MAINTENANCE_SKU_KEYS.has(option.value)) {
+        return false;
+      }
+      if (!kw) return true;
+      return (
+        option.label.toLowerCase().includes(kw) ||
+        option.shortLabel.toLowerCase().includes(kw) ||
+        option.value.toLowerCase().includes(kw)
+      );
+    }).length;
+  }, [allSkuOptions, showMaintenanceSkus, skuKeyword]);
+
+  const buildGroupedOptions = useCallback(
+    (activeSku: SkuKey) => {
+      const kw = skuKeyword.trim().toLowerCase();
+      const filtered = allSkuOptions.filter((option) => {
+        if (option.value === activeSku) return true;
+        if (!showMaintenanceSkus && MAINTENANCE_SKU_KEYS.has(option.value)) {
+          return false;
+        }
+        if (!kw) return true;
+        return (
+          option.label.toLowerCase().includes(kw) ||
+          option.shortLabel.toLowerCase().includes(kw) ||
+          option.value.toLowerCase().includes(kw)
+        );
+      });
+      return groupBySkuCategory(filtered, (item) => item.value);
+    },
+    [allSkuOptions, showMaintenanceSkus, skuKeyword]
+  );
+
+  const singleGroupedOptions = useMemo(
+    () => buildGroupedOptions(singleSku),
+    [buildGroupedOptions, singleSku]
+  );
+  const batchGroupedOptions = useMemo(
+    () => buildGroupedOptions(batchSku),
+    [buildGroupedOptions, batchSku]
+  );
+
   const handleBatchSkuChange = (nextSku: SkuKey) => {
     setBatchSku(nextSku);
-    const matched = overview.skus.find((sku) => sku.sku_key === nextSku);
+    const matched = skuStatusMap.get(nextSku);
     setBatchGoodsNo(matched?.goods_no || "");
+    if (batchError) setBatchError(null);
+  };
+
+  const handleBatchChannelChange = (nextChannel: Channel) => {
+    setBatchChannel(nextChannel);
+    if (nextChannel === "16688" && !batchGoodsNo.trim()) {
+      const matched = skuStatusMap.get(batchSku);
+      if (matched?.goods_no) {
+        setBatchGoodsNo(matched.goods_no);
+      }
+    }
+    if (batchError) setBatchError(null);
   };
 
   const handleSingleSubmit = async (event: FormEvent) => {
@@ -141,8 +434,13 @@ export function AdminIssuePage({
   const handleBatchSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const parsedCount = Number(batchCount);
-    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 200) {
-      setBatchError("批量生成数量请填 1 到 200 之间的整数");
+    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 500) {
+      setBatchError("批量生成数量请填 1 到 500 之间的整数");
+      return;
+    }
+    const trimmedGoodsNo = batchGoodsNo.trim();
+    if (batchChannel === "16688" && !trimmedGoodsNo) {
+      setBatchError("16688 上货必须填写 16688 商品编号（goods_no），避免提交失败或串货");
       return;
     }
 
@@ -153,12 +451,23 @@ export function AdminIssuePage({
         sku_key: batchSku,
         channel: batchChannel,
         count: parsedCount,
-        goods_no: batchChannel === "16688" ? batchGoodsNo.trim() || undefined : undefined,
+        goods_no: batchChannel === "16688" ? trimmedGoodsNo : undefined,
         batch_label: batchLabel.trim() || undefined,
+        skip_channel_push: batchChannel === "16688" ? skipChannelPush : undefined,
       });
       setBatchResult(response);
+      if (
+        response.channel === "16688" &&
+        response.export_lines_16688_multiline &&
+        response.export_lines_16688_multiline.trim()
+      ) {
+        setExportFormat("multiline_16688");
+      } else {
+        setExportFormat("with_url");
+      }
       pushToast(`批量生成成功：共 ${response.count} 个兑换码`, "success");
       onIssued();
+      void loadRecentBatches();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
@@ -175,8 +484,16 @@ export function AdminIssuePage({
   const activeBatchText = batchResult
     ? exportFormat === "with_url"
       ? batchResult.export_lines_with_url
-      : batchResult.export_lines_code_only
+      : exportFormat === "multiline_16688" && batchResult.export_lines_16688_multiline
+        ? batchResult.export_lines_16688_multiline
+        : batchResult.export_lines_code_only
     : "";
+
+  const parsedBatchQty = Number(batchCount);
+  const validBatchQty =
+    Number.isInteger(parsedBatchQty) && parsedBatchQty > 0 ? parsedBatchQty : undefined;
+  const singleResultChannel: Channel = singleResult?.item?.channel ?? singleChannel;
+  const isTaobaoResult = singleResultChannel === "taobao";
 
   return (
     <div className="stack-lg">
@@ -184,17 +501,58 @@ export function AdminIssuePage({
         <div>
           <h1 className="admin-page-title">发兑换码</h1>
           <p className="admin-page-sub">
-            当前仅保留 Google 家庭组（4 款）与 Gmail（4 款）共 8 款规格：支持淘宝、链动小铺单笔发码，以及 16688 / 链动小铺 / 淘宝批量制码上货，不提前占压货款。
+            支持全部 {allSkuOptions.length} 款在售及维护规格分组发码：买家提货时才向上游下单，不提前占压货款；支持单笔直发与 16688 / 链动小铺 / 淘宝 / 代理批量制码导出。
           </p>
         </div>
       </header>
 
+      <section className="card issue-filter-bar" aria-label="SKU 快速筛选">
+        <div className="issue-filter-search">
+          <label htmlFor={skuSearchId} className="sr-only">
+            按关键词筛选规格
+          </label>
+          <input
+            id={skuSearchId}
+            type="search"
+            className="input"
+            placeholder="关键词快筛 29 款 SKU（如：GPT、Codex、Ultra、Gmail、Claude、Adobe...）"
+            value={skuKeyword}
+            onChange={(event) => setSkuKeyword(event.target.value)}
+          />
+          {skuKeyword && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSkuKeyword("")}
+            >
+              清空
+            </button>
+          )}
+        </div>
+
+        <label className="issue-toggle-label">
+          <input
+            type="checkbox"
+            checked={showMaintenanceSkus}
+            onChange={(event) => setShowMaintenanceSkus(event.target.checked)}
+          />
+          <span>显示已停售 / 维护规格（elevenlabs_1m、capcut_pro_30d）</span>
+        </label>
+
+        <span className="issue-filter-count">
+          当前可选 {visibleSkuCount} / {allSkuOptions.length} 款
+        </span>
+      </section>
+
       <div className="admin-two-col">
-        <section className="card stack" aria-label="单笔发码">
+        <section
+          className={`card stack ${focusedMode === "single" ? "issue-card-focused" : ""}`}
+          aria-label="单笔发码"
+        >
           <div className="row">
             <CastoriceIcon name="admin-craft" size={28} />
             <div>
-              <h2 className="card-title">单笔发码（淘宝 / 链动小铺 / 手动发货）</h2>
+              <h2 className="card-title">单笔发码（链动 / 淘宝 / 线下代理 / 补发）</h2>
               <p className="card-subtitle">生成 1 个一次性兑换码，并自动生成可直接发给买家的发货话术</p>
             </div>
           </div>
@@ -219,13 +577,18 @@ export function AdminIssuePage({
                 value={singleSku}
                 onChange={(event) => setSingleSku(event.target.value as SkuKey)}
               >
-                {skuOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
+                {singleGroupedOptions.map((group) => (
+                  <optgroup key={group.category} label={group.label}>
+                    {group.items.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                        {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
-              <span className="field-hint">{getSkuIssueHint(singleSku)}</span>
+              <SkuIntelStrip skuKey={singleSku} skuStatus={skuStatusMap.get(singleSku)} />
             </div>
 
             <div className="field-group">
@@ -238,28 +601,46 @@ export function AdminIssuePage({
                 value={singleChannel}
                 onChange={(event) => setSingleChannel(event.target.value as Channel)}
               >
-                <option value="taobao">淘宝（直接发码，不查 16688 订单）</option>
                 <option value="ldxp">链动小铺（直接发码，不查 16688 订单）</option>
-                <option value="16688">16688（买家提货前自动核对 16688 订单）</option>
+                <option value="taobao">淘宝（直接发码，附旺旺话术）</option>
+                <option value="agent">自有代理（线下 / 微信代理直发）</option>
+                <option value="16688">16688（仅限已成交补发，正常上货请用批量制码）</option>
               </select>
+              {singleChannel === "16688" && (
+                <span className="field-hint" style={{ color: "#b45309" }}>
+                  提示：16688 单笔发码仅适合已成交订单人工补发；正常铺货请使用右侧「批量制码」。
+                </span>
+              )}
             </div>
 
             <div className="field-group">
               <label htmlFor={singleOrderId} className="field-label">
-                <span>平台订单号</span>
+                <span>平台 / 外部订单号</span>
                 <span className="field-hint">必填</span>
               </label>
-              <input
-                id={singleOrderId}
-                type="text"
-                className={`input ${singleError ? "input-error" : ""}`}
-                placeholder="例如：TB202611230001 或链动小铺单号"
-                value={externalOrderId}
-                onChange={(event) => {
-                  setExternalOrderId(event.target.value);
-                  if (singleError) setSingleError(null);
-                }}
-              />
+              <div className="issue-inline-action">
+                <input
+                  id={singleOrderId}
+                  type="text"
+                  className={`input ${singleError ? "input-error" : ""}`}
+                  placeholder="例如：TB202612140001、链动单号或微信交易单号"
+                  value={externalOrderId}
+                  onChange={(event) => {
+                    setExternalOrderId(event.target.value);
+                    if (singleError) setSingleError(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setExternalOrderId(buildTempOrderNo(singleChannel));
+                    if (singleError) setSingleError(null);
+                  }}
+                >
+                  一键生成临时单号
+                </button>
+              </div>
             </div>
 
             <div className="field-group">
@@ -270,7 +651,7 @@ export function AdminIssuePage({
                 id={singleRemarkId}
                 type="text"
                 className="input"
-                placeholder="例如：买家旺旺名或特殊说明"
+                placeholder="例如：买家昵称、代理名称或售后备注"
                 value={remark}
                 onChange={(event) => setRemark(event.target.value)}
               />
@@ -297,7 +678,9 @@ export function AdminIssuePage({
               ) : (
                 <>
                   <CastoriceIcon name="voucher" size={18} />
-                  <span>生成兑换码和旺旺话术</span>
+                  <span>
+                    {singleChannel === "taobao" ? "生成兑换码和旺旺话术" : "生成兑换码和发货话术"}
+                  </span>
                 </>
               )}
             </button>
@@ -330,11 +713,17 @@ export function AdminIssuePage({
 
               <div className="stack-sm">
                 <div className="row-between">
-                  <span className="field-label">旺旺发货话术</span>
+                  <span className="field-label">
+                    {isTaobaoResult ? "旺旺发货话术" : "发货话术"}
+                  </span>
                   <CopyButton
                     text={singleResult.wangwang_message}
-                    label="复制旺旺话术"
-                    toastMessage="已复制旺旺话术，可直接发给买家"
+                    label={isTaobaoResult ? "复制旺旺话术" : "复制发货话术"}
+                    toastMessage={
+                      isTaobaoResult
+                        ? "已复制旺旺话术，可直接发给买家"
+                        : "已复制发货话术，可直接发给买家"
+                    }
                     variant="primary"
                   />
                 </div>
@@ -344,12 +733,15 @@ export function AdminIssuePage({
           )}
         </section>
 
-        <section className="card stack" aria-label="批量制码">
+        <section
+          className={`card stack ${focusedMode === "batch" ? "issue-card-focused" : ""}`}
+          aria-label="批量制码"
+        >
           <div className="row">
             <CastoriceIcon name="admin-settings" size={28} />
             <div>
-              <h2 className="card-title">批量制码（16688 上货 / 链动小铺 / 提前备码）</h2>
-              <p className="card-subtitle">一次最多生成 200 个兑换码，买家提货时才向上游下单，支持导出 TXT</p>
+              <h2 className="card-title">批量制码（16688 / 链动 / 淘宝 / 代理）</h2>
+              <p className="card-subtitle">一次最多生成 500 个兑换码，买家提货时才向上游下单，支持多格式导出 TXT</p>
             </div>
           </div>
 
@@ -373,13 +765,22 @@ export function AdminIssuePage({
                 value={batchSku}
                 onChange={(event) => handleBatchSkuChange(event.target.value as SkuKey)}
               >
-                {skuOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
+                {batchGroupedOptions.map((group) => (
+                  <optgroup key={group.category} label={group.label}>
+                    {group.items.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                        {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
-              <span className="field-hint">{getSkuIssueHint(batchSku)}</span>
+              <SkuIntelStrip
+                skuKey={batchSku}
+                skuStatus={skuStatusMap.get(batchSku)}
+                requestedQty={validBatchQty}
+              />
             </div>
 
             <div className="field-group">
@@ -390,30 +791,33 @@ export function AdminIssuePage({
                 id={batchChannelId}
                 className="select"
                 value={batchChannel}
-                onChange={(event) => setBatchChannel(event.target.value as Channel)}
+                onChange={(event) => handleBatchChannelChange(event.target.value as Channel)}
               >
                 <option value="16688">16688 自动发卡上货</option>
                 <option value="ldxp">链动小铺（批量生成导出上货）</option>
                 <option value="taobao">淘宝 / 手动发货备码</option>
+                <option value="agent">自有代理（大宗线下备码）</option>
               </select>
               <span className="field-hint">
                 {batchChannel === "16688"
-                  ? "生成后会上架到 16688，买家提货时会核验 16688 订单。"
+                  ? "默认直推 16688 库存；若 16688 OpenAPI 波动，可勾选下方“仅本地生成导出”后手动导卡。"
                   : batchChannel === "ldxp"
                     ? "生成后可导出上货到链动小铺或手动发给买家，提货时无需 16688 订单。"
-                    : "生成后可手动发给买家，提货时无需 16688 订单。"}
+                    : batchChannel === "agent"
+                      ? "生成后可交付给线下代理（线上代理建议走「代理分销」钱包自动扣款下单）。"
+                      : "生成后可手动发给买家，提货时无需 16688 订单。"}
               </span>
             </div>
 
             <div className="field-group">
               <label htmlFor={batchCountId} className="field-label">
-                <span>生成数量（1 至 200）</span>
+                <span>生成数量（1 至 500）</span>
               </label>
               <input
                 id={batchCountId}
                 type="number"
                 min={1}
-                max={200}
+                max={500}
                 className={`input ${batchError ? "input-error" : ""}`}
                 value={batchCount}
                 onChange={(event) => {
@@ -421,23 +825,58 @@ export function AdminIssuePage({
                   if (batchError) setBatchError(null);
                 }}
               />
+              <div className="issue-qty-pills">
+                {BATCH_QTY_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`filter-pill ${batchCount === String(preset) ? "is-active" : ""}`}
+                    style={{ minHeight: 30, padding: "0 12px" }}
+                    onClick={() => {
+                      setBatchCount(String(preset));
+                      if (batchError) setBatchError(null);
+                    }}
+                  >
+                    {preset} 个
+                  </button>
+                ))}
+              </div>
             </div>
 
             {batchChannel === "16688" && (
-              <div className="field-group">
-                <label htmlFor={batchGoodsId} className="field-label">
-                  <span>16688 商品编号</span>
-                  <span className="field-hint">提货前自动核对，防止不同规格串货</span>
+              <>
+                <div className="field-group">
+                  <label htmlFor={batchGoodsId} className="field-label">
+                    <span>16688 商品编号（必填）</span>
+                    <span className="field-hint">提货前自动核对，防止不同规格串货</span>
+                  </label>
+                  <input
+                    id={batchGoodsId}
+                    type="text"
+                    className={`input ${!batchGoodsNo.trim() && batchError ? "input-error" : ""}`}
+                    placeholder="例如：G16688-GPT-01（切换规格时自动回填）"
+                    value={batchGoodsNo}
+                    onChange={(event) => {
+                      setBatchGoodsNo(event.target.value);
+                      if (batchError) setBatchError(null);
+                    }}
+                  />
+                </div>
+
+                <label className="issue-checkbox-card">
+                  <input
+                    type="checkbox"
+                    checked={skipChannelPush}
+                    onChange={(event) => setSkipChannelPush(event.target.checked)}
+                  />
+                  <div className="stack-xs">
+                    <strong>仅本地生成卡密导出，暂不直推 16688 库存</strong>
+                    <span>
+                      适合 16688 OpenAPI 临时维护或限流时，先按 16688 多行卡密格式导出并人工导入卡池。
+                    </span>
+                  </div>
                 </label>
-                <input
-                  id={batchGoodsId}
-                  type="text"
-                  className="input"
-                  placeholder="例如：G16688-SLOT-01"
-                  value={batchGoodsNo}
-                  onChange={(event) => setBatchGoodsNo(event.target.value)}
-                />
-              </div>
+              </>
             )}
 
             <div className="field-group">
@@ -483,31 +922,57 @@ export function AdminIssuePage({
 
           {batchResult && (
             <div className="inset-panel stack-sm">
-              <div className="row-between">
-                <div>
+              <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 14 }}>批次 {batchResult.batch_id}</strong>
-                  <span style={{ marginLeft: 8, fontSize: 12.5, color: "var(--ink-3)" }}>
+                  <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
                     共 {batchResult.count} 条
                   </span>
+                  {batchResult.import_confirmed && (
+                    <ToneBadge label="已直推 16688" tone="success" />
+                  )}
+                  {batchResult.channel_push_skipped && (
+                    <ToneBadge label="仅本地导出" tone="warning" />
+                  )}
+                  <Link
+                    to={`/admin/orders?batch_id=${encodeURIComponent(batchResult.batch_id)}`}
+                    className="btn btn-ghost btn-sm"
+                  >
+                    去订单明细查看
+                  </Link>
                 </div>
-                {activeBatchText && <div className="row" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className={`filter-pill ${exportFormat === "with_url" ? "is-active" : ""}`}
-                    style={{ minHeight: 34, padding: "0 12px" }}
-                    onClick={() => setExportFormat("with_url")}
-                  >
-                    码 + 链接
-                  </button>
-                  <button
-                    type="button"
-                    className={`filter-pill ${exportFormat === "code_only" ? "is-active" : ""}`}
-                    style={{ minHeight: 34, padding: "0 12px" }}
-                    onClick={() => setExportFormat("code_only")}
-                  >
-                    仅兑换码
-                  </button>
-                </div>}
+                {activeBatchText && (
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={`filter-pill ${exportFormat === "with_url" ? "is-active" : ""}`}
+                      style={{ minHeight: 32, padding: "0 11px" }}
+                      onClick={() => setExportFormat("with_url")}
+                    >
+                      码 + 链接
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${exportFormat === "code_only" ? "is-active" : ""}`}
+                      style={{ minHeight: 32, padding: "0 11px" }}
+                      onClick={() => setExportFormat("code_only")}
+                    >
+                      仅兑换码
+                    </button>
+                    {batchResult.export_lines_16688_multiline && (
+                      <button
+                        type="button"
+                        className={`filter-pill ${
+                          exportFormat === "multiline_16688" ? "is-active" : ""
+                        }`}
+                        style={{ minHeight: 32, padding: "0 11px" }}
+                        onClick={() => setExportFormat("multiline_16688")}
+                      >
+                        16688 多行卡密格式
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {activeBatchText ? <>
@@ -542,6 +1007,112 @@ export function AdminIssuePage({
           )}
         </section>
       </div>
+
+      <section className="card stack" aria-label="最近手动制码批次">
+        <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h2 className="card-title">最近手动制码批次</h2>
+            <p className="card-subtitle">
+              展示最近 12 个批次的消耗与作废进度，点击可一键跳转订单页按批次号筛选明细
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={batchesLoading}
+            onClick={() => void loadRecentBatches()}
+          >
+            <CastoriceIcon name="refresh" size={15} spin={batchesLoading} />
+            <span>刷新批次</span>
+          </button>
+        </div>
+
+        {batchesError && (
+          <p className="field-error" role="alert">
+            <CastoriceIcon name="alert" size={16} />
+            <span>{batchesError}</span>
+          </p>
+        )}
+
+        {batchesLoading && recentBatches.length === 0 ? (
+          <div className="stack-xs">
+            <div className="skeleton" style={{ height: 38, width: "100%" }} />
+            <div className="skeleton" style={{ height: 38, width: "100%" }} />
+          </div>
+        ) : recentBatches.length === 0 ? (
+          <p className="card-subtitle">暂无手动批量制码记录。</p>
+        ) : (
+          <div className="automation-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>批次号 / 标签</th>
+                  <th>商品规格</th>
+                  <th>渠道</th>
+                  <th>总数</th>
+                  <th>未用 / 已核销 / 已作废</th>
+                  <th>创建时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentBatches.map((batch) => {
+                  const total = batch.count ?? batch.total_count ?? 0;
+                  const redeemed = batch.completed_count ?? batch.redeemed_count ?? 0;
+                  return (
+                    <tr key={batch.batch_id}>
+                      <td>
+                        <div style={{ fontWeight: 600, fontFamily: "var(--font-mono)" }}>
+                          {batch.batch_id}
+                        </div>
+                        {batch.batch_label && (
+                          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                            {batch.batch_label}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div>{batch.sku_title || getSkuShortLabel(batch.sku_key)}</div>
+                        {batch.goods_no && (
+                          <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
+                            商品号：{batch.goods_no}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <ToneBadge label={getChannelLabel(batch.channel)} tone="info" />
+                      </td>
+                      <td>
+                        <strong>{total}</strong>
+                      </td>
+                      <td>
+                        <span style={{ color: "#0f766e", fontWeight: 600 }}>
+                          {batch.unused_count}
+                        </span>
+                        {" / "}
+                        <span style={{ color: "#7c3aed", fontWeight: 600 }}>{redeemed}</span>
+                        {" / "}
+                        <span style={{ color: "#be123c" }}>{batch.revoked_count}</span>
+                      </td>
+                      <td style={{ whiteSpace: "nowrap", fontSize: 12.5, color: "var(--ink-3)" }}>
+                        {formatDateTime(batch.created_at)}
+                      </td>
+                      <td>
+                        <Link
+                          to={`/admin/orders?batch_id=${encodeURIComponent(batch.batch_id)}`}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          查明细
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

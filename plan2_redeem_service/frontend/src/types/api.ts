@@ -42,7 +42,7 @@ export type DeliveryFormat =
   | "adobe_3field"
   | "api_relay"
   | "voucher";
-export type Channel = "taobao" | "16688" | "ldxp";
+export type Channel = "taobao" | "16688" | "ldxp" | "agent";
 
 export type CodeStatus =
   | "unused"
@@ -205,12 +205,15 @@ export interface AdminSkuStatus {
   unused_codes_taobao: number;
   unused_codes_16688: number;
   unused_codes_ldxp?: number;
+  unused_codes_agent?: number;
   in_stock_codes_taobao?: number;
   dispatched_unused_codes_taobao?: number;
   in_stock_codes_16688?: number;
   dispatched_unused_codes_16688?: number;
   in_stock_codes_ldxp?: number;
   dispatched_unused_codes_ldxp?: number;
+  in_stock_codes_agent?: number;
+  dispatched_unused_codes_agent?: number;
 }
 
 export interface AdminOverviewCounts {
@@ -251,6 +254,7 @@ export interface AdminOverviewResponse {
 
 export interface AdminCodeSummary {
   code: string;
+  batch_id?: string | null;
   sku_key: SkuKey;
   sku_title: string;
   product_type: ProductType;
@@ -374,6 +378,7 @@ export interface AdminBatchCodeRequest {
   count: number;
   goods_no?: string;
   batch_label?: string;
+  skip_channel_push?: boolean;
 }
 
 export interface AdminBatchCodeResponse {
@@ -384,6 +389,30 @@ export interface AdminBatchCodeResponse {
   codes: string[];
   export_lines_code_only: string;
   export_lines_with_url: string;
+  export_lines_16688_multiline?: string;
+  import_confirmed?: boolean;
+  channel_push_skipped?: boolean;
+}
+
+export interface AdminBatchSummary {
+  batch_id: string;
+  sku_key: SkuKey;
+  sku_title?: string;
+  channel: Channel;
+  goods_no?: string | null;
+  batch_label?: string | null;
+  count?: number;
+  total_count?: number;
+  unused_count: number;
+  redeemed_count?: number;
+  revoked_count: number;
+  waiting_count?: number;
+  completed_count?: number;
+  created_at: string;
+}
+
+export interface AdminBatchesResponse {
+  items: AdminBatchSummary[];
 }
 
 export interface AdminUpdateSkuRequest {
@@ -629,6 +658,7 @@ export interface AdminChannel16688StockItem {
   local_unused_16688: number;
   local_in_stock_16688: number;
   local_dispatched_unused_16688: number;
+  upstream_available?: number | null;
 }
 
 export interface AdminChannel16688StockResponse {
@@ -709,4 +739,406 @@ export interface AdminDotUpdateRequest {
   buyer_hint?: string;
   error_code?: string | null;
   poll_now?: boolean;
+}
+
+/* =========================================================================
+   Self-Hosted Agent Distribution & Partner API Types
+   ========================================================================= */
+
+export type AgentTier = "bronze" | "silver" | "gold" | "vip";
+export type AgentStatus = "active" | "frozen";
+
+export interface AgentAccount {
+  agent_id: string;
+  display_name?: string;
+  name?: string;
+  username: string;
+  tier: AgentTier | string;
+  status: AgentStatus;
+  balance_fen: number;
+  total_recharged_fen: number;
+  total_spent_fen: number;
+  total_refunded_fen?: number;
+  discount_bps: number;
+  contact?: string;
+  note?: string;
+  allow_self_refund_unused: boolean;
+  require_api_signature: boolean;
+  api_enabled?: boolean;
+  api_key_masked?: string;
+  api_key_prefix?: string;
+  ip_whitelist?: string;
+  rate_limit_rpm?: number;
+  custom_aftersales_tip?: string;
+  custom_aftersale_hint?: string;
+  orders_count?: number;
+  today_orders_count?: number;
+  today_spent_fen?: number;
+  last_active_at?: string | null;
+  last_login_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface AdminAgentsSummary {
+  total_agents: number;
+  active_agents: number;
+  frozen_agents: number;
+  total_balance_fen: number;
+  today_orders_count: number;
+  today_revenue_fen: number;
+  today_profit_fen: number;
+  fx_rate?: number;
+  enabled_skus_count: number;
+}
+
+export interface AdminAgentsListResponse {
+  summary: AdminAgentsSummary;
+  items: AgentAccount[];
+}
+
+export interface AdminAgentCredentials {
+  username: string;
+  password?: string;
+  api_key: string;
+  api_secret: string;
+  portal_url: string;
+}
+
+export interface AdminCreateAgentRequest {
+  display_name: string;
+  name?: string;
+  username: string;
+  password?: string;
+  tier?: AgentTier | string;
+  discount_bps?: number;
+  contact?: string;
+  note?: string;
+  allow_self_refund_unused?: boolean;
+  require_api_signature?: boolean;
+  api_enabled?: boolean;
+  ip_whitelist?: string;
+  custom_aftersales_tip?: string;
+  custom_aftersale_hint?: string;
+}
+
+export interface AdminCreateAgentResponse {
+  agent: AgentAccount;
+  credentials: AdminAgentCredentials;
+}
+
+export interface AdminUpdateAgentRequest {
+  display_name?: string;
+  name?: string;
+  tier?: AgentTier | string;
+  status?: AgentStatus;
+  discount_bps?: number;
+  contact?: string;
+  note?: string;
+  allow_self_refund_unused?: boolean;
+  require_api_signature?: boolean;
+  api_enabled?: boolean;
+  ip_whitelist?: string;
+  rate_limit_rpm?: number;
+  custom_aftersales_tip?: string;
+  custom_aftersale_hint?: string;
+}
+
+export interface AdminResetAgentCredentialsRequest {
+  reset_password?: boolean;
+  new_password?: string;
+  reset_api_keys?: boolean;
+}
+
+export type AgentLedgerEntryType =
+  | "recharge"
+  | "order_debit"
+  | "refund_unused"
+  | "adjust_plus"
+  | "adjust_minus";
+
+export interface AdminWalletAdjustRequest {
+  entry_type: "recharge" | "adjust_plus" | "adjust_minus";
+  amount_yuan?: number;
+  amount_fen?: number;
+  ref_no: string;
+  payment_method?: string;
+  note?: string;
+}
+
+export interface AgentWalletLedgerItem {
+  ledger_id: number;
+  agent_id: string;
+  agent_name?: string;
+  agent_display_name?: string;
+  agent_username?: string;
+  entry_type: AgentLedgerEntryType | string;
+  delta_fen: number;
+  balance_before_fen: number;
+  balance_after_fen: number;
+  ref_no?: string | null;
+  payment_method?: string | null;
+  operator?: string | null;
+  related_order_id?: string | null;
+  related_order_no?: string | null;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface AdminWalletAdjustResponse {
+  agent: AgentAccount;
+  ledger: AgentWalletLedgerItem;
+}
+
+export interface AdminAgentPricingItem {
+  sku_key: SkuKey;
+  sku_title?: string;
+  title?: string;
+  agent_enabled?: boolean;
+  enabled?: boolean;
+  default_price_fen?: number;
+  price_fen?: number;
+  suggested_retail_fen: number;
+  max_qty_per_order: number;
+  min_upstream_reserve?: number;
+  upstream_reserve_min?: number;
+  upstream_cost_usd?: number | null;
+  current_price_usd?: number | null;
+  max_cost_usd?: number | null;
+  upstream_available?: number | null;
+  cost_rmb_fen?: number | null;
+  profit_fen?: number | null;
+  profit_margin_pct?: number | null;
+}
+
+export interface AdminAgentPricingResponse {
+  fx_rate: number;
+  recharge_guide: string;
+  items: AdminAgentPricingItem[];
+}
+
+export interface AdminUpdateAgentPricingRequest {
+  fx_rate?: number;
+  recharge_guide?: string;
+  items?: Array<{
+    sku_key: SkuKey;
+    agent_enabled: boolean;
+    enabled?: boolean;
+    default_price_fen: number;
+    price_fen?: number;
+    suggested_retail_fen: number;
+    max_qty_per_order: number;
+    min_upstream_reserve: number;
+    upstream_reserve_min?: number;
+  }>;
+}
+
+export interface AdminAgentOverridePriceItem {
+  sku_key: SkuKey;
+  sku_title?: string;
+  title?: string;
+  global_enabled: boolean;
+  default_price_fen: number;
+  override_enabled: boolean | null;
+  override_price_fen: number | null;
+  effective_enabled: boolean;
+  effective_price_fen: number;
+  upstream_cost_usd?: number | null;
+  cost_rmb_fen?: number | null;
+}
+
+export interface AdminAgentOverridePricesResponse {
+  agent: AgentAccount;
+  fx_rate?: number;
+  items: AdminAgentOverridePriceItem[];
+}
+
+export interface AdminUpdateAgentOverridePricesRequest {
+  discount_bps?: number;
+  items: Array<{
+    sku_key: SkuKey;
+    override_price_fen: number | null;
+    override_enabled: boolean | null;
+  }>;
+}
+
+export interface AgentOrderCodeItem {
+  code: string;
+  status: CodeStatus;
+  redeem_url?: string;
+  buyer_email_masked?: string | null;
+  updated_at?: string;
+}
+
+export interface AgentOrderItem {
+  agent_order_id: string;
+  order_no?: string;
+  agent_id: string;
+  agent_name?: string;
+  agent_display_name?: string;
+  agent_username?: string;
+  sku_key: SkuKey;
+  sku_title?: string;
+  quantity?: number;
+  qty?: number;
+  unit_price_fen: number;
+  total_fen: number;
+  refunded_fen?: number;
+  source: string;
+  external_order_id?: string | null;
+  out_trade_no?: string | null;
+  status: string;
+  remark?: string | null;
+  note?: string | null;
+  codes: string[];
+  code_items?: AgentOrderCodeItem[];
+  items?: AgentOrderCodeItem[];
+  unused_count?: number;
+  delivery_message?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface AdminAgentOrdersResponse {
+  total: number;
+  items: AgentOrderItem[];
+}
+
+export interface AdminAgentLedgerResponse {
+  total: number;
+  items: AgentWalletLedgerItem[];
+}
+
+export interface AgentRefundUnusedResponse {
+  agent_order_id: string;
+  refunded_codes: string[];
+  skipped_codes: string[];
+  refunded_fen: number;
+  balance_after_fen: number;
+}
+
+export interface AdminAgentApiLogItem {
+  log_id: number;
+  agent_id?: string | null;
+  agent_name?: string | null;
+  agent_display_name?: string | null;
+  agent_username?: string | null;
+  source?: string;
+  endpoint: string;
+  method?: string;
+  external_order_id?: string | null;
+  out_trade_no?: string | null;
+  sku_key?: string | null;
+  quantity?: number | null;
+  qty?: number | null;
+  http_status?: number;
+  status_code?: number;
+  ok: boolean;
+  error_code?: string | null;
+  error_message?: string | null;
+  client_ip?: string | null;
+  duration_ms?: number | null;
+  created_at: string;
+}
+
+export interface AdminAgentApiLogsResponse {
+  items: AdminAgentApiLogItem[];
+}
+
+/* Agent Portal Types */
+
+export interface AgentLoginRequest {
+  username: string;
+  password: string;
+}
+
+export interface AgentLoginResponse {
+  token: string;
+  expires_at: string;
+  agent: AgentAccount;
+}
+
+export interface AgentMeResponse {
+  agent: AgentAccount;
+  recharge_guide: string;
+  today_orders_count: number;
+  today_spent_fen: number;
+  api_base_url: string;
+}
+
+export interface AgentUpdateSettingsRequest {
+  current_password?: string;
+  new_password?: string;
+  require_api_signature?: boolean;
+  ip_whitelist?: string;
+  custom_aftersales_tip?: string;
+  custom_aftersale_hint?: string;
+  contact?: string;
+}
+
+export interface AgentUpdateSettingsResponse {
+  agent: AgentAccount;
+  token?: string;
+}
+
+export interface AgentRotateKeysResponse {
+  agent: AgentAccount;
+  api_key: string;
+  api_secret: string;
+}
+
+export interface AgentCatalogItem {
+  sku_key: SkuKey;
+  sku_title?: string;
+  title?: string;
+  product_type?: ProductType;
+  fulfillment_flow?: FulfillmentFlow;
+  delivery_format?: DeliveryFormat;
+  price_fen: number;
+  suggested_retail_fen: number;
+  max_qty_per_order: number;
+  stock_state: "in_stock" | "low_stock" | "out_of_stock" | string;
+  stock_label?: string;
+  can_order?: boolean;
+  delivery_summary?: string;
+}
+
+export interface AgentCatalogResponse {
+  items: AgentCatalogItem[];
+}
+
+export interface AgentCreateOrderRequest {
+  sku_key: SkuKey;
+  quantity?: number;
+  qty: number;
+  external_order_id?: string;
+  out_trade_no?: string;
+  remark?: string;
+  note?: string;
+}
+
+export interface AgentCreateOrderResponse {
+  order: AgentOrderItem;
+  delivery_message: string;
+  export_lines_with_url: string;
+  export_lines_code_only: string;
+  export_lines_ldxp: string;
+  balance_after_fen: number;
+  idempotent_replay: boolean;
+}
+
+export interface AgentSandboxRequest {
+  mode: "agiso_custom" | "partner_api" | "ldxp";
+  sku_key: SkuKey;
+  quantity?: number;
+  qty: number;
+  external_order_id?: string;
+  out_trade_no?: string;
+}
+
+export interface AgentSandboxResponse {
+  request_url: string;
+  request_headers: Record<string, string>;
+  request_body: Record<string, unknown>;
+  simulated_response: Record<string, unknown>;
 }

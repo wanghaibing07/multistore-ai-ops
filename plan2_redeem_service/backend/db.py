@@ -92,6 +92,8 @@ class Ledger:
             "dot_reply_allowed_senders",
             "dot_imap_enabled",
             "dot_reply_timeout_minutes",
+            "agent_fx_rate",
+            "agent_recharge_guide",
         }
     )
     _DOT_UPDATABLE_COLUMNS = frozenset(
@@ -217,15 +219,122 @@ class Ledger:
                 value TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS agents (
+                agent_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                token_version INTEGER NOT NULL DEFAULT 1,
+                tier TEXT NOT NULL DEFAULT 'silver',
+                status TEXT NOT NULL DEFAULT 'active',
+                balance_fen INTEGER NOT NULL DEFAULT 0 CHECK (balance_fen >= 0),
+                total_recharged_fen INTEGER NOT NULL DEFAULT 0,
+                total_spent_fen INTEGER NOT NULL DEFAULT 0,
+                total_refunded_fen INTEGER NOT NULL DEFAULT 0,
+                discount_bps INTEGER NOT NULL DEFAULT 10000,
+                allow_self_refund_unused INTEGER NOT NULL DEFAULT 1,
+                require_api_signature INTEGER NOT NULL DEFAULT 0,
+                api_enabled INTEGER NOT NULL DEFAULT 1,
+                api_key_hash TEXT UNIQUE,
+                api_key_masked TEXT NOT NULL DEFAULT '',
+                api_secret_enc TEXT NOT NULL DEFAULT '',
+                ip_whitelist TEXT NOT NULL DEFAULT '',
+                rate_limit_rpm INTEGER NOT NULL DEFAULT 120,
+                contact TEXT NOT NULL DEFAULT '',
+                custom_aftersales_tip TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                last_active_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_wallet_ledger (
+                ledger_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                entry_type TEXT NOT NULL,
+                delta_fen INTEGER NOT NULL,
+                balance_before_fen INTEGER NOT NULL,
+                balance_after_fen INTEGER NOT NULL,
+                ref_no TEXT NOT NULL,
+                payment_method TEXT NOT NULL DEFAULT 'manual',
+                related_order_id TEXT NOT NULL DEFAULT '',
+                operator TEXT NOT NULL DEFAULT 'admin',
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                UNIQUE(agent_id, ref_no)
+            );
+            CREATE TABLE IF NOT EXISTS agent_sku_catalog (
+                sku_key TEXT PRIMARY KEY,
+                default_price_fen INTEGER NOT NULL DEFAULT 0,
+                suggested_retail_fen INTEGER NOT NULL DEFAULT 0,
+                agent_enabled INTEGER NOT NULL DEFAULT 0,
+                max_qty_per_order INTEGER NOT NULL DEFAULT 20,
+                min_upstream_reserve INTEGER NOT NULL DEFAULT 2,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_sku_overrides (
+                agent_id TEXT NOT NULL,
+                sku_key TEXT NOT NULL,
+                override_price_fen INTEGER,
+                override_enabled INTEGER,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(agent_id, sku_key)
+            );
+            CREATE TABLE IF NOT EXISTS agent_orders (
+                agent_order_id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                sku_key TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                unit_price_fen INTEGER NOT NULL,
+                total_fen INTEGER NOT NULL,
+                refunded_fen INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL,
+                external_order_id TEXT NOT NULL,
+                remark TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'fulfilled',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(agent_id, source, external_order_id)
+            );
+            CREATE TABLE IF NOT EXISTS agent_order_items (
+                agent_order_id TEXT NOT NULL,
+                code TEXT NOT NULL UNIQUE,
+                unit_price_fen INTEGER NOT NULL,
+                refunded_at TEXT,
+                PRIMARY KEY(agent_order_id, code)
+            );
+            CREATE TABLE IF NOT EXISTS agent_api_logs (
+                log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL DEFAULT '',
+                endpoint TEXT NOT NULL,
+                source TEXT NOT NULL,
+                external_order_id TEXT NOT NULL DEFAULT '',
+                sku_key TEXT NOT NULL DEFAULT '',
+                quantity INTEGER NOT NULL DEFAULT 0,
+                http_status INTEGER NOT NULL,
+                ok INTEGER NOT NULL,
+                error_code TEXT NOT NULL DEFAULT '',
+                error_message TEXT NOT NULL DEFAULT '',
+                client_ip TEXT NOT NULL DEFAULT '',
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_codes_status ON codes(status);
             CREATE INDEX IF NOT EXISTS idx_codes_filter ON codes(channel, sku_key, created_at);
             CREATE INDEX IF NOT EXISTS idx_codes_submitted_at ON codes(submitted_at DESC);
             CREATE INDEX IF NOT EXISTS idx_codes_external_order ON codes(external_order_id);
+            CREATE INDEX IF NOT EXISTS idx_codes_batch_id ON codes(batch_id);
             CREATE INDEX IF NOT EXISTS idx_audit_events_code_reason ON audit_events(code, reason);
             CREATE INDEX IF NOT EXISTS idx_agiso_deliveries_tid ON agiso_deliveries(tid);
             CREATE INDEX IF NOT EXISTS idx_agiso_deliveries_oid ON agiso_deliveries(oid);
             CREATE INDEX IF NOT EXISTS idx_agiso_events_created ON agiso_events(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_agiso_events_tid ON agiso_events(tid);
+            CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status);
+            CREATE INDEX IF NOT EXISTS idx_agent_wallet_ledger_agent_created ON agent_wallet_ledger(agent_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_agent_orders_agent_created ON agent_orders(agent_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_agent_orders_ext ON agent_orders(agent_id, external_order_id);
+            CREATE INDEX IF NOT EXISTS idx_agent_order_items_order ON agent_order_items(agent_order_id);
+            CREATE INDEX IF NOT EXISTS idx_agent_api_logs_created ON agent_api_logs(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_agent_api_logs_agent ON agent_api_logs(agent_id, created_at DESC);
             """)
             columns = {r["name"] for r in c.execute("PRAGMA table_info(codes)")}
             if "goods_no" not in columns:
@@ -247,8 +356,38 @@ class Ledger:
             for sku_key, s in skus.items():
                 c.execute("""INSERT INTO sku_settings(sku_key,title,product_type,product_id,reference_price_usd,max_cost_usd,goods_no)
                     VALUES(?,?,?,?,?,?,?) ON CONFLICT(sku_key) DO UPDATE SET title=excluded.title,product_type=excluded.product_type,
-                    product_id=excluded.product_id,reference_price_usd=excluded.reference_price_usd""",
+                    product_id=excluded.product_id,reference_price_usd=excluded.reference_price_usd,
+                    goods_no=CASE
+                        WHEN COALESCE(TRIM(sku_settings.goods_no), '') = '' AND COALESCE(TRIM(excluded.goods_no), '') <> ''
+                        THEN excluded.goods_no
+                        ELSE sku_settings.goods_no
+                    END""",
                     (sku_key, s["title"], s["product_type"], s["product_id"], s["reference_price_usd"], s["max_cost_usd"], s.get("goods_no")))
+
+    def seed_agent_catalog(
+        self,
+        skus: dict[str, dict[str, Any]],
+        default_catalog: dict[str, dict[str, int]],
+    ) -> None:
+        timestamp = now_iso()
+        with self.transaction(immediate=True) as conn:
+            for sku_key in skus:
+                preset = default_catalog.get(sku_key) or {}
+                conn.execute(
+                    """INSERT OR IGNORE INTO agent_sku_catalog(
+                        sku_key, default_price_fen, suggested_retail_fen,
+                        agent_enabled, max_qty_per_order, min_upstream_reserve, updated_at
+                    ) VALUES(?,?,?,?,?,?,?)""",
+                    (
+                        sku_key,
+                        int(preset.get("default_price_fen", 0)),
+                        int(preset.get("suggested_retail_fen", 0)),
+                        int(preset.get("agent_enabled", 0)),
+                        int(preset.get("max_qty_per_order", 20)),
+                        int(preset.get("min_upstream_reserve", 2)),
+                        timestamp,
+                    ),
+                )
 
     def get_sku(self, sku_key: str) -> Optional[dict[str, Any]]:
         with self.connect() as c:
@@ -1464,6 +1603,8 @@ class Ledger:
                 channel_val = "16688"
             elif channel_low in ("ldxp", "liandong", "wzyp", "链动小铺", "链动"):
                 channel_val = "ldxp"
+            elif channel_low in ("agent", "agents", "reseller", "代理", "分销", "代理分销"):
+                channel_val = "agent"
             clauses.append("c.channel = ?")
             params.append(channel_val)
         start_val = (start_date or "").strip()
@@ -1732,4 +1873,57 @@ class Ledger:
                 if candidate.strip().lower().strip("<>") in targets:
                     return dict(row)
         return None
+
+    def list_batches(
+        self,
+        *,
+        limit: int = 50,
+        channel: Optional[str] = None,
+        sku_key: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if channel and channel.strip():
+            clauses.append("b.channel = ?")
+            params.append(channel.strip())
+        if sku_key and sku_key.strip():
+            clauses.append("b.sku_key = ?")
+            params.append(sku_key.strip())
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        safe_limit = max(1, min(int(limit), 500))
+        params.append(safe_limit)
+        sql = (
+            "SELECT "
+            "b.batch_id, b.sku_key, b.channel, b.goods_no, b.batch_label, b.count, b.created_at, "
+            "COALESCE(SUM(CASE WHEN c.status = 'unused' THEN 1 ELSE 0 END), 0) AS unused_count, "
+            "COALESCE(SUM(CASE WHEN c.status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_count, "
+            "COALESCE(SUM(CASE WHEN c.status = 'revoked' THEN 1 ELSE 0 END), 0) AS revoked_count, "
+            "COALESCE(SUM(CASE WHEN c.status IN ('purchasing', 'waiting_fulfillment', 'delivered_pending_warranty', 'needs_manual_review') THEN 1 ELSE 0 END), 0) AS waiting_count, "
+            "COALESCE(SUM(CASE WHEN c.status IS NOT NULL AND c.status NOT IN ('unused', 'revoked') THEN 1 ELSE 0 END), 0) AS redeemed_count "
+            "FROM batches b "
+            "LEFT JOIN codes c ON c.batch_id = b.batch_id"
+            f"{where_sql} "
+            "GROUP BY b.batch_id, b.sku_key, b.channel, b.goods_no, b.batch_label, b.count, b.created_at "
+            "ORDER BY b.created_at DESC, b.batch_id DESC LIMIT ?"
+        )
+        with closing(self.connect()) as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [
+            {
+                "batch_id": row["batch_id"],
+                "sku_key": row["sku_key"],
+                "channel": row["channel"],
+                "goods_no": row["goods_no"],
+                "batch_label": row["batch_label"],
+                "count": int(row["count"]),
+                "total_count": int(row["count"]),
+                "unused_count": int(row["unused_count"] or 0),
+                "completed_count": int(row["completed_count"] or 0),
+                "redeemed_count": int(row["redeemed_count"] or 0),
+                "waiting_count": int(row["waiting_count"] or 0),
+                "revoked_count": int(row["revoked_count"] or 0),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
 

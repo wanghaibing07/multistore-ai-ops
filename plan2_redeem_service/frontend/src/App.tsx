@@ -11,11 +11,26 @@ const AdminPage = lazy(() =>
   import("./pages/admin/AdminPage").then((mod) => ({ default: mod.AdminPage }))
 );
 
+const AgentPortalPage = lazy(() =>
+  import("./pages/agent/AgentPortalPage").then((mod) => ({
+    default: mod.AgentPortalPage,
+  }))
+);
+
 function AdminRouteFallback() {
   return (
     <div className="admin-loading-shell" role="status" aria-live="polite">
       <CastoriceIcon name="refresh" size={20} spin />
       <span>正在加载管理后台...</span>
+    </div>
+  );
+}
+
+function AgentRouteFallback() {
+  return (
+    <div className="admin-loading-shell" role="status" aria-live="polite">
+      <CastoriceIcon name="refresh" size={20} spin />
+      <span>正在加载代理分销工作台...</span>
     </div>
   );
 }
@@ -91,6 +106,22 @@ export function App() {
           element={
             <Suspense fallback={<AdminRouteFallback />}>
               <AdminPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/agent"
+          element={
+            <Suspense fallback={<AgentRouteFallback />}>
+              <AgentPortalPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/agent/*"
+          element={
+            <Suspense fallback={<AgentRouteFallback />}>
+              <AgentPortalPage />
             </Suspense>
           }
         />

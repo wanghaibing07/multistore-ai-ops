@@ -9,9 +9,59 @@ import {
   SKU_PROFILES,
   isKnownSkuKey,
   resolveFulfillmentFlow,
+  type SkuCategory,
 } from "./skuProfiles";
 
 export type Tone = "neutral" | "info" | "warning" | "success" | "danger";
+
+export const MAINTENANCE_SKU_KEYS = new Set<SkuKey>(["elevenlabs_1m", "capcut_pro_30d"]);
+
+export interface SkuCategoryMeta {
+  category: SkuCategory;
+  label: string;
+  shortLabel: string;
+}
+
+export const SKU_CATEGORY_ORDER: SkuCategoryMeta[] = [
+  { category: "chatgpt", label: "ChatGPT 成品 / 席位", shortLabel: "ChatGPT" },
+  { category: "codex_api", label: "Codex API（VIP2）", shortLabel: "Codex API" },
+  { category: "google_ultra", label: "Google Ultra 会员", shortLabel: "Google Ultra" },
+  { category: "gmail", label: "Gmail 成品号", shortLabel: "Gmail" },
+  { category: "claude_api", label: "Claude API 额度", shortLabel: "Claude API" },
+  { category: "creative", label: "创意设计（Adobe / Canva / CapCut）", shortLabel: "创意设计" },
+  { category: "voice_ai", label: "语音 AI（ElevenLabs）", shortLabel: "语音 AI" },
+];
+
+export function getSkuCategory(skuKey: SkuKey | string): SkuCategory {
+  return isKnownSkuKey(skuKey) ? SKU_PROFILES[skuKey].category : "chatgpt";
+}
+
+export function getSkuCategoryLabel(category: SkuCategory): string {
+  return SKU_CATEGORY_ORDER.find((entry) => entry.category === category)?.label || category;
+}
+
+export function groupBySkuCategory<T>(
+  items: T[],
+  getKey: (item: T) => SkuKey | string
+): Array<SkuCategoryMeta & { items: T[] }> {
+  const buckets = new Map<SkuCategory, T[]>();
+  for (const meta of SKU_CATEGORY_ORDER) {
+    buckets.set(meta.category, []);
+  }
+  for (const item of items) {
+    const category = getSkuCategory(getKey(item));
+    const bucket = buckets.get(category);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      buckets.set(category, [item]);
+    }
+  }
+  return SKU_CATEGORY_ORDER.map((meta) => ({
+    ...meta,
+    items: buckets.get(meta.category) || [],
+  })).filter((group) => group.items.length > 0);
+}
 
 export const ALL_SKU_OPTIONS: Array<{ value: SkuKey; label: string; shortLabel: string }> = ALL_SKU_KEYS.map(
   (skuKey) => ({
@@ -71,6 +121,7 @@ export function getChannelLabel(channel: Channel | string): string {
   if (channel === "16688") return "16688";
   if (channel === "ldxp") return "链动小铺";
   if (channel === "taobao") return "淘宝";
+  if (channel === "agent") return "自有代理";
   return channel;
 }
 
@@ -100,6 +151,82 @@ export function formatElapsedMinutes(minutes: number | null | undefined): string
 export function formatUsd(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) return "-";
   return `$${amount.toFixed(2)}`;
+}
+
+export function formatFen(fen: number | null | undefined, withSymbol = true): string {
+  if (fen === null || fen === undefined || Number.isNaN(fen)) return "-";
+  const yuan = fen / 100;
+  const formatted = yuan.toFixed(2);
+  return withSymbol ? `¥${formatted}` : formatted;
+}
+
+export function formatSignedFen(fen: number | null | undefined): string {
+  if (fen === null || fen === undefined || Number.isNaN(fen)) return "-";
+  const sign = fen > 0 ? "+" : fen < 0 ? "-" : "";
+  return `${sign}¥${(Math.abs(fen) / 100).toFixed(2)}`;
+}
+
+export function formatYuan(yuan: number | null | undefined, withSymbol = true): string {
+  if (yuan === null || yuan === undefined || Number.isNaN(yuan)) return "-";
+  const formatted = yuan.toFixed(2);
+  return withSymbol ? `¥${formatted}` : formatted;
+}
+
+export function getAgentTierLabel(tier: string | null | undefined): string {
+  switch (tier) {
+    case "bronze":
+      return "铜牌代理";
+    case "silver":
+      return "银牌代理";
+    case "gold":
+      return "金牌代理";
+    case "vip":
+      return "VIP 战略大代";
+    default:
+      return tier || "标准代理";
+  }
+}
+
+export function getAgentSourceLabel(source: string | null | undefined): string {
+  switch (source) {
+    case "portal":
+      return "代理后台手动";
+    case "api_agiso":
+    case "agiso_custom":
+      return "阿奇索·闲鱼淘宝";
+    case "api_generic":
+    case "partner_api":
+      return "通用 API";
+    case "api_ldxp":
+    case "ldxp":
+      return "链动小铺";
+    default:
+      return source || "代理直出";
+  }
+}
+
+export function getLedgerEntryLabel(entryType: string | null | undefined): {
+  label: string;
+  tone: Tone;
+} {
+  switch (entryType) {
+    case "recharge":
+      return { label: "收款充值", tone: "success" };
+    case "debit":
+    case "order_debit":
+      return { label: "提货扣款", tone: "info" };
+    case "refund":
+    case "refund_unused":
+      return { label: "未用退回", tone: "warning" };
+    case "adjust_credit":
+    case "adjust_plus":
+      return { label: "人工补差", tone: "success" };
+    case "adjust_debit":
+    case "adjust_minus":
+      return { label: "人工扣减", tone: "danger" };
+    default:
+      return { label: entryType || "调账", tone: "neutral" };
+  }
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

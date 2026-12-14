@@ -27,6 +27,7 @@ class IssueRequest(BaseModel):
     channel: str = "taobao"
     external_order_id: str = ""
     remark: str = ""
+    goods_no: Optional[str] = None
 
 
 class BatchRequest(BaseModel):
@@ -181,4 +182,139 @@ class PublicCodeResponse(BaseModel):
     support_wechat: str = ""
     created_at: str
     updated_at: str
+
+
+class AdminCreateAgentRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    username: str = Field(min_length=2, max_length=64)
+    display_name: Optional[str] = Field(default=None, max_length=120)
+    name: Optional[str] = Field(default=None, max_length=120)
+    password: Optional[str] = Field(default=None, max_length=128)
+    tier: str = Field(default="silver", max_length=32)
+    discount_bps: int = Field(default=10000, ge=5000, le=15000)
+    allow_self_refund_unused: bool = True
+    require_api_signature: bool = False
+    api_enabled: bool = True
+    ip_whitelist: str = Field(default="", max_length=1000)
+    rate_limit_rpm: int = Field(default=120, ge=1, le=6000)
+    contact: str = Field(default="", max_length=200)
+    custom_aftersales_tip: Optional[str] = Field(default=None, max_length=300)
+    custom_aftersale_hint: Optional[str] = Field(default=None, max_length=300)
+    note: str = Field(default="", max_length=500)
+
+
+class AdminUpdateAgentRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    display_name: Optional[str] = Field(default=None, max_length=120)
+    name: Optional[str] = Field(default=None, max_length=120)
+    tier: Optional[str] = Field(default=None, max_length=32)
+    status: Optional[str] = Field(default=None, max_length=32)
+    discount_bps: Optional[int] = Field(default=None, ge=5000, le=15000)
+    allow_self_refund_unused: Optional[bool] = None
+    require_api_signature: Optional[bool] = None
+    api_enabled: Optional[bool] = None
+    ip_whitelist: Optional[str] = Field(default=None, max_length=1000)
+    rate_limit_rpm: Optional[int] = Field(default=None, ge=1, le=6000)
+    contact: Optional[str] = Field(default=None, max_length=200)
+    custom_aftersales_tip: Optional[str] = Field(default=None, max_length=300)
+    custom_aftersale_hint: Optional[str] = Field(default=None, max_length=300)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class AdminResetAgentCredentialsRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    reset_password: bool = True
+    new_password: Optional[str] = Field(default=None, max_length=128)
+    reset_api_keys: bool = True
+
+
+MAX_AGENT_AMOUNT_YUAN = 1_000_000.0
+MAX_AGENT_AMOUNT_FEN = 100_000_000
+
+
+class AdminWalletAdjustRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    entry_type: str = Field(default="recharge", max_length=32)
+    amount_yuan: Optional[float] = Field(default=None, gt=0, le=MAX_AGENT_AMOUNT_YUAN, allow_inf_nan=False)
+    amount_fen: Optional[int] = Field(default=None, gt=0, le=MAX_AGENT_AMOUNT_FEN)
+    ref_no: str = Field(min_length=1, max_length=128)
+    payment_method: str = Field(default="alipay", max_length=32)
+    note: str = Field(default="", max_length=300)
+
+
+class AdminAgentPricingItemUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    sku_key: str = Field(min_length=1, max_length=64)
+    default_price_fen: Optional[int] = Field(default=None, ge=0, le=MAX_AGENT_AMOUNT_FEN)
+    price_fen: Optional[int] = Field(default=None, ge=0, le=MAX_AGENT_AMOUNT_FEN)
+    suggested_retail_fen: Optional[int] = Field(default=None, ge=0, le=MAX_AGENT_AMOUNT_FEN)
+    agent_enabled: Optional[bool] = None
+    enabled: Optional[bool] = None
+    max_qty_per_order: Optional[int] = Field(default=None, ge=1, le=100)
+    min_upstream_reserve: Optional[int] = Field(default=None, ge=0, le=1000)
+    upstream_reserve_min: Optional[int] = Field(default=None, ge=0, le=1000)
+
+
+class AdminUpdateAgentPricingRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    fx_rate: Optional[float] = Field(default=None, gt=0, le=50, allow_inf_nan=False)
+    recharge_guide: Optional[str] = Field(default=None, max_length=2000)
+    items: Optional[list[AdminAgentPricingItemUpdate]] = None
+
+
+class AdminAgentOverrideItemUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    sku_key: str = Field(min_length=1, max_length=64)
+    override_price_fen: Optional[int] = Field(default=None, ge=0, le=MAX_AGENT_AMOUNT_FEN)
+    override_enabled: Optional[bool] = None
+
+
+class AdminUpdateAgentOverridesRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    discount_bps: Optional[int] = Field(default=None, ge=5000, le=15000)
+    items: list[AdminAgentOverrideItemUpdate] = Field(default_factory=list)
+
+
+class AgentRefundUnusedRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    codes: Optional[list[str]] = None
+    note: str = Field(default="", max_length=300)
+
+
+class AgentLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AgentSelfSettingsPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    current_password: Optional[str] = Field(default=None, max_length=128)
+    new_password: Optional[str] = Field(default=None, max_length=128)
+    require_api_signature: Optional[bool] = None
+    ip_whitelist: Optional[str] = Field(default=None, max_length=1000)
+    custom_aftersales_tip: Optional[str] = Field(default=None, max_length=300)
+    custom_aftersale_hint: Optional[str] = Field(default=None, max_length=300)
+    contact: Optional[str] = Field(default=None, max_length=200)
+
+
+class AgentCreateOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    sku_key: str = Field(min_length=1, max_length=64)
+    quantity: Optional[int] = Field(default=None, ge=1, le=100)
+    qty: Optional[int] = Field(default=None, ge=1, le=100)
+    external_order_id: Optional[str] = Field(default=None, max_length=128)
+    out_trade_no: Optional[str] = Field(default=None, max_length=128)
+    remark: Optional[str] = Field(default=None, max_length=300)
+    note: Optional[str] = Field(default=None, max_length=300)
+
+
+class AgentSandboxDeliverRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    mode: str = Field(default="agiso_custom", max_length=32)
+    sku_key: str = Field(min_length=1, max_length=64)
+    quantity: Optional[int] = Field(default=None, ge=1, le=100)
+    qty: Optional[int] = Field(default=None, ge=1, le=100)
+    external_order_id: Optional[str] = Field(default=None, max_length=128)
+    out_trade_no: Optional[str] = Field(default=None, max_length=128)
 

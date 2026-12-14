@@ -61,6 +61,8 @@ from .telegram_forwarder import build_telegram_forwarder, sanitize_tg_error
 
 logger = logging.getLogger(__name__)
 
+ALLOWED_CHANNELS = {"taobao", "16688", "ldxp", "agent"}
+
 CHANNEL16688_OPENAPI_PAUSED_KEY = "channel16688:restock-openapi-paused"
 CHANNEL16688_OPENAPI_NEGATED_PAUSE_RE = re.compile(
     r"(?:未|没|没有|不|非)\s*(?:暂停|关闭|停用|停服|下线)\s*open\s*api|"
@@ -375,6 +377,7 @@ SKUS = {
         "product_id": "6b1d8b03160111bfb6917e0c",
         "reference_price_usd": 17.05,
         "max_cost_usd": 20.00,
+        "goods_no": "G91799825",
         "eta_text": "提交邮箱后排队开通官方可续费席位，最晚 24 小时内发邀请邮件；到期前可联系客服续费保留工作区",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_business_slot_renewable",
@@ -464,6 +467,7 @@ SKUS = {
         "fulfillment_flow": "direct_account",
         "delivery_format": "api_relay",
         "product_id": "6b1704f03c147a05e8e93f7c",
+        "goods_no": "G92798949",
         "reference_price_usd": 1.71,
         "max_cost_usd": 2.20,
         "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
@@ -477,6 +481,7 @@ SKUS = {
         "fulfillment_flow": "direct_account",
         "delivery_format": "api_relay",
         "product_id": "6b17054e3c147a05e8e95a20",
+        "goods_no": "G38521433",
         "reference_price_usd": 3.22,
         "max_cost_usd": 4.00,
         "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
@@ -490,6 +495,7 @@ SKUS = {
         "fulfillment_flow": "direct_account",
         "delivery_format": "api_relay",
         "product_id": "6b1705763c147a05e8e96639",
+        "goods_no": "G85115512",
         "reference_price_usd": 5.12,
         "max_cost_usd": 6.20,
         "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
@@ -503,6 +509,7 @@ SKUS = {
         "fulfillment_flow": "direct_account",
         "delivery_format": "api_relay",
         "product_id": "6b1705f63c147a05e8e98764",
+        "goods_no": "G21892203",
         "reference_price_usd": 9.66,
         "max_cost_usd": 11.50,
         "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
@@ -516,6 +523,7 @@ SKUS = {
         "fulfillment_flow": "direct_account",
         "delivery_format": "api_relay",
         "product_id": "6b17066e3c147a05e8e99f05",
+        "goods_no": "G44342808",
         "reference_price_usd": 16.25,
         "max_cost_usd": 19.00,
         "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
@@ -929,13 +937,15 @@ class Service:
                 raise ValueError("BATCH_NOT_FOUND")
             if row["channel"] != "16688":
                 raise ValueError("INVALID_BATCH_CHANNEL")
-            pending_remarks = (
-                f"16688 导入待核对库存(batch={clean_batch_id})",
-                f"16688 浏览器导入待确认(batch={clean_batch_id})",
-            )
             conn.execute(
-                "UPDATE codes SET remark='' WHERE batch_id=? AND status='unused' AND remark IN (?, ?)",
-                (clean_batch_id, pending_remarks[0], pending_remarks[1]),
+                """UPDATE codes SET remark=''
+                   WHERE batch_id=? AND status='unused' AND (
+                       remark LIKE '16688 导入超时待核对库存%'
+                       OR remark LIKE '16688 导入结果待核对库存%'
+                       OR remark LIKE '16688 导入待核对库存%'
+                       OR remark LIKE '16688 浏览器导入待确认%'
+                   )""",
+                (clean_batch_id,),
             )
             cur = conn.execute(
                 """UPDATE audit_events SET reason='issued' WHERE reason='issued_16688_import_uncertain'
@@ -4811,6 +4821,7 @@ class Service:
             eta_text = "现货秒发，一般数秒内自动显示账号密码"
         return {
             "code": row["code"],
+            "batch_id": row.get("batch_id"),
             "sku_key": row["sku_key"],
             "sku_title": sku["title"],
             "product_type": sku["product_type"],
@@ -4924,6 +4935,7 @@ class Service:
             "sku_title": sku["title"],
             "product_type": sku["product_type"],
             "channel": row["channel"],
+            "batch_id": row.get("batch_id"),
             "goods_no": row.get("goods_no"),
             "external_order_id": row.get("external_order_id"),
             "remark": row.get("remark") or "",
@@ -5068,12 +5080,77 @@ class Service:
             "unused_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused'", (sku_key,)),
             "unused_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused'", (sku_key,)),
             "unused_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused'", (sku_key,)),
+            "unused_codes_agent": self._count("sku_key=? AND channel='agent' AND status='unused'", (sku_key,)),
             "in_stock_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
             "dispatched_unused_codes_taobao": self._count("sku_key=? AND channel='taobao' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
             "in_stock_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
             "dispatched_unused_codes_16688": self._count("sku_key=? AND channel='16688' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
             "in_stock_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
             "dispatched_unused_codes_ldxp": self._count("sku_key=? AND channel='ldxp' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
+            "in_stock_codes_agent": self._count("sku_key=? AND channel='agent' AND status='unused' AND COALESCE(TRIM(external_order_id), '') = ''", (sku_key,)),
+            "dispatched_unused_codes_agent": self._count("sku_key=? AND channel='agent' AND status='unused' AND COALESCE(TRIM(external_order_id), '') <> ''", (sku_key,)),
+        }
+
+    def get_cached_upstream_catalog(self) -> dict[str, dict[str, Any]]:
+        catalog_by_product_id: dict[str, dict[str, Any]] = {}
+        canboso = self.canboso
+        if hasattr(canboso, "_products_cache"):
+            lock = getattr(canboso, "_products_lock", None)
+            if lock is not None:
+                with lock:
+                    cached = getattr(canboso, "_products_cache", None)
+            else:
+                cached = getattr(canboso, "_products_cache", None)
+            if isinstance(cached, tuple) and len(cached) >= 2 and isinstance(cached[1], dict):
+                for product in cached[1].get("products") or []:
+                    if isinstance(product, dict) and product.get("productId"):
+                        catalog_by_product_id[str(product["productId"])] = product
+                return catalog_by_product_id
+        products_attr = getattr(canboso, "products", None)
+        if isinstance(products_attr, dict):
+            for product_id, product in products_attr.items():
+                if isinstance(product, dict):
+                    key = str(product.get("productId") or product_id)
+                    catalog_by_product_id[key] = product
+        return catalog_by_product_id
+
+    def get_cached_upstream_sku_info(
+        self,
+        sku_key: str,
+        *,
+        sku_map: Optional[dict[str, dict[str, Any]]] = None,
+        cached_catalog: Optional[dict[str, dict[str, Any]]] = None,
+    ) -> dict[str, Any]:
+        sku_row = (sku_map or {}).get(sku_key) or self.ledger.get_sku(sku_key) or SKUS.get(sku_key) or {}
+        product_id = str(sku_row.get("product_id") or "")
+        catalog = cached_catalog if cached_catalog is not None else self.get_cached_upstream_catalog()
+        product = catalog.get(product_id) if product_id else None
+        available: Optional[int] = None
+        price_usd: Optional[float] = None
+        if isinstance(product, dict):
+            raw_avail = (product.get("availability") or {}).get("available")
+            if raw_avail is not None:
+                try:
+                    available = int(raw_avail)
+                except (TypeError, ValueError):
+                    available = None
+            raw_price = (product.get("price") or {}).get("amount")
+            if raw_price is not None:
+                try:
+                    price_usd = float(raw_price)
+                except (TypeError, ValueError):
+                    price_usd = None
+        raw_max_cost = sku_row.get("max_cost_usd")
+        max_cost_usd: Optional[float] = None
+        if raw_max_cost is not None:
+            try:
+                max_cost_usd = float(raw_max_cost)
+            except (TypeError, ValueError):
+                max_cost_usd = None
+        return {
+            "upstream_available": available,
+            "upstream_price_usd": price_usd,
+            "max_cost_usd": max_cost_usd,
         }
 
     def _count(self, where: str = "", params: tuple[Any, ...] = ()) -> int:
@@ -6842,6 +6919,8 @@ class Service:
                 "restock_interval_seconds": self.settings.channel16688_restock_interval_seconds,
                 "items": [],
             }
+        sku_map = self.ledger.get_all_skus()
+        cached_catalog = self.get_cached_upstream_catalog()
         items: list[dict[str, Any]] = []
         for rule in rules:
             sku_key = rule["sku_key"]
@@ -6854,15 +6933,44 @@ class Service:
             if not goods_no:
                 item_error = "GOODS_NO_REQUIRED"
             else:
-                stock = self.channel.stock_secret_list(goods_no, status=0, page_no=1, page_size=1)
-                current_qty = self._extract_16688_available_qty(stock)
-                locked_qty = self._parse_16688_int(stock.get("locked_quantity")) or 0
-                sold_qty = self._parse_16688_int(stock.get("sold_quantity")) or 0
-                if current_qty is None:
-                    item_error = "INVALID_STOCK_RESPONSE"
+                try:
+                    stock = self.channel.stock_secret_list(goods_no, status=0, page_no=1, page_size=1)
+                    current_qty = self._extract_16688_available_qty(stock)
+                    locked_qty = self._parse_16688_int(stock.get("locked_quantity")) or 0
+                    sold_qty = self._parse_16688_int(stock.get("sold_quantity")) or 0
+                    if current_qty is None:
+                        item_error = "INVALID_STOCK_RESPONSE"
+                        stock_found = False
+                    else:
+                        stock_found = True
+                except UpstreamTimeout:
+                    logger.warning("channel16688 stock lookup timeout sku=%s goods_no=%s", sku_key, goods_no)
+                    item_error = "UPSTREAM_TIMEOUT"
                     stock_found = False
-                else:
-                    stock_found = True
+                except UpstreamError as exc:
+                    logger.warning(
+                        "channel16688 stock lookup failed sku=%s goods_no=%s status=%s detail=%s",
+                        sku_key,
+                        goods_no,
+                        exc.status_code,
+                        exc.message,
+                    )
+                    item_error = exc.message or f"UPSTREAM_ERROR_{exc.status_code}"
+                    stock_found = False
+                except Exception as exc:
+                    logger.warning(
+                        "channel16688 stock lookup error sku=%s goods_no=%s error=%s",
+                        sku_key,
+                        goods_no,
+                        type(exc).__name__,
+                    )
+                    item_error = str(exc) or type(exc).__name__
+                    stock_found = False
+            upstream_info = self.get_cached_upstream_sku_info(
+                sku_key,
+                sku_map=sku_map,
+                cached_catalog=cached_catalog,
+            )
             planned_push = 0
             if stock_found and current_qty is not None and rule["enabled"] and current_qty <= rule["min_stock"]:
                 planned_push = min(max(0, rule["target_stock"] - current_qty), rule["max_push"])
@@ -6884,6 +6992,9 @@ class Service:
                     "needs_restock": planned_push > 0,
                     "planned_push": planned_push,
                     "error": item_error,
+                    "upstream_available": upstream_info["upstream_available"],
+                    "upstream_price_usd": upstream_info["upstream_price_usd"],
+                    "max_cost_usd": upstream_info["max_cost_usd"],
                     "local_unused_16688": self._count(
                         f"sku_key=?{goods_clause} AND channel='16688' AND status='unused'",
                         count_params,

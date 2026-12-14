@@ -486,6 +486,28 @@ def resolve_agiso_guide_key(
     return "ultra_exclusive"
 
 
+def _adapt_delivery_text_for_channel(
+    text: str,
+    *,
+    channel: str = "taobao",
+    custom_aftersales_tip: str = "",
+) -> str:
+    normalized_channel = (channel or "taobao").strip().lower()
+    adapted = text
+    if normalized_channel != "taobao":
+        adapted = (
+            adapted.replace("不用在旺旺发邮箱", "不用在聊天窗口发邮箱")
+            .replace("联系旺旺客服", "联系客服")
+            .replace("旺旺客服", "客服")
+            .replace("在旺旺", "在聊天窗口")
+            .replace("旺旺", "客服")
+        )
+    tip = (custom_aftersales_tip or "").strip()
+    if tip:
+        adapted = f"{adapted}\n售后支持：{tip}"
+    return adapted
+
+
 def format_delivery_message(
     sku_title: str,
     product_type: str,
@@ -493,6 +515,8 @@ def format_delivery_message(
     redeem_url: str,
     sku_key: Optional[str] = None,
     agiso_guide_key: Optional[str] = None,
+    channel: str = "taobao",
+    custom_aftersales_tip: str = "",
 ) -> str:
     resolved_key = resolve_agiso_guide_key(
         sku_key=sku_key,
@@ -500,12 +524,17 @@ def format_delivery_message(
         agiso_guide_key=agiso_guide_key,
     )
     template = AGISO_GUIDE_TEMPLATES[resolved_key]
-    return (
+    raw = (
         f"感谢下单 {sku_title}！\n"
         f"{template['link_label']}{redeem_url}\n"
         f"兑换码：{code}\n"
         "\n"
         f"{template['guide']}"
+    )
+    return _adapt_delivery_text_for_channel(
+        raw,
+        channel=channel,
+        custom_aftersales_tip=custom_aftersales_tip,
     )
 
 
@@ -513,6 +542,9 @@ def format_trade_delivery_message(
     deliveries: list[dict[str, Any]],
     skus: dict[str, dict[str, Any]],
     public_base_url: str,
+    *,
+    channel: str = "taobao",
+    custom_aftersales_tip: str = "",
 ) -> str:
     if not deliveries:
         return ""
@@ -527,6 +559,8 @@ def format_trade_delivery_message(
             url,
             sku_key=item["sku_key"],
             agiso_guide_key=sku.get("agiso_guide_key"),
+            channel=channel,
+            custom_aftersales_tip=custom_aftersales_tip,
         )
     blocks: list[str] = []
     ordered_guide_keys: list[str] = []
@@ -555,6 +589,11 @@ def format_trade_delivery_message(
         guides.append(AGISO_GUIDE_TEMPLATES[ordered_guide_keys[0]]["guide"])
     header = f"感谢下单！本次共为您发出 {len(deliveries)} 份提货码："
     text = "\n\n".join([header, *blocks, *guides])
+    text = _adapt_delivery_text_for_channel(
+        text,
+        channel=channel,
+        custom_aftersales_tip=custom_aftersales_tip,
+    )
     return text[:4950]
 
 

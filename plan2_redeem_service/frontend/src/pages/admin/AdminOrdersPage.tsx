@@ -15,6 +15,7 @@ import {
   formatUsd,
   getChannelLabel,
   getSkuShortLabel,
+  groupBySkuCategory,
   isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
@@ -354,11 +355,14 @@ export function AdminOrdersPage({
   const quickFilter = parseQuickFilterParam(searchParams.get("quick"));
   const channelFilter = (searchParams.get("channel") || "").trim();
   const skuFilter = (searchParams.get("sku_key") || "").trim();
+  const batchIdFilter = (searchParams.get("batch_id") || "").trim();
   const errorCodeFilter = (searchParams.get("error_code") || "").trim();
   const startDateFilter = parseDateParam(searchParams.get("start_date"));
   const endDateFilter = parseDateParam(searchParams.get("end_date"));
   const searchQuery = (searchParams.get("q") || "").trim();
   const page = parsePageParam(searchParams.get("page"));
+
+  const groupedSkuOptions = groupBySkuCategory(ALL_SKU_OPTIONS, (option) => option.value);
 
   const [searchDraft, setSearchDraft] = useState(searchQuery);
   const [errorCodeDraft, setErrorCodeDraft] = useState(errorCodeFilter);
@@ -417,6 +421,7 @@ export function AdminOrdersPage({
       const commonParams = {
         channel: channelFilter || undefined,
         sku_key: skuFilter || undefined,
+        batch_id: batchIdFilter || undefined,
         error_code: errorCodeFilter || undefined,
         start_date: startDateFilter || undefined,
         end_date: endDateFilter || undefined,
@@ -491,6 +496,7 @@ export function AdminOrdersPage({
     quickFilter,
     channelFilter,
     skuFilter,
+    batchIdFilter,
     errorCodeFilter,
     startDateFilter,
     endDateFilter,
@@ -548,6 +554,7 @@ export function AdminOrdersPage({
       quickFilter ||
       channelFilter ||
       skuFilter ||
+      batchIdFilter ||
       errorCodeFilter ||
       startDateFilter ||
       endDateFilter ||
@@ -673,6 +680,18 @@ export function AdminOrdersPage({
               已扫描最近 {MAX_QUICK_FILTER_PAGES * QUICK_FILTER_PAGE_SIZE} 条候选单，可配合搜索或日期缩小范围
             </span>
           )}
+          {batchIdFilter && (
+            <button
+              type="button"
+              className="filter-pill is-active"
+              style={{ minHeight: 30, padding: "0 10px", fontSize: 12 }}
+              title="点击清除批次筛选"
+              onClick={() => updateParams({ batch_id: "" })}
+            >
+              <span className="mono">批次：{batchIdFilter}</span>
+              <CastoriceIcon name="close" size={13} />
+            </button>
+          )}
         </div>
 
         <form className="stack-sm" onSubmit={handleSearchSubmit}>
@@ -700,6 +719,7 @@ export function AdminOrdersPage({
               <option value="taobao">淘宝</option>
               <option value="16688">16688</option>
               <option value="ldxp">链动小铺</option>
+              <option value="agent">自有代理</option>
             </select>
 
             <select
@@ -709,10 +729,14 @@ export function AdminOrdersPage({
               onChange={(event) => updateParams({ sku_key: event.target.value })}
             >
               <option value="">全部规格</option>
-              {ALL_SKU_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.shortLabel}
-                </option>
+              {groupedSkuOptions.map((group) => (
+                <optgroup key={group.category} label={group.label}>
+                  {group.items.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.shortLabel}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
 

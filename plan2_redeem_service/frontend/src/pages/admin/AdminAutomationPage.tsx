@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   ApiError,
   createAdminAgisoSkuMapping,
@@ -34,7 +35,13 @@ import type {
   AdminChannel16688StockResponse,
   SkuKey,
 } from "../../types/api";
-import { ALL_SKU_OPTIONS, formatDateTime, getSkuShortLabel } from "../../utils/format";
+import {
+  ALL_SKU_OPTIONS,
+  SKU_CATEGORY_ORDER,
+  formatDateTime,
+  getSkuCategory,
+  getSkuShortLabel,
+} from "../../utils/format";
 
 interface AdminAutomationPageProps {
   token: string;
@@ -98,6 +105,39 @@ export function AdminAutomationPage({
   const [channelRestockResult, setChannelRestockResult] =
     useState<AdminChannel16688RestockResponse | null>(null);
   const [channelRestockConfirmOpen, setChannelRestockConfirmOpen] = useState(false);
+  const [channelStatusFilter, setChannelStatusFilter] = useState<
+    "all" | "low" | "disabled" | "error"
+  >("all");
+  const [channelCategoryFilter, setChannelCategoryFilter] = useState<string>("all");
+
+  const channelStockStats = useMemo(() => {
+    const items = channelStock?.items ?? [];
+    return {
+      total: items.length,
+      low: items.filter((item) => item.enabled && item.needs_restock && !item.error).length,
+      disabled: items.filter((item) => !item.enabled).length,
+      error: items.filter((item) => Boolean(item.error)).length,
+    };
+  }, [channelStock]);
+
+  const filteredChannelStockItems = useMemo(() => {
+    const items = channelStock?.items ?? [];
+    return items.filter((item) => {
+      if (channelCategoryFilter !== "all" && getSkuCategory(item.sku_key) !== channelCategoryFilter) {
+        return false;
+      }
+      if (channelStatusFilter === "low") {
+        return item.enabled && item.needs_restock && !item.error;
+      }
+      if (channelStatusFilter === "disabled") {
+        return !item.enabled;
+      }
+      if (channelStatusFilter === "error") {
+        return Boolean(item.error);
+      }
+      return true;
+    });
+  }, [channelStock, channelCategoryFilter, channelStatusFilter]);
 
   // Sub-tab 2: SKU Mappings & Manual Push Cards
   const [remoteNumIids, setRemoteNumIids] = useState("");
@@ -916,66 +956,173 @@ export function AdminAutomationPage({
             ) : channelStockLoading && !channelStock ? (
               <div className="skeleton" style={{ height: 90, width: "100%" }} />
             ) : channelStock && channelStock.items.length > 0 ? (
-              <div className="automation-table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>商品规格</th>
-                      <th>16688 编号</th>
-                      <th>状态</th>
-                      <th>可用 / 锁定 / 已售</th>
-                      <th>最低 / 目标</th>
-                      <th>计划补卡</th>
-                      <th>本地未发 / 已发待提</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {channelStock.items.map((item) => (
-                      <tr key={`${item.sku_key}-${item.goods_no}`}>
-                        <td>{getSkuShortLabel(item.sku_key)}</td>
-                        <td className="mono">{item.goods_no || "-"}</td>
-                        <td>
+              <div className="stack-sm">
+                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <div className="pill-scroller" role="group" aria-label="16688 规则状态筛选">
+                    {(
+                      [
+                        { id: "all", label: "全部", count: channelStockStats.total },
+                        { id: "low", label: "低库存预警", count: channelStockStats.low },
+                        { id: "disabled", label: "已禁用控库", count: channelStockStats.disabled },
+                        { id: "error", label: "查询异常", count: channelStockStats.error },
+                      ] as const
+                    ).map((pill) => (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        className={`filter-pill ${channelStatusFilter === pill.id ? "is-active" : ""}`}
+                        style={{ minHeight: 32, padding: "0 12px", fontSize: 12.5 }}
+                        onClick={() => setChannelStatusFilter(pill.id)}
+                      >
+                        <span>{pill.label}</span>
+                        {pill.count > 0 && (
                           <span
-                            className={`badge ${
-                              item.error
-                                ? "badge-danger"
-                                : !item.enabled
-                                  ? "badge-neutral"
-                                  : item.needs_restock
-                                    ? "badge-warning"
-                                    : "badge-success"
+                            className={`filter-pill-count ${
+                              pill.id === "error"
+                                ? "is-danger"
+                                : pill.id === "low"
+                                  ? "is-warning"
+                                  : ""
                             }`}
-                            title={item.error ?? undefined}
                           >
-                            {item.error
-                              ? "拉取失败"
-                              : !item.enabled
-                                ? "规则关闭"
-                                : item.needs_restock
-                                  ? "低于水位"
-                                  : "水位充足"}
+                            {pill.count}
                           </span>
-                          {item.error && (
-                            <div className="field-error" style={{ fontSize: 11.5, marginTop: 4 }}>
-                              {item.error}
-                            </div>
-                          )}
-                        </td>
-                        <td className="mono">
-                          {item.current_qty ?? "-"} / {item.locked_qty ?? "-"} /{" "}
-                          {item.sold_qty ?? "-"}
-                        </td>
-                        <td className="mono">
-                          {item.min_stock} / {item.target_stock}
-                        </td>
-                        <td className="mono">{item.planned_push}</td>
-                        <td className="mono">
-                          {item.local_in_stock_16688} / {item.local_dispatched_unused_16688}
-                        </td>
-                      </tr>
+                        )}
+                      </button>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                  <select
+                    className="select"
+                    aria-label="按品类筛选 16688 规则"
+                    style={{ width: "auto", minWidth: 168, minHeight: 34, padding: "4px 10px" }}
+                    value={channelCategoryFilter}
+                    onChange={(event) => setChannelCategoryFilter(event.target.value)}
+                  >
+                    <option value="all">全部品类</option>
+                    {SKU_CATEGORY_ORDER.map((cat) => (
+                      <option key={cat.category} value={cat.category}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {filteredChannelStockItems.length > 0 ? (
+                  <div className="automation-table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>商品规格</th>
+                          <th>16688 编号</th>
+                          <th>状态</th>
+                          <th>可用 / 锁定 / 已售</th>
+                          <th>最低 / 目标</th>
+                          <th>计划补卡</th>
+                          <th>上游余量</th>
+                          <th>本地未发 / 已发待提</th>
+                          <th>快捷操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredChannelStockItems.map((item) => {
+                          const issueParams = new URLSearchParams({
+                            sku_key: item.sku_key,
+                            channel: "16688",
+                            mode: "batch",
+                          });
+                          if (item.goods_no) {
+                            issueParams.set("goods_no", item.goods_no);
+                          }
+                          if (item.planned_push > 0) {
+                            issueParams.set("count", String(Math.min(item.planned_push, 500)));
+                          }
+                          return (
+                            <tr key={`${item.sku_key}-${item.goods_no}`}>
+                              <td>
+                                <div>{getSkuShortLabel(item.sku_key)}</div>
+                                <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-4)" }}>
+                                  {item.sku_key}
+                                </div>
+                              </td>
+                              <td className="mono">{item.goods_no || "-"}</td>
+                              <td>
+                                <span
+                                  className={`badge ${
+                                    item.error
+                                      ? "badge-danger"
+                                      : !item.enabled
+                                        ? "badge-neutral"
+                                        : item.needs_restock
+                                          ? "badge-warning"
+                                          : "badge-success"
+                                  }`}
+                                  title={item.error ?? undefined}
+                                >
+                                  {item.error
+                                    ? "拉取异常"
+                                    : !item.enabled
+                                      ? "人工控库"
+                                      : item.needs_restock
+                                        ? "低于水位"
+                                        : "水位充足"}
+                                </span>
+                                {item.error && (
+                                  <div
+                                    className="automation-row-error"
+                                    title={item.error}
+                                  >
+                                    {item.error}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="mono">
+                                {item.current_qty ?? "-"} / {item.locked_qty ?? "-"} /{" "}
+                                {item.sold_qty ?? "-"}
+                              </td>
+                              <td className="mono">
+                                {item.min_stock} / {item.target_stock}
+                              </td>
+                              <td className="mono">{item.planned_push}</td>
+                              <td className="mono">
+                                {item.upstream_available !== undefined &&
+                                item.upstream_available !== null ? (
+                                  <span
+                                    className={`badge ${
+                                      item.upstream_available <= 0
+                                        ? "badge-danger"
+                                        : item.upstream_available <= 3
+                                          ? "badge-warning"
+                                          : "badge-info"
+                                    }`}
+                                  >
+                                    {item.upstream_available}
+                                  </span>
+                                ) : (
+                                  "-"
+                                )}
+                              </td>
+                              <td className="mono">
+                                {item.local_in_stock_16688} / {item.local_dispatched_unused_16688}
+                              </td>
+                              <td>
+                                <Link
+                                  to={`/admin/issue?${issueParams.toString()}`}
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ whiteSpace: "nowrap" }}
+                                >
+                                  <CastoriceIcon name="admin-craft" size={14} />
+                                  <span>去手动制码</span>
+                                </Link>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="field-hint">当前筛选条件下暂无匹配的 16688 规则。</p>
+                )}
               </div>
             ) : (
               <p className="field-hint">暂未配置 16688 自动补卡规则。</p>

@@ -6,6 +6,7 @@ import csv
 from datetime import date, datetime, timedelta, timezone
 import hmac
 import io
+import ipaddress
 import json
 import logging
 import math
@@ -13,6 +14,7 @@ from pathlib import Path
 import re
 import time
 from typing import Any, Optional
+from urllib.parse import parse_qsl
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -31,11 +33,23 @@ from .agiso import (
     format_delivery_message,
     verify_agiso_push_signature,
 )
+from .agent_service import AgentService, AgentServiceError
 from .config import Settings
 from .db import Ledger
 from .dot_fulfillment import parse_dot_state
 from .gateways import CanbosoClient, Channel16688Client, DryRun16688, DryRunCanboso, UpstreamError, UpstreamTimeout
 from .models import (
+    AdminCreateAgentRequest,
+    AdminResetAgentCredentialsRequest,
+    AdminUpdateAgentOverridesRequest,
+    AdminUpdateAgentPricingRequest,
+    AdminUpdateAgentRequest,
+    AdminWalletAdjustRequest,
+    AgentCreateOrderRequest,
+    AgentLoginRequest,
+    AgentRefundUnusedRequest,
+    AgentSandboxDeliverRequest,
+    AgentSelfSettingsPatchRequest,
     AgisoOrderRetryRequest,
     AgisoPushCardsRequest,
     AgisoRestockRequest,
@@ -62,6 +76,7 @@ from .models import (
     WarrantyForm,
 )
 from .service import (
+    ALLOWED_CHANNELS,
     CANBOSO_CANCELLED_STATUSES,
     COMPLETED_ADMIN_SQL,
     DISPATCHED_UNUSED_SQL,
@@ -214,6 +229,7 @@ def create_app(
         imap_client=imap_client,
         dot_status_client=dot_status_client,
     )
+    agent_service = AgentService(ledger, settings, service)
 
     async def run_poll_sweep() -> dict[str, int | bool]:
         try:
@@ -413,11 +429,16 @@ def create_app(
 
     app = FastAPI(title="Plan 2 Redeem Service", version="1.0.0", lifespan=lifespan)
     app.state.settings, app.state.ledger, app.state.service, app.state.mailer, app.state.agiso = settings, ledger, service, mailer, agiso
+    app.state.agent_service = agent_service
     app.state.tg_forwarder = service.tg_forwarder
     app.state.run_poll_sweep = run_poll_sweep
     app.state.run_dot_reply_sweep = run_dot_reply_sweep
     app.state.imap_client = service.imap_client
     app.state.dot_status_client = service.dot_status_client
+
+    @app.exception_handler(AgentServiceError)
+    async def agent_service_exception_handler(_, exc: AgentServiceError) -> JSONResponse:
+        return error(exc.code, exc.message, exc.status_code)
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(_, exc: HTTPException) -> JSONResponse:
@@ -444,10 +465,36 @@ def create_app(
     def get_service() -> Service:
         return service
 
+    def get_agent_service() -> AgentService:
+        return agent_service
+
     def require_admin(authorization: Optional[str] = Header(default=None)) -> None:
         expected = f"Bearer {settings.admin_token}"
-        if not authorization or authorization != expected:
+        if not authorization or not hmac.compare_digest(authorization, expected):
             raise HTTPException(status_code=401, detail={"error_code": "UNAUTHORIZED", "message": "后台密钥不对，请重新登录"})
+
+    def require_agent(
+        authorization: Optional[str] = Header(default=None),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(
+                status_code=401,
+                detail={"error_code": "AGENT_UNAUTHORIZED", "message": "请先登录代理账号"},
+            )
+        token = authorization[len("Bearer "):].strip()
+        if not token or hmac.compare_digest(token, settings.admin_token):
+            raise HTTPException(
+                status_code=401,
+                detail={"error_code": "AGENT_UNAUTHORIZED", "message": "代理登录态无效，请重新登录"},
+            )
+        try:
+            return agent_svc.verify_session_token(token)
+        except AgentServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
 
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:
@@ -839,10 +886,16 @@ def create_app(
 
     @app.post("/api/v1/admin/codes/issue", status_code=201, dependencies=[Depends(require_admin)])
     def issue(body: IssueRequest, svc: Service = Depends(get_service)) -> Any:
-        if body.channel not in {"taobao", "16688", "ldxp"}:
-            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688 或 ldxp", 422)
+        if body.channel not in ALLOWED_CHANNELS:
+            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688、ldxp 或 agent", 422)
         try:
-            row = svc.issue(body.sku_key, body.channel, body.external_order_id, body.remark)
+            row = svc.issue(
+                body.sku_key,
+                body.channel,
+                body.external_order_id,
+                body.remark,
+                goods_no=body.goods_no if body.channel == "16688" else None,
+            )
         except ValueError as e:
             return error(str(e), "找不到这个商品 SKU", 422)
         sku = SKUS[body.sku_key]
@@ -853,13 +906,14 @@ def create_app(
             row["code"],
             url,
             sku_key=body.sku_key,
+            channel=body.channel,
         )
         return {"code": row["code"], "redeem_url": url, "wangwang_message": wangwang_message, "item": svc.admin_summary(row)}
 
     @app.post("/api/v1/admin/codes/batch", status_code=201, dependencies=[Depends(require_admin)])
     def batch(body: BatchRequest, svc: Service = Depends(get_service)) -> Any:
-        if body.channel not in {"taobao", "16688", "ldxp"}:
-            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688 或 ldxp", 422)
+        if body.channel not in ALLOWED_CHANNELS:
+            return error("INVALID_CHANNEL", "渠道不对，只能选 taobao、16688、ldxp 或 agent", 422)
         try:
             return svc.batch(
                 body.sku_key,
@@ -919,6 +973,7 @@ def create_app(
         status: Optional[str] = None,
         channel: Optional[str] = None,
         sku_key: Optional[str] = None,
+        batch_id: Optional[str] = None,
         q: Optional[str] = None,
         error_code: Optional[str] = None,
         start_date: Optional[str] = None,
@@ -933,6 +988,7 @@ def create_app(
         except ValueError as exc:
             return error("INVALID_DATE", str(exc), 400)
         normalized_status = (status or "").strip()
+        normalized_batch_id = (batch_id or "").strip()
         clauses, params = [], []
         if normalized_status == "in_stock":
             clauses.append(IN_STOCK_SQL)
@@ -950,11 +1006,16 @@ def create_app(
             elif normalized_status:
                 clauses.append("status=?")
                 params.append(normalized_status)
+            elif normalized_batch_id:
+                order_by = "created_at_desc"
             else:
                 clauses.append(NON_IN_STOCK_SQL)
         for field, value in (("channel", channel), ("sku_key", sku_key)):
             if value:
                 clauses.append(field + "=?"); params.append(value)
+        if normalized_batch_id:
+            clauses.append("batch_id=?")
+            params.append(normalized_batch_id)
         if error_code and error_code.strip():
             clauses.append("last_error_code=?")
             params.append(error_code.strip())
@@ -991,6 +1052,18 @@ def create_app(
             ],
             "total": total, "page": page, "page_size": page_size,
         }
+
+    @app.get("/api/v1/admin/batches", dependencies=[Depends(require_admin)])
+    def list_admin_batches(
+        limit: int = Query(50, ge=1, le=500),
+        channel: Optional[str] = None,
+        sku_key: Optional[str] = None,
+    ) -> dict[str, Any]:
+        items = ledger.list_batches(limit=limit, channel=channel, sku_key=sku_key)
+        for item in items:
+            sku = SKUS.get(item["sku_key"]) or {}
+            item["sku_title"] = sku.get("title") or item["sku_key"]
+        return {"items": items}
 
     @app.get("/api/v1/admin/codes/{code}", dependencies=[Depends(require_admin)])
     def admin_code(code: str, svc: Service = Depends(get_service)) -> Any:
@@ -1600,6 +1673,732 @@ def create_app(
             return error(err_code, messages.get(err_code, "手动更新 Dot 状态失败"), status_for(err_code))
         return result
 
+    # =========================================================================
+    # Admin Agent Distribution APIs
+    # =========================================================================
+
+    @app.get("/api/v1/admin/agents/summary", dependencies=[Depends(require_admin)])
+    def admin_agents_summary(agent_svc: AgentService = Depends(get_agent_service)) -> dict[str, Any]:
+        return agent_svc.get_admin_summary()
+
+    @app.get("/api/v1/admin/agents", dependencies=[Depends(require_admin)])
+    def admin_list_agents(
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.list_agents(status=status, q=q)
+
+    @app.post("/api/v1/admin/agents", status_code=201, dependencies=[Depends(require_admin)])
+    def admin_create_agent(
+        body: AdminCreateAgentRequest,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        display_name = (body.display_name or body.name or body.username).strip()
+        tip = (
+            body.custom_aftersales_tip
+            if body.custom_aftersales_tip is not None
+            else (body.custom_aftersale_hint or "")
+        )
+        return agent_svc.create_agent(
+            username=body.username,
+            display_name=display_name,
+            password=body.password,
+            tier=body.tier,
+            discount_bps=body.discount_bps,
+            allow_self_refund_unused=body.allow_self_refund_unused,
+            require_api_signature=body.require_api_signature,
+            api_enabled=body.api_enabled,
+            ip_whitelist=body.ip_whitelist,
+            rate_limit_rpm=body.rate_limit_rpm,
+            contact=body.contact,
+            custom_aftersales_tip=tip,
+            note=body.note,
+        )
+
+    @app.get("/api/v1/admin/agents/pricing", dependencies=[Depends(require_admin)])
+    def admin_get_agent_pricing(agent_svc: AgentService = Depends(get_agent_service)) -> dict[str, Any]:
+        return agent_svc.get_admin_pricing()
+
+    @app.put("/api/v1/admin/agents/pricing", dependencies=[Depends(require_admin)])
+    def admin_update_agent_pricing(
+        body: AdminUpdateAgentPricingRequest,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        items_payload = [item.model_dump() for item in body.items] if body.items is not None else None
+        return agent_svc.update_admin_pricing(
+            fx_rate=body.fx_rate,
+            recharge_guide=body.recharge_guide,
+            items=items_payload,
+        )
+
+    @app.get("/api/v1/admin/agents/ledger", dependencies=[Depends(require_admin)])
+    def admin_list_agent_ledger(
+        agent_id: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        q: Optional[str] = None,
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.list_ledger(
+            agent_id=agent_id,
+            entry_type=entry_type,
+            q=q,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.get("/api/v1/admin/agents/orders", dependencies=[Depends(require_admin)])
+    def admin_list_agent_orders(
+        agent_id: Optional[str] = None,
+        sku_key: Optional[str] = None,
+        source: Optional[str] = None,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.list_orders(
+            agent_id=agent_id,
+            sku_key=sku_key,
+            source=source,
+            status=status,
+            q=q,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.post(
+        "/api/v1/admin/agents/orders/{agent_order_id}/refund-unused",
+        dependencies=[Depends(require_admin)],
+    )
+    def admin_refund_agent_order_unused(
+        agent_order_id: str,
+        body: Optional[AgentRefundUnusedRequest] = None,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        req = body or AgentRefundUnusedRequest()
+        return agent_svc.refund_order_unused(
+            agent_order_id,
+            actor_type="admin",
+            codes=req.codes,
+            note=req.note,
+        )
+
+    @app.get("/api/v1/admin/agents/api-logs", dependencies=[Depends(require_admin)])
+    def admin_list_agent_api_logs(
+        agent_id: Optional[str] = None,
+        ok: Optional[bool] = None,
+        limit: int = Query(50, ge=1, le=200),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.list_api_logs(agent_id=agent_id, ok=ok, limit=limit)
+
+    @app.patch("/api/v1/admin/agents/{agent_id}", dependencies=[Depends(require_admin)])
+    def admin_update_agent(
+        agent_id: str,
+        body: AdminUpdateAgentRequest,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        updates = body.model_dump(exclude_unset=True)
+        if "display_name" not in updates and "name" in updates:
+            updates["display_name"] = updates.pop("name")
+        else:
+            updates.pop("name", None)
+        if "custom_aftersales_tip" not in updates and "custom_aftersale_hint" in updates:
+            updates["custom_aftersales_tip"] = updates.pop("custom_aftersale_hint")
+        else:
+            updates.pop("custom_aftersale_hint", None)
+        return agent_svc.update_agent(agent_id, updates)
+
+    @app.post("/api/v1/admin/agents/{agent_id}/reset-credentials", dependencies=[Depends(require_admin)])
+    def admin_reset_agent_credentials(
+        agent_id: str,
+        body: Optional[AdminResetAgentCredentialsRequest] = None,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        req = body or AdminResetAgentCredentialsRequest()
+        return agent_svc.reset_agent_credentials(
+            agent_id,
+            reset_password=req.reset_password,
+            new_password=req.new_password,
+            reset_api_keys=req.reset_api_keys,
+        )
+
+    @app.post("/api/v1/admin/agents/{agent_id}/wallet-adjust", dependencies=[Depends(require_admin)])
+    def admin_adjust_agent_wallet(
+        agent_id: str,
+        body: AdminWalletAdjustRequest,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.adjust_wallet(
+            agent_id,
+            entry_type=body.entry_type,
+            amount_yuan=body.amount_yuan,
+            amount_fen=body.amount_fen,
+            ref_no=body.ref_no,
+            payment_method=body.payment_method,
+            note=body.note,
+        )
+
+    @app.get("/api/v1/admin/agents/{agent_id}/prices", dependencies=[Depends(require_admin)])
+    def admin_get_agent_override_prices(
+        agent_id: str,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.get_agent_override_prices(agent_id)
+
+    @app.put("/api/v1/admin/agents/{agent_id}/prices", dependencies=[Depends(require_admin)])
+    def admin_update_agent_override_prices(
+        agent_id: str,
+        body: AdminUpdateAgentOverridesRequest,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.update_agent_override_prices(
+            agent_id,
+            discount_bps=body.discount_bps,
+            items=[item.model_dump() for item in body.items],
+        )
+
+    # =========================================================================
+    # Agent Portal APIs
+    # =========================================================================
+
+    @app.post("/api/v1/agent/auth/login")
+    def agent_login(
+        body: AgentLoginRequest,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.login_agent(body.username, body.password)
+
+    @app.get("/api/v1/agent/me")
+    def agent_me(
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.get_agent_me(agent_row)
+
+    @app.patch("/api/v1/agent/me/settings")
+    def agent_update_settings(
+        body: AgentSelfSettingsPatchRequest,
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        tip = (
+            body.custom_aftersales_tip
+            if body.custom_aftersales_tip is not None
+            else body.custom_aftersale_hint
+        )
+        return agent_svc.update_agent_self_settings(
+            agent_row["agent_id"],
+            current_password=body.current_password,
+            new_password=body.new_password,
+            require_api_signature=body.require_api_signature,
+            ip_whitelist=body.ip_whitelist,
+            custom_aftersales_tip=tip,
+            contact=body.contact,
+        )
+
+    @app.post("/api/v1/agent/me/rotate-api-keys")
+    def agent_rotate_keys(
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.rotate_agent_api_keys(agent_row["agent_id"])
+
+    @app.get("/api/v1/agent/catalog")
+    def agent_catalog(
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.get_agent_catalog(agent_row)
+
+    @app.post("/api/v1/agent/orders", status_code=201)
+    def agent_create_order(
+        body: AgentCreateOrderRequest,
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        quantity = body.quantity if body.quantity is not None else (body.qty if body.qty is not None else 1)
+        ext_id = (body.external_order_id or body.out_trade_no or "").strip()
+        remark = (body.remark or body.note or "").strip()
+        return agent_svc.create_order(
+            agent_row["agent_id"],
+            sku_key=body.sku_key,
+            quantity=quantity,
+            source="portal",
+            external_order_id=ext_id,
+            remark=remark,
+        )
+
+    @app.get("/api/v1/agent/orders")
+    def agent_list_orders(
+        sku_key: Optional[str] = None,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.list_orders(
+            agent_id=agent_row["agent_id"],
+            sku_key=sku_key,
+            status=status,
+            q=q,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.post("/api/v1/agent/orders/{agent_order_id}/refund-unused")
+    def agent_refund_order_unused(
+        agent_order_id: str,
+        body: Optional[AgentRefundUnusedRequest] = None,
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        req = body or AgentRefundUnusedRequest()
+        return agent_svc.refund_order_unused(
+            agent_order_id,
+            actor_type="agent",
+            agent_id=agent_row["agent_id"],
+            codes=req.codes,
+            note=req.note,
+        )
+
+    @app.get("/api/v1/agent/ledger")
+    def agent_list_ledger(
+        entry_type: Optional[str] = None,
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        return agent_svc.list_ledger(
+            agent_id=agent_row["agent_id"],
+            entry_type=entry_type,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.post("/api/v1/agent/sandbox/test-deliver")
+    def agent_sandbox_test_deliver(
+        body: AgentSandboxDeliverRequest,
+        agent_row: dict[str, Any] = Depends(require_agent),
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> dict[str, Any]:
+        quantity = body.quantity if body.quantity is not None else (body.qty if body.qty is not None else 1)
+        ext_id = (body.external_order_id or body.out_trade_no or "").strip()
+        return agent_svc.run_sandbox_test_deliver(
+            agent_row,
+            mode=body.mode,
+            sku_key=body.sku_key,
+            quantity=quantity,
+            external_order_id=ext_id,
+        )
+
+    # =========================================================================
+    # Partner Auto-Delivery OpenAPI (/api/v1/partner/*)
+    # =========================================================================
+
+    @app.get("/api/v1/partner/balance")
+    async def partner_balance(
+        request: Request,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> Any:
+        started = time.monotonic()
+        raw_body = await request.body()
+        params = _parse_partner_body(request, raw_body)
+        api_key = _extract_partner_api_key(request, params)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        agent_id = ""
+        try:
+            agent_row = agent_svc.authenticate_partner(
+                api_key=api_key,
+                method=request.method,
+                path=request.url.path,
+                raw_body=raw_body,
+                headers=dict(request.headers),
+                params=params,
+                client_ip=client_ip,
+            )
+            agent_id = agent_row["agent_id"]
+            payload = {
+                "agent_id": agent_id,
+                "username": agent_row["username"],
+                "display_name": agent_row["display_name"],
+                "tier": agent_row["tier"],
+                "status": agent_row["status"],
+                "balance_fen": int(agent_row["balance_fen"]),
+                "balance_yuan": round(int(agent_row["balance_fen"]) / 100.0, 2),
+                "total_recharged_fen": int(agent_row["total_recharged_fen"]),
+                "total_spent_fen": int(agent_row["total_spent_fen"]),
+                "total_refunded_fen": int(agent_row["total_refunded_fen"]),
+            }
+            agent_svc.record_api_log(
+                agent_id=agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                http_status=200,
+                ok=True,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return payload
+        except AgentServiceError as exc:
+            agent_svc.record_api_log(
+                agent_id=agent_id or exc.agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                http_status=exc.status_code,
+                ok=False,
+                error_code=exc.code,
+                error_message=exc.message,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return error(exc.code, exc.message, exc.status_code)
+
+    @app.get("/api/v1/partner/catalog")
+    async def partner_catalog(
+        request: Request,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> Any:
+        started = time.monotonic()
+        raw_body = await request.body()
+        params = _parse_partner_body(request, raw_body)
+        api_key = _extract_partner_api_key(request, params)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        agent_id = ""
+        try:
+            agent_row = agent_svc.authenticate_partner(
+                api_key=api_key,
+                method=request.method,
+                path=request.url.path,
+                raw_body=raw_body,
+                headers=dict(request.headers),
+                params=params,
+                client_ip=client_ip,
+            )
+            agent_id = agent_row["agent_id"]
+            payload = agent_svc.get_agent_catalog(agent_row)
+            agent_svc.record_api_log(
+                agent_id=agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                http_status=200,
+                ok=True,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return payload
+        except AgentServiceError as exc:
+            agent_svc.record_api_log(
+                agent_id=agent_id or exc.agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                http_status=exc.status_code,
+                ok=False,
+                error_code=exc.code,
+                error_message=exc.message,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return error(exc.code, exc.message, exc.status_code)
+
+    @app.post("/api/v1/partner/orders")
+    async def partner_create_order(
+        request: Request,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> Any:
+        started = time.monotonic()
+        raw_body = await request.body()
+        params = _parse_partner_body(request, raw_body)
+        api_key = _extract_partner_api_key(request, params)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        agent_id = ""
+        sku_key = str(params.get("sku_key") or params.get("productCode") or params.get("product_code") or "").strip()
+        external_order_id = str(params.get("external_order_id") or params.get("out_trade_no") or "").strip()
+        raw_source = str(params.get("source") or "").strip().lower()
+        source = "api_ldxp" if raw_source == "api_ldxp" else "api_generic"
+        qty_for_log = 0
+        try:
+            agent_row = agent_svc.authenticate_partner(
+                api_key=api_key,
+                method=request.method,
+                path=request.url.path,
+                raw_body=raw_body,
+                headers=dict(request.headers),
+                params=params,
+                client_ip=client_ip,
+            )
+            agent_id = agent_row["agent_id"]
+            if not sku_key:
+                raise AgentServiceError("SKU_REQUIRED", "请提供商品 sku_key", 400)
+            raw_qty = params.get("quantity") if params.get("quantity") not in (None, "") else params.get("qty")
+            quantity = _parse_int_field(raw_qty, 1)
+            qty_for_log = quantity
+            remark = str(params.get("remark") or params.get("note") or "").strip()
+            raw_dry = params.get("dry_run") if params.get("dry_run") is not None else params.get("dryRun")
+            dry_run = _parse_bool_flag(raw_dry, False)
+            result = agent_svc.create_order(
+                agent_id,
+                sku_key=sku_key,
+                quantity=quantity,
+                source=source,
+                external_order_id=external_order_id,
+                remark=remark,
+                dry_run=dry_run,
+            )
+            status_code = 200 if dry_run else 201
+            agent_svc.record_api_log(
+                agent_id=agent_id,
+                endpoint=request.url.path,
+                source=source,
+                external_order_id=external_order_id,
+                sku_key=sku_key,
+                quantity=quantity,
+                http_status=status_code,
+                ok=True,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return JSONResponse(status_code=status_code, content=result)
+        except AgentServiceError as exc:
+            agent_svc.record_api_log(
+                agent_id=agent_id or exc.agent_id,
+                endpoint=request.url.path,
+                source=source,
+                external_order_id=external_order_id,
+                sku_key=sku_key,
+                quantity=qty_for_log,
+                http_status=exc.status_code,
+                ok=False,
+                error_code=exc.code,
+                error_message=exc.message,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return error(exc.code, exc.message, exc.status_code)
+
+    @app.post("/api/v1/partner/adapters/agiso-custom")
+    async def partner_agiso_custom_deliver(
+        request: Request,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> Any:
+        started = time.monotonic()
+        raw_body = await request.body()
+        params = _parse_partner_body(request, raw_body)
+        api_key = _extract_partner_api_key(request, params)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        agent_id = ""
+        sku_key = str(
+            params.get("productCode")
+            or params.get("sku_key")
+            or params.get("goods_id")
+            or params.get("product_code")
+            or ""
+        ).strip()
+        external_order_id = str(
+            params.get("orderId")
+            or params.get("out_trade_no")
+            or params.get("tid")
+            or params.get("external_order_id")
+            or ""
+        ).strip()
+        qty_for_log = 0
+        try:
+            agent_row = agent_svc.authenticate_partner(
+                api_key=api_key,
+                method=request.method,
+                path=request.url.path,
+                raw_body=raw_body,
+                headers=dict(request.headers),
+                params=params,
+                client_ip=client_ip,
+            )
+            agent_id = agent_row["agent_id"]
+            if not sku_key:
+                raise AgentServiceError("SKU_REQUIRED", "请提供 productCode 或 sku_key", 400)
+            raw_qty = next(
+                (params[key] for key in ("num", "quantity", "count", "qty") if params.get(key) not in (None, "")),
+                1,
+            )
+            quantity = _parse_int_field(raw_qty, 1)
+            qty_for_log = quantity
+            remark = str(
+                params.get("buyerNick")
+                or params.get("buyer_nick")
+                or params.get("remark")
+                or params.get("note")
+                or ""
+            ).strip()
+            raw_dry = params.get("dryRun") if params.get("dryRun") is not None else params.get("dry_run")
+            dry_run = _parse_bool_flag(raw_dry, False)
+            order_result = agent_svc.create_order(
+                agent_id,
+                sku_key=sku_key,
+                quantity=quantity,
+                source="api_agiso",
+                external_order_id=external_order_id,
+                remark=remark,
+                dry_run=dry_run,
+            )
+            payload = agent_svc.build_agiso_custom_response(order_result)
+            agent_svc.record_api_log(
+                agent_id=agent_id,
+                endpoint=request.url.path,
+                source="api_agiso",
+                external_order_id=external_order_id,
+                sku_key=sku_key,
+                quantity=quantity,
+                http_status=200,
+                ok=True,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return JSONResponse(status_code=200, content=payload)
+        except AgentServiceError as exc:
+            agent_svc.record_api_log(
+                agent_id=agent_id or exc.agent_id,
+                endpoint=request.url.path,
+                source="api_agiso",
+                external_order_id=external_order_id,
+                sku_key=sku_key,
+                quantity=qty_for_log,
+                http_status=exc.status_code,
+                ok=False,
+                error_code=exc.code,
+                error_message=exc.message,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={
+                    "error_code": exc.code,
+                    "message": exc.message,
+                    "ok": False,
+                    "code": exc.status_code,
+                    "msg": exc.message,
+                },
+            )
+
+    @app.get("/api/v1/partner/orders/{order_no}")
+    async def partner_get_order(
+        order_no: str,
+        request: Request,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> Any:
+        started = time.monotonic()
+        raw_body = await request.body()
+        params = _parse_partner_body(request, raw_body)
+        api_key = _extract_partner_api_key(request, params)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        agent_id = ""
+        try:
+            agent_row = agent_svc.authenticate_partner(
+                api_key=api_key,
+                method=request.method,
+                path=request.url.path,
+                raw_body=raw_body,
+                headers=dict(request.headers),
+                params=params,
+                client_ip=client_ip,
+            )
+            agent_id = agent_row["agent_id"]
+            payload = agent_svc.get_partner_order(agent_id, order_no)
+            agent_svc.record_api_log(
+                agent_id=agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                external_order_id=order_no,
+                http_status=200,
+                ok=True,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return payload
+        except AgentServiceError as exc:
+            agent_svc.record_api_log(
+                agent_id=agent_id or exc.agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                external_order_id=order_no,
+                http_status=exc.status_code,
+                ok=False,
+                error_code=exc.code,
+                error_message=exc.message,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return error(exc.code, exc.message, exc.status_code)
+
+    @app.post("/api/v1/partner/orders/{order_no}/refund-unused")
+    async def partner_refund_order_unused(
+        order_no: str,
+        request: Request,
+        agent_svc: AgentService = Depends(get_agent_service),
+    ) -> Any:
+        started = time.monotonic()
+        raw_body = await request.body()
+        params = _parse_partner_body(request, raw_body)
+        api_key = _extract_partner_api_key(request, params)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_ips)
+        agent_id = ""
+        try:
+            agent_row = agent_svc.authenticate_partner(
+                api_key=api_key,
+                method=request.method,
+                path=request.url.path,
+                raw_body=raw_body,
+                headers=dict(request.headers),
+                params=params,
+                client_ip=client_ip,
+            )
+            agent_id = agent_row["agent_id"]
+            raw_codes = params.get("codes")
+            codes_list: Optional[list[str]] = None
+            if isinstance(raw_codes, list):
+                codes_list = [str(item).strip() for item in raw_codes if str(item).strip()]
+            elif isinstance(raw_codes, str) and raw_codes.strip():
+                codes_list = [part.strip() for part in raw_codes.split(",") if part.strip()]
+            note = str(params.get("note") or params.get("remark") or "").strip()
+            payload = agent_svc.refund_order_unused(
+                order_no,
+                actor_type="agent",
+                agent_id=agent_id,
+                codes=codes_list,
+                note=note,
+            )
+            agent_svc.record_api_log(
+                agent_id=agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                external_order_id=order_no,
+                http_status=200,
+                ok=True,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return payload
+        except AgentServiceError as exc:
+            agent_svc.record_api_log(
+                agent_id=agent_id or exc.agent_id,
+                endpoint=request.url.path,
+                source="api_generic",
+                external_order_id=order_no,
+                http_status=exc.status_code,
+                ok=False,
+                error_code=exc.code,
+                error_message=exc.message,
+                client_ip=client_ip,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return error(exc.code, exc.message, exc.status_code)
+
     async def api_fallback(request: Request, path: str = "") -> Response:
         allowed_methods: set[str] = set()
         for route in app.routes:
@@ -1675,4 +2474,114 @@ def _is_private_path(path: str, storage_dir: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _is_trusted_proxy_peer(peer: str, trusted_proxy_ips: str) -> bool:
+    clean_peer = (peer or "").strip()
+    if not clean_peer:
+        return False
+    tokens = [part.strip() for part in re.split(r"[\s,;]+", trusted_proxy_ips or "") if part.strip()]
+    if not tokens:
+        return False
+    peer_addr: Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]
+    try:
+        peer_addr = ipaddress.ip_address(clean_peer)
+    except ValueError:
+        peer_addr = None
+    for token in tokens:
+        if token == clean_peer:
+            return True
+        if peer_addr is None:
+            continue
+        try:
+            if "/" in token:
+                if peer_addr in ipaddress.ip_network(token, strict=False):
+                    return True
+            elif peer_addr == ipaddress.ip_address(token):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _extract_client_ip(request: Request, trusted_proxy_ips: str = "127.0.0.1,::1") -> str:
+    peer_ip = (request.client.host if request.client else "").strip()
+    if not _is_trusted_proxy_peer(peer_ip, trusted_proxy_ips):
+        return peer_ip
+    forwarded = (request.headers.get("x-forwarded-for") or "").strip()
+    if forwarded:
+        hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+        for hop in reversed(hops):
+            try:
+                ip_obj = ipaddress.ip_address(hop)
+            except ValueError:
+                continue
+            ip_str = str(ip_obj)
+            if not _is_trusted_proxy_peer(ip_str, trusted_proxy_ips):
+                return ip_str
+    return peer_ip
+
+
+def _parse_partner_body(request: Request, raw_body: bytes) -> dict[str, Any]:
+    params: dict[str, Any] = {key: value for key, value in request.query_params.items()}
+    if not raw_body:
+        return params
+    content_type = (request.headers.get("content-type") or "").lower()
+    text = raw_body.decode("utf-8", errors="replace").strip()
+    if not text:
+        return params
+    if "application/x-www-form-urlencoded" in content_type:
+        for key, value in parse_qsl(text, keep_blank_values=True):
+            params[key] = value
+        return params
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            params.update(parsed)
+            return params
+    except json.JSONDecodeError:
+        pass
+    if "=" in text:
+        for key, value in parse_qsl(text, keep_blank_values=True):
+            params[key] = value
+    return params
+
+
+def _extract_partner_api_key(request: Request, params: dict[str, Any]) -> str:
+    header_key = (request.headers.get("x-api-key") or "").strip()
+    if header_key:
+        return header_key
+    auth = (request.headers.get("authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    for candidate in ("api_key", "app_key", "apiKey", "appKey"):
+        value = params.get(candidate)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return ""
+
+
+def _parse_bool_flag(raw: Any, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    if isinstance(raw, str):
+        cleaned = raw.strip().lower()
+        if cleaned in {"1", "true", "yes", "on"}:
+            return True
+        if cleaned in {"0", "false", "no", "off", ""}:
+            return False
+    return default
+
+
+def _parse_int_field(raw: Any, default: int = 1) -> int:
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise AgentServiceError("INVALID_QUANTITY", "数量参数必须为整数", 400) from exc
 
