@@ -50,10 +50,6 @@ export function isSlotSku(
   return flow === "google_ultra_slot" || flow === "generic_slot";
 }
 
-export function isChatGptSku(skuKey: SkuKey | string | null | undefined): boolean {
-  return skuKey === "gpt_plus_apple" || skuKey === "gpt_plus_ggpay" || skuKey === "gpt_pro_100";
-}
-
 export function isGmailSku(skuKey: SkuKey | string | null | undefined): boolean {
   return typeof skuKey === "string" && skuKey.startsWith("gmail_");
 }

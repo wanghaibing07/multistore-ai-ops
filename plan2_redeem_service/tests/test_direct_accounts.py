@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,11 +14,15 @@ from backend.agiso import (
     CAPCUT_DIRECT_DELIVERY_GUIDE,
     CLAUDE_API_VIP2_DELIVERY_GUIDE,
     CLAUDE_API_VIP3_DELIVERY_GUIDE,
+    CODEX_API_DELIVERY_GUIDE,
     DIRECT_ACCOUNT_DELIVERY_GUIDE,
     EXCLUSIVE_DELIVERY_GUIDE,
     GMAIL_DIRECT_DELIVERY_GUIDE,
     GPT_BUSINESS_SLOT_DELIVERY_GUIDE,
+    GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE,
     GPT_DIRECT_DELIVERY_GUIDE,
+    GPT_PLUS_DIRECT_DELIVERY_GUIDE,
+    GPT_PRO_DIRECT_DELIVERY_GUIDE,
     PLAN2_CODE_RE,
     SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE,
     VIBI_ELEVENLABS_DELIVERY_GUIDE,
@@ -34,9 +39,9 @@ from backend.service import SKUS
 ADMIN = {"Authorization": "Bearer test-admin"}
 
 NEW_SKUS_EXPECTED = {
-    "gpt_plus_apple": ("GPTA", "6ac74ac2247ad165e50456de", "G92514493", 6.50),
-    "gpt_plus_ggpay": ("GPTG", "6ae0c5f5c0080f9e151d5c21", "G81569337", 6.00),
-    "gpt_pro_100": ("GPTP", "6ae9c726ed6738dee170886e", "G43648209", 72.00),
+    "gpt_plus_apple": ("GPTA", "6ac74ac2247ad165e50456de", "G92514493", 7.00),
+    "gpt_plus_ggpay": ("GPTG", "6ae0c5f5c0080f9e151d5c21", "G81569337", 6.50),
+    "gpt_pro_100": ("GPTP", "6ae9c726ed6738dee170886e", "G43648209", 74.00),
     "gmail_ytb_trial": ("GMLY", "6b105c82466cf27600359526", "G73725925", 1.20),
     "gmail_new_recovery": ("GMLR", "6b105c82466cf27600359526", "G89861239", 1.20),
     "gmail_multi_trial": ("GMLM", "6b05b9119363e03673ecb940", "G77693778", 1.60),
@@ -89,7 +94,7 @@ def test_instant_gpt_plus_and_gmail_direct_delivery(components):
         creds = {item["label"]: item["value"] for item in gpt_body["delivery"]["credentials"]}
         assert creds["账号邮箱"] == "gpt-plus-demo@example.com"
         assert creds["登录密码"] == "DryRunPassword!123"
-        assert creds["2FA 密钥 / 附加信息"] == "JBSWY3DPEHPK3PXP"
+        assert creds["2FA 密钥"] == "JBSWY3DPEHPK3PXP"
         assert gpt_body["delivery"]["account_text"] == "gpt-plus-demo@example.com"
         assert gpt_body["delivery"]["raw_lines"] == ["gpt-plus-demo@example.com|DryRunPassword!123|JBSWY3DPEHPK3PXP"]
 
@@ -131,7 +136,7 @@ def test_gpt_pro_100_async_waiting_and_poll_completion(components):
         assert body["status"] == "waiting_fulfillment"
         assert body["delivery"] is None
         assert body["warranty"] is None
-        assert "24 小时内人工配号" in body["fulfillment"]["eta_text"]
+        assert "24 小时内人工现配" in body["fulfillment"]["eta_text"]
 
         order_code = app.state.ledger.get_code(code)["upstream_order_code"]
         canboso.orders[order_code]["status"] = "processing"
@@ -157,7 +162,7 @@ def test_gpt_pro_100_async_waiting_and_poll_completion(components):
         assert creds == {
             "账号邮箱": "pro-buyer@example.com",
             "登录密码": "ProSecret!99",
-            "2FA 密钥 / 附加信息": "PRO2FAKEY88",
+            "2FA 密钥": "PRO2FAKEY88",
         }
 
         with closing(app.state.ledger.connect()) as conn:
@@ -200,7 +205,7 @@ def test_direct_account_empty_delivery_goes_manual_review_and_recovers_on_poll(c
         creds = {item["label"]: item["value"] for item in polled_body["delivery"]["credentials"]}
         assert creds["账号邮箱"] == "recovered@example.com"
         assert creds["登录密码"] == "Pass!23"
-        assert creds["2FA 密钥 / 附加信息"] == "TOTPKEY9"
+        assert creds["2FA 密钥"] == "TOTPKEY9"
 
 
 def test_safe_delivery_formats_and_ultra_exclusive_redaction_preserved(components):
@@ -223,7 +228,7 @@ def test_safe_delivery_formats_and_ultra_exclusive_redaction_preserved(component
     assert {c["label"]: c["value"] for c in pipe_gpt["credentials"]} == {
         "账号邮箱": "gpt@example.com",
         "登录密码": "MyPass!1",
-        "2FA 密钥 / 附加信息": "SECRET2FA",
+        "2FA 密钥": "SECRET2FA",
     }
 
     dash_gmail = svc._safe_delivery(
@@ -393,7 +398,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 23
+        assert len(by_key) == 29
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
@@ -503,14 +508,14 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         assert CAPCUT_DIRECT_DELIVERY_GUIDE in mixed
 
 
-def test_all_23_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
+def test_all_29_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 23
+    assert len(SKUS) == 29
     assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 23
+    assert len(set(prefixes)) == 29
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -876,3 +881,232 @@ def test_gmail_credential_parsing_tab_space_2fa_and_plain_pipe(components):
     assert svc._looks_like_totp_secret("AbCdEfGh2345JkLm") is False
     assert svc._looks_like_totp_secret("capcutpropersonal") is False
     assert svc._looks_like_totp_secret("four word test code") is False
+
+
+def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
+    app, _, canboso, _, _ = components
+    canboso.balance = 500.0
+
+    new_six_expected = {
+        "gpt_business_slot_renewable": ("GPTR", "slot", "generic_slot", "slot_invite", "6b1d8b03160111bfb6917e0c", 17.05, 20.00, "gpt_business_slot_renewable"),
+        "codex_api_10m": ("CX10", "account", "direct_account", "api_relay", "6b1704f03c147a05e8e93f7c", 1.71, 2.20, "codex_api"),
+        "codex_api_50m": ("CX50", "account", "direct_account", "api_relay", "6b17054e3c147a05e8e95a20", 3.22, 4.00, "codex_api"),
+        "codex_api_100m": ("CX1H", "account", "direct_account", "api_relay", "6b1705763c147a05e8e96639", 5.12, 6.20, "codex_api"),
+        "codex_api_200m": ("CX2H", "account", "direct_account", "api_relay", "6b1705f63c147a05e8e98764", 9.66, 11.50, "codex_api"),
+        "codex_api_500m": ("CX5H", "account", "direct_account", "api_relay", "6b17066e3c147a05e8e99f05", 16.25, 19.00, "codex_api"),
+    }
+
+    with TestClient(app) as client:
+        overview = client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert overview.status_code == 200
+        by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
+        assert len(by_key) == 29
+
+        assert by_key["gpt_plus_ggpay"]["max_cost_usd"] == 6.50
+        assert by_key["gpt_plus_ggpay"]["goods_no"] == "G81569337"
+        assert by_key["gpt_plus_apple"]["max_cost_usd"] == 7.00
+        assert by_key["gpt_plus_apple"]["goods_no"] == "G92514493"
+        assert by_key["gpt_pro_100"]["max_cost_usd"] == 74.00
+        assert by_key["gpt_pro_100"]["goods_no"] == "G43648209"
+        assert "10x升级版" in by_key["gpt_pro_100"]["title"]
+        assert by_key["gpt_business_slot_1m"]["max_cost_usd"] == 13.50
+        assert by_key["gpt_business_slot_1m"]["goods_no"] == "G53821208"
+
+        for sku_key, (prefix, ptype, flow, dformat, prod_id, ref_usd, max_usd, guide_key) in new_six_expected.items():
+            meta = SKUS[sku_key]
+            assert meta["code_prefix"] == prefix
+            assert meta["product_type"] == ptype
+            assert meta["fulfillment_flow"] == flow
+            assert meta["delivery_format"] == dformat
+            assert meta["product_id"] == prod_id
+            assert meta["reference_price_usd"] == ref_usd
+            assert meta["max_cost_usd"] == max_usd
+            assert meta["agiso_guide_key"] == guide_key
+            assert by_key[sku_key]["max_cost_usd"] == max_usd
+            assert by_key[sku_key]["canboso_product_id"] == prod_id
+            code = _issue(client, sku_key)
+            assert code.startswith(f"{prefix}-")
+            assert PLAN2_CODE_RE.fullmatch(code) is not None
+
+        for sku_key, tier in (
+            ("codex_api_10m", "10M"),
+            ("codex_api_50m", "50M"),
+            ("codex_api_100m", "100M"),
+            ("codex_api_200m", "200M"),
+            ("codex_api_500m", "500M"),
+        ):
+            code = _issue(client, sku_key)
+            resp = client.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["status"] == "completed"
+            assert body["delivery_format"] == "api_relay"
+            creds = {item["label"]: item["value"] for item in body["delivery"]["credentials"]}
+            assert creds["接口/兑换地址"] == "https://redeem.teamsoclo.site/"
+            assert creds["API Key / 兑换码"] == f"CDK-CODEX-{tier}-DRYRUN"
+
+    assert resolve_agiso_guide_key(agiso_guide_key="gpt_direct") == "gpt_plus_direct"
+    assert GPT_DIRECT_DELIVERY_GUIDE == GPT_PLUS_DIRECT_DELIVERY_GUIDE
+    assert resolve_agiso_guide_key("gpt_plus_apple") == "gpt_plus_direct"
+    assert resolve_agiso_guide_key("gpt_plus_ggpay") == "gpt_plus_direct"
+    assert resolve_agiso_guide_key("gpt_pro_100") == "gpt_pro_direct"
+    assert resolve_agiso_guide_key("gpt_business_slot_1m") == "gpt_business_slot"
+    assert resolve_agiso_guide_key("gpt_business_slot_renewable") == "gpt_business_slot_renewable"
+    assert resolve_agiso_guide_key("codex_api_10m") == "codex_api"
+
+    guide_checks = [
+        ("gpt_plus_ggpay", "GPTG-1111-2222", GPT_PLUS_DIRECT_DELIVERY_GUIDE, ("Continue with password", "2FA", "Cancel Subscription", "30天全保")),
+        ("gpt_pro_100", "GPTP-1111-2222", GPT_PRO_DIRECT_DELIVERY_GUIDE, ("10x", "24 小时内人工现配", "7 天双保", "Ultrafast")),
+        ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("合并个人空间", "API Credits", "30 天全保")),
+        ("gpt_business_slot_renewable", "GPTR-1111-2222", GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE, ("按月续费", "合并个人空间", "30 天全保")),
+        ("codex_api_100m", "CX1H-1111-2222", CODEX_API_DELIVERY_GUIDE, ("redeem.teamsoclo.site", "gpt.teamsoclo.site/v1", "gpt.teamsoclo.site/check", "docs.teamsoclo.site")),
+    ]
+    for sku_key, code, expected_guide, must_include in guide_checks:
+        sku = SKUS[sku_key]
+        msg = format_delivery_message(sku["title"], sku["product_type"], code, f"https://xiaomaoai.me/r/{code}", sku_key=sku_key)
+        assert expected_guide in msg
+        for token in must_include:
+            assert token in msg, f"{sku_key} missing {token}"
+
+    mixed = format_trade_delivery_message(
+        [
+            {"sku_key": "gpt_pro_100", "code": "GPTP-1111-2222"},
+            {"sku_key": "gpt_business_slot_renewable", "code": "GPTR-3333-4444"},
+            {"sku_key": "codex_api_500m", "code": "CX5H-5555-6666"},
+        ],
+        SKUS,
+        "https://xiaomaoai.me",
+    )
+    assert "【ChatGPT Pro 100（10x升级版）·交付与使用须知】" in mixed
+    assert "【ChatGPT Business 旗舰可续费席位·提货与使用须知】" in mixed
+    assert "【Codex API (VIP2)·兑换与使用须知】" in mixed
+
+    global_banned = ("iOS直充", "GGPay直充", "5x", "24 小时内发现填错邮箱", "防呆", "防扯皮", "违者不保", "后果自负", "Canboso")
+    for sku_key, meta in SKUS.items():
+        combined = f"{meta['title']} {meta.get('eta_text', '')}"
+        for bad in global_banned:
+            assert bad not in combined, f"SKU {sku_key} leaked {bad}"
+    for guide_key, tpl in AGISO_GUIDE_TEMPLATES.items():
+        combined = f"{tpl['link_label']} {tpl['section_title']} {tpl['guide']}"
+        for bad in global_banned:
+            assert bad not in combined, f"agiso guide {guide_key} leaked {bad}"
+
+    gpt_codex_banned = ("VPN", "翻墙", "梯子", "节点", "海外网络", "接码", "银行卡", "永久", "不过期", "严禁", "上游", "越南")
+    for guide_key in ("gpt_plus_direct", "gpt_pro_direct", "gpt_business_slot", "gpt_business_slot_renewable", "codex_api"):
+        tpl = AGISO_GUIDE_TEMPLATES[guide_key]
+        combined = f"{tpl['link_label']} {tpl['section_title']} {tpl['guide']}"
+        for bad in gpt_codex_banned:
+            assert bad not in combined, f"GPT/Codex guide {guide_key} leaked {bad}"
+
+
+def test_generic_slot_instant_completed_vs_processing_and_email_confirm(components):
+    app, _, canboso, _, _ = components
+    canboso.balance = 500.0
+
+    with TestClient(app) as client:
+        # 1) Mismatched confirmation email is rejected before purchasing
+        code_mismatch = _issue(client, "gpt_business_slot_1m")
+        mismatch_resp = client.post(
+            f"/api/v1/public/codes/{code_mismatch}/redeem",
+            json={
+                "buyer_email": "buyer@example.com",
+                "buyer_email_confirm": "typo@example.com",
+                "preflight_confirmed": True,
+            },
+        )
+        assert mismatch_resp.status_code == 422
+        assert mismatch_resp.json()["error_code"] == "EMAIL_MISMATCH"
+
+        # 2) Default processing/paid response stays waiting_fulfillment
+        code_wait = _issue(client, "gpt_business_slot_renewable")
+        wait_resp = client.post(
+            f"/api/v1/public/codes/{code_wait}/redeem",
+            json={
+                "buyer_email": "renew@example.com",
+                "buyer_email_confirm": "RENEW@example.com",
+                "preflight_confirmed": True,
+            },
+        )
+        assert wait_resp.status_code == 200, wait_resp.text
+        wait_body = wait_resp.json()
+        assert wait_body["status"] == "waiting_fulfillment"
+        assert wait_body["fulfillment"]["completed_at"] is None
+        with closing(app.state.ledger.connect()) as conn:
+            wait_reasons = [
+                r["reason"]
+                for r in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code_wait,)).fetchall()
+            ]
+        assert "shared_order_accepted" in wait_reasons
+
+        # 3) Upstream instant completed (with receipt) completes immediately and keeps non-2FA label
+        original_purchase = canboso.purchase
+
+        def instant_completed_purchase(key, payload):
+            resp = original_purchase(key, payload)
+            if payload["product_id"] == "6b170a063c147a05e8ea8096":
+                resp["order"]["status"] = "completed"
+                resp["order"]["deliveredAt"] = now_iso()
+                resp["delivery"] = {"otherInfo": "Workspace invite dispatched"}
+                canboso.orders[resp["order"]["orderCode"]]["status"] = "completed"
+            elif payload["product_id"] == "6b1d8b03160111bfb6917e0c":
+                resp["order"]["status"] = "paid"
+                resp["order"]["fulfillmentStatus"] = "delivered"
+                canboso.orders[resp["order"]["orderCode"]]["status"] = "delivered"
+            return resp
+
+        canboso.purchase = instant_completed_purchase
+
+        code_instant = _issue(client, "gpt_business_slot_1m")
+        instant_resp = client.post(
+            f"/api/v1/public/codes/{code_instant}/redeem",
+            json={
+                "buyer_email": "auto@example.com",
+                "buyer_email_confirm": "auto@example.com",
+                "preflight_confirmed": True,
+            },
+        )
+        assert instant_resp.status_code == 200, instant_resp.text
+        instant_body = instant_resp.json()
+        assert instant_body["status"] == "completed"
+        assert instant_body["fulfillment"]["completed_at"] is not None
+        assert instant_body["delivery"] is None
+        stored_delivery = json.loads(app.state.ledger.get_code(code_instant)["delivery_json"])
+        stored_creds = {item["label"]: item["value"] for item in stored_delivery["credentials"]}
+        assert stored_creds == {"附加信息": "Workspace invite dispatched"}
+        with closing(app.state.ledger.connect()) as conn:
+            instant_reasons = [
+                r["reason"]
+                for r in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code_instant,)).fetchall()
+            ]
+        assert "shared_fulfillment_completed" in instant_reasons
+
+        # 4) Upstream instant fulfillmentStatus=delivered (no delivery payload) also completes immediately
+        code_delivered = _issue(client, "gpt_business_slot_renewable")
+        delivered_resp = client.post(
+            f"/api/v1/public/codes/{code_delivered}/redeem",
+            json={
+                "buyer_email": "auto-renew@example.com",
+                "buyer_email_confirm": "auto-renew@example.com",
+                "preflight_confirmed": True,
+            },
+        )
+        assert delivered_resp.status_code == 200, delivered_resp.text
+        delivered_body = delivered_resp.json()
+        assert delivered_body["status"] == "completed"
+        assert delivered_body["fulfillment"]["completed_at"] is not None
+        assert delivered_body["delivery"] is None
+
+        # 5) Async slot order transitioning via fulfillmentStatus=delivered during poll() preserves delivery_json
+        async_order_code = app.state.ledger.get_code(code_wait)["upstream_order_code"]
+        canboso.orders[async_order_code].update({
+            "status": "processing",
+            "fulfillmentStatus": "delivered",
+            "delivery": {"otherInfo": "Async invite dispatched"},
+        })
+        polled_resp = client.post(f"/api/v1/admin/codes/{code_wait}/poll", headers=ADMIN)
+        assert polled_resp.status_code == 200, polled_resp.text
+        polled_row = polled_resp.json()
+        assert polled_row["status"] == "completed"
+        assert polled_row["completed_at"] is not None
+        polled_stored = json.loads(app.state.ledger.get_code(code_wait)["delivery_json"])
+        assert {item["label"]: item["value"] for item in polled_stored["credentials"]} == {"附加信息": "Async invite dispatched"}

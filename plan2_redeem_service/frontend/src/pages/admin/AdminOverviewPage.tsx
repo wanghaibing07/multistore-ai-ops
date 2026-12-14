@@ -264,6 +264,18 @@ export function AdminOverviewPage({
             sku.current_price_usd !== null && sku.max_cost_usd > 0
               ? Math.min(100, Math.round((sku.current_price_usd / sku.max_cost_usd) * 100))
               : 0;
+          const isNearPriceCap = Boolean(
+            !sku.price_exceeded &&
+              sku.current_price_usd !== null &&
+              sku.max_cost_usd > 0 &&
+              sku.current_price_usd >= sku.max_cost_usd * 0.85
+          );
+          const isLowStock = Boolean(
+            sku.is_available &&
+              sku.available !== null &&
+              sku.available > 0 &&
+              sku.available <= 10
+          );
           const deliveryModeTitle = getAdminSkuMeta(
             sku.sku_key,
             sku.product_type,
@@ -284,17 +296,25 @@ export function AdminOverviewPage({
                     {deliveryModeTitle}
                   </h2>
                 </div>
-                <span
-                  className={`badge ${
-                    sku.price_exceeded
-                      ? "badge-danger"
-                      : !sku.is_available
-                      ? "badge-warning"
-                      : "badge-success"
-                  }`}
-                >
-                  {sku.price_exceeded ? "超价自动停单" : !sku.is_available ? "上游没货" : "正常可买"}
-                </span>
+                <div className="ops-status-badges">
+                  <span
+                    className={`badge ${
+                      sku.price_exceeded
+                        ? "badge-danger"
+                        : !sku.is_available
+                        ? "badge-warning"
+                        : "badge-success"
+                    }`}
+                  >
+                    {sku.price_exceeded ? "超价自动停单" : !sku.is_available ? "上游没货" : "正常可买"}
+                  </span>
+                  {isNearPriceCap ? (
+                    <span className="badge badge-warning">接近熔断</span>
+                  ) : null}
+                  {isLowStock ? (
+                    <span className="badge badge-warning">低库存</span>
+                  ) : null}
+                </div>
               </div>
 
               <div className="ops-price-row">
@@ -314,7 +334,9 @@ export function AdminOverviewPage({
 
               <div className="price-bar-track" aria-hidden="true">
                 <div
-                  className={`price-bar-fill ${sku.price_exceeded ? "is-danger" : ""}`}
+                  className={`price-bar-fill ${
+                    sku.price_exceeded ? "is-danger" : isNearPriceCap ? "is-warning" : ""
+                  }`}
                   style={{ width: `${ratio}%` }}
                 />
               </div>
@@ -322,7 +344,7 @@ export function AdminOverviewPage({
               <div className="ops-meta-list">
                 <div className="ops-meta-row">
                   <span className="ops-meta-key">上游库存</span>
-                  <span className="mono tabular ops-meta-val">
+                  <span className={`mono tabular ops-meta-val ${isLowStock ? "is-warning" : ""}`}>
                     {sku.available === null ? "充足（不限量）" : `${sku.available} 件`}
                   </span>
                 </div>

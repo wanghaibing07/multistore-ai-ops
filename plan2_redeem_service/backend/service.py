@@ -228,46 +228,46 @@ SKUS = {
         "agiso_guide_key": "ultra_exclusive",
     },
     "gpt_plus_apple": {
-        "title": "ChatGPT Plus 成品号（iOS直充·30天双保）",
+        "title": "ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保）",
         "code_prefix": "GPTA",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
         "product_id": "6ac74ac2247ad165e50456de",
-        "reference_price_usd": 5.32,
-        "max_cost_usd": 6.50,
+        "reference_price_usd": 5.75,
+        "max_cost_usd": 7.00,
         "goods_no": "G92514493",
-        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "eta_text": "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）",
         "retention_upgrade_eligible": False,
-        "agiso_guide_key": "gpt_direct",
+        "agiso_guide_key": "gpt_plus_direct",
     },
     "gpt_plus_ggpay": {
-        "title": "ChatGPT Plus 成品号（GGPay直充·30天双保）",
+        "title": "ChatGPT Plus 独享成品号（VIP标准版·30天全保）",
         "code_prefix": "GPTG",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
         "product_id": "6ae0c5f5c0080f9e151d5c21",
-        "reference_price_usd": 4.94,
-        "max_cost_usd": 6.00,
+        "reference_price_usd": 5.32,
+        "max_cost_usd": 6.50,
         "goods_no": "G81569337",
-        "eta_text": "现货秒发，一般数秒内自动显示账号密码",
+        "eta_text": "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）",
         "retention_upgrade_eligible": False,
-        "agiso_guide_key": "gpt_direct",
+        "agiso_guide_key": "gpt_plus_direct",
     },
     "gpt_pro_100": {
-        "title": "ChatGPT Pro 100 成品号（24h配号·7天双保）",
+        "title": "ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保）",
         "code_prefix": "GPTP",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
         "product_id": "6ae9c726ed6738dee170886e",
         "reference_price_usd": 65.11,
-        "max_cost_usd": 72.00,
+        "max_cost_usd": 74.00,
         "goods_no": "G43648209",
-        "eta_text": "下单后 24 小时内人工配号交付，请收藏本页随时查看进度",
+        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密",
         "retention_upgrade_eligible": False,
-        "agiso_guide_key": "gpt_direct",
+        "agiso_guide_key": "gpt_pro_direct",
     },
     "gmail_ytb_trial": {
         "title": "Gmail 稳定号（含YTB试用·24h首登保）",
@@ -353,7 +353,7 @@ SKUS = {
         "agiso_guide_key": "canva_invite",
     },
     "gpt_business_slot_1m": {
-        "title": "ChatGPT Business 独享席位（1个月全保·自己邮箱）",
+        "title": "ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保）",
         "code_prefix": "GPTB",
         "product_type": "slot",
         "fulfillment_flow": "generic_slot",
@@ -361,9 +361,23 @@ SKUS = {
         "product_id": "6b170a063c147a05e8ea8096",
         "reference_price_usd": 11.37,
         "max_cost_usd": 13.50,
-        "eta_text": "提交后排队发邀请到您的邮箱，最晚 24 小时内开通独享 Workspace",
+        "goods_no": "G53821208",
+        "eta_text": "提交邮箱后系统自动发起官方邀请，通常数分钟内送达、最晚 24 小时；请核对邮箱无误后再提交",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_business_slot",
+    },
+    "gpt_business_slot_renewable": {
+        "title": "ChatGPT Business 旗舰可续费席位（自己邮箱·可延月·30天全保）",
+        "code_prefix": "GPTR",
+        "product_type": "slot",
+        "fulfillment_flow": "generic_slot",
+        "delivery_format": "slot_invite",
+        "product_id": "6b1d8b03160111bfb6917e0c",
+        "reference_price_usd": 17.05,
+        "max_cost_usd": 20.00,
+        "eta_text": "提交邮箱后排队开通官方可续费席位，最晚 24 小时内发邀请邮件；到期前可联系客服续费保留工作区",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_business_slot_renewable",
     },
     "adobe_cc_account_1m": {
         "title": "Adobe Creative Cloud 全套成品号（1个月全保·100GB）",
@@ -442,6 +456,71 @@ SKUS = {
         "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "claude_api_vip3",
+    },
+    "codex_api_10m": {
+        "title": "Codex API 10M 开发者额度（30天全保·VIP2秒发）",
+        "code_prefix": "CX10",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6b1704f03c147a05e8e93f7c",
+        "reference_price_usd": 1.71,
+        "max_cost_usd": 2.20,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "codex_api",
+    },
+    "codex_api_50m": {
+        "title": "Codex API 50M 开发者额度（30天全保·VIP2秒发）",
+        "code_prefix": "CX50",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6b17054e3c147a05e8e95a20",
+        "reference_price_usd": 3.22,
+        "max_cost_usd": 4.00,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "codex_api",
+    },
+    "codex_api_100m": {
+        "title": "Codex API 100M 高阶额度（30天全保·VIP2秒发）",
+        "code_prefix": "CX1H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6b1705763c147a05e8e96639",
+        "reference_price_usd": 5.12,
+        "max_cost_usd": 6.20,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "codex_api",
+    },
+    "codex_api_200m": {
+        "title": "Codex API 200M 重度开发额度（30天全保·VIP2秒发）",
+        "code_prefix": "CX2H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6b1705f63c147a05e8e98764",
+        "reference_price_usd": 9.66,
+        "max_cost_usd": 11.50,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "codex_api",
+    },
+    "codex_api_500m": {
+        "title": "Codex API 500M 旗舰开发额度（30天全保·VIP2秒发）",
+        "code_prefix": "CX5H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "api_relay",
+        "product_id": "6b17066e3c147a05e8e99f05",
+        "reference_price_usd": 16.25,
+        "max_cost_usd": 19.00,
+        "eta_text": "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "codex_api",
     },
     "elevenlabs_131k": {
         "title": "ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期）",
@@ -2513,8 +2592,32 @@ class Service:
                     updates.update({"last_error_code": None, "last_error_message": None})
                     target, reason = "waiting_fulfillment", "direct_account_order_accepted"
         else:
-            updates.update({"last_error_code": None, "last_error_message": None})
-            target, reason = "waiting_fulfillment", "shared_order_accepted"
+            fulfillment_status = str(order.get("fulfillmentStatus") or "").strip().lower()
+            if (
+                status in {"completed", "delivered"}
+                or fulfillment_status in {"completed", "delivered"}
+                or order.get("deliveredAt")
+            ):
+                raw_slot_delivery = self._extract_order_delivery(result) or self._extract_order_delivery(order)
+                parsed_slot_delivery = (
+                    self._safe_delivery(raw_slot_delivery, sku_key=sku["sku_key"])
+                    if raw_slot_delivery
+                    else None
+                )
+                updates.update({
+                    "completed_at": now_iso(),
+                    "delivery_json": (
+                        json.dumps(parsed_slot_delivery, ensure_ascii=False)
+                        if self._has_delivery_credentials(parsed_slot_delivery)
+                        else None
+                    ),
+                    "last_error_code": None,
+                    "last_error_message": None,
+                })
+                target, reason = "completed", "shared_fulfillment_completed"
+            else:
+                updates.update({"last_error_code": None, "last_error_message": None})
+                target, reason = "waiting_fulfillment", "shared_order_accepted"
         if not self.ledger.transition(code, target, reason, updates, ("purchasing",)):
             logger.error("Canboso accepted purchase but order could not be recorded")
         elif target == "needs_manual_review" and reason in {"direct_account_empty_delivery", "exclusive_account_empty_delivery"}:
@@ -2905,7 +3008,13 @@ class Service:
             else None
         )
         has_fresh_direct_credentials = self._has_delivery_credentials(fresh_direct_delivery)
-        if status in {"completed", "delivered"} or item.get("deliveredAt") or has_fresh_direct_credentials:
+        fulfillment_status = str(item.get("fulfillmentStatus") or "").strip().lower()
+        if (
+            status in {"completed", "delivered"}
+            or fulfillment_status in {"completed", "delivered"}
+            or item.get("deliveredAt")
+            or has_fresh_direct_credentials
+        ):
             if sku and sku["product_type"] == "account":
                 if is_exclusive_admin_sku(row["sku_key"]):
                     is_direct_exclusive = self._is_direct_exclusive_payload(row.get("request_payload_json"))
@@ -3021,9 +3130,20 @@ class Service:
                         if not is_manual_poll:
                             self.alert(code, "UPSTREAM_ERROR")
             else:
+                raw_slot_delivery = self._extract_order_delivery(item)
+                parsed_slot_delivery = (
+                    self._safe_delivery(raw_slot_delivery, sku_key=row["sku_key"])
+                    if raw_slot_delivery
+                    else None
+                )
+                next_slot_delivery_json = (
+                    json.dumps(parsed_slot_delivery, ensure_ascii=False)
+                    if self._has_delivery_credentials(parsed_slot_delivery)
+                    else row.get("delivery_json")
+                )
                 updates.update({
-                    "completed_at": now_iso(),
-                    "delivery_json": None,
+                    "completed_at": row.get("completed_at") or now_iso(),
+                    "delivery_json": next_slot_delivery_json,
                     "last_error_code": None,
                     "last_error_message": None,
                 })
@@ -4176,7 +4296,7 @@ class Service:
                 creds.append({"label": f"{prefix}辅助邮箱", "value": extra})
                 has_recovery = True
             elif is_gpt and not has_two_factor:
-                creds.append({"label": f"{prefix}2FA 密钥 / 附加信息", "value": extra})
+                creds.append({"label": f"{prefix}2FA 密钥", "value": extra})
                 has_two_factor = True
             elif not is_gpt and not has_two_factor and cls._looks_like_totp_secret(extra):
                 creds.append({"label": f"{prefix}2FA 密钥", "value": extra})
@@ -4210,8 +4330,8 @@ class Service:
                 "raw_lines": [email] if email else [],
                 "delivered_at": now_iso(),
             }
-        is_gpt = sku_key.startswith("gpt_")
-        other_label = "2FA 密钥 / 附加信息" if is_gpt else "附加信息"
+        is_gpt = sku_key.startswith("gpt_") and delivery_format == "email_pass"
+        other_label = "2FA 密钥" if is_gpt else "附加信息"
         accounts = raw.get("accounts") or []
         if not isinstance(accounts, list):
             accounts = [accounts]
@@ -4686,7 +4806,7 @@ class Service:
         elif sku_meta.get("eta_text"):
             eta_text = str(sku_meta["eta_text"])
         elif row["sku_key"] == "gpt_pro_100":
-            eta_text = "下单后 24 小时内人工配号交付，请收藏本页随时查看进度"
+            eta_text = "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密"
         else:
             eta_text = "现货秒发，一般数秒内自动显示账号密码"
         return {

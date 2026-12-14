@@ -33,12 +33,18 @@ ACTIVE_CODE_PREFIXES = frozenset(
         "U20F",
         "CNVA",
         "GPTB",
+        "GPTR",
         "ADBA",
         "ADBS",
         "CL10",
         "CL50",
         "CL1H",
         "CL2H",
+        "CX10",
+        "CX50",
+        "CX1H",
+        "CX2H",
+        "CX5H",
         "EL13",
         "EL30",
         "EL1M",
@@ -163,15 +169,29 @@ DIRECT_ACCOUNT_DELIVERY_GUIDE = (
     "4. CapCut Pro 成品号请先将 App 更新至最新版本再登录，仅限 1 台手机 + 1 台电脑登录，仅质保 30 天 Pro 订阅权限，请勿修改账号邮箱或资料。"
 )
 
-GPT_DIRECT_DELIVERY_GUIDE = (
+GPT_PLUS_DIRECT_DELIVERY_GUIDE = (
     "【先看这里】\n"
-    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取 ChatGPT 账号信息。\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可自助提取 ChatGPT Plus 独享成品号（现货秒发·30天全保）。\n"
     "\n"
     "【提货与使用说明】\n"
-    "1. 点开提货链接，确认页面须知后点“立即提货”。现货款数秒内显示完整账号密码，24 小时人工配号款请收藏本页随时回看进度。\n"
-    "2. 请按页面提示使用「账号邮箱 + 密码 + 2FA 验证码」登录（选 Continue with password，勿点 Continue with Google）。\n"
-    "3. 请勿取消订阅、修改计费信息或用于违规反代/高频风控调用，违规使用导致封号不在质保范围内。"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，数秒内自动显示账号邮箱、密码与 2FA 密钥。\n"
+    "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置 2FA 6 位动态验证码，点复制即可填入（也提供原始密钥与 2fa.live 备用）。\n"
+    "3. 如遇 Device Limit Reached，切换设备重新登录即可，请勿点击取消订阅（Cancel Subscription）。\n"
+    "4. 账号为独享自用，不含原邮箱收信权限，请勿修改密码或 2FA、勿多人共享、勿接入第三方中转/9Router/自动化工具；如使用 Codex 触发短信验证，可自行解决或联系客服包过（5元）；非个人原因异常凭兑换码享 30 天全保。"
 )
+
+GPT_PRO_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可提交配号并自助查看 ChatGPT Pro 100（10x升级版）交付进度。\n"
+    "\n"
+    "【交付与使用说明】\n"
+    "1. 本款为 10x 升级版（Work / Codex 无 5 小时限额，支持 GPT-6.3 Astra & GPT-6 Pro）；点开链接确认须知后点“立即提货”，下单后 24 小时内人工现配交付，请收藏本页随时查看账密。\n"
+    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 7 天双保（不含 Ultrafast 与 API Credits，实际额度以官方实时动态政策为准）。\n"
+    "3. 交付后请使用邮箱+密码登录（选 Continue with password，勿点 Continue with Google / Apple），提货页内置 2FA 6 位动态验证码（也提供原始密钥与 2fa.live 备用）。\n"
+    "4. 请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
+)
+
+GPT_DIRECT_DELIVERY_GUIDE = GPT_PLUS_DIRECT_DELIVERY_GUIDE
 
 GMAIL_DIRECT_DELIVERY_GUIDE = (
     "【先看这里】\n"
@@ -208,9 +228,19 @@ GPT_BUSINESS_SLOT_DELIVERY_GUIDE = (
     "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接提交你自己的邮箱即可，不用在旺旺发邮箱。\n"
     "\n"
     "【开通与时效说明】\n"
-    "1. 点开提货链接，填写你本人可正常收件的常用邮箱并提交（支持任意正常邮箱，不限特定邮箱域名）。\n"
-    "2. 提交后进入排队，最晚 24 小时内向你的邮箱发送官方 ChatGPT Business 独享 Workspace 邀请邮件，查收邮件点击接受邀请即可开通。\n"
-    "3. 如 24 小时内发现填错邮箱，可联系客服协助修改或办理退款；开通后享 1 个月全保。"
+    "1. 点开提货链接，填写你本人可正常收件的常用邮箱并再次确认无误后提交（支持任意正常邮箱）。提交后系统即自动占座并发起官方邀请，错填邮箱可能无法修改或退换。\n"
+    "2. 通常数分钟内送达、最晚 24 小时内向你的邮箱发送官方 ChatGPT Business 独享 Workspace 邀请邮件（标题含 Invitation to join ChatGPT Business），点击 Join 即可进入独立工作区（数据默认不用于模型训练）。\n"
+    "3. 接受邀请后切勿点击「合并个人空间」（官方机制不可撤销）；本商品不含 API Credits；单月席位到期后不支持续费，到期前请自行备份重要对话，开通后享 30 天全保。"
+)
+
+GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接提交你自己的邮箱即可，不用在旺旺发邮箱。\n"
+    "\n"
+    "【开通与续费说明】\n"
+    "1. 点开提货链接，填写你本人可正常收件的常用邮箱并核对无误后提交；最晚 24 小时内发送官方 ChatGPT Business 独享 Workspace 邀请邮件（标题含 Invitation to join ChatGPT Business），点击 Join 即可开通。\n"
+    "2. 本款为旗舰可续费席位，支持到期前联系客服按月续费并保留工作区及历史对话，开通后享 30 天全保；若不慎错填邮箱请在提交后尽快联系客服核查。\n"
+    "3. 独立工作区数据默认不用于模型训练；接受邀请后切勿点击「合并个人空间」（官方机制不可撤销）；本商品不含 API Credits。"
 )
 
 ADOBE_ACCOUNT_DELIVERY_GUIDE = (
@@ -253,6 +283,17 @@ CLAUDE_API_VIP3_DELIVERY_GUIDE = (
     "3. 享 30 天全保，请妥善保管兑换码与 API Key 勿泄露；如遇非个人原因异常请带兑换码联系客服。"
 )
 
+CODEX_API_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Codex API（VIP2）额度凭证。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示 CDK / API 密钥信息。\n"
+    "2. 请前往 https://redeem.teamsoclo.site/ 将 CDK 兑换为 API Key，调用接口 Base URL 为 https://gpt.teamsoclo.site/v1 ，支持 gpt-6.1-sol / gpt-6-sol / gpt-6-luna / gpt-5.6-sol 等模型。\n"
+    "3. 余额查询入口：https://gpt.teamsoclo.site/check ，接入与使用文档：https://docs.teamsoclo.site/ 。\n"
+    "4. 享 30 天全保，请妥善保管 CDK 与 API Key 勿泄露；质保期内如遇非个人原因异常，按未用额度比例保障处理。"
+)
+
 VIBI_ELEVENLABS_DELIVERY_GUIDE = (
     "【先看这里】\n"
     "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 ElevenLabs 语音积分激活码。\n"
@@ -266,6 +307,7 @@ VIBI_ELEVENLABS_DELIVERY_GUIDE = (
 _AGISO_GUIDE_ALIASES = {
     "adobe_direct": "adobe_account",
     "elevenlabs_vibi": "vibi_elevenlabs",
+    "gpt_direct": "gpt_plus_direct",
 }
 
 AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
@@ -289,10 +331,15 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【独享整组·开通与质保须知】",
         "guide": EXCLUSIVE_DELIVERY_GUIDE,
     },
-    "gpt_direct": {
+    "gpt_plus_direct": {
         "link_label": "点链接自助提取账号信息：",
-        "section_title": "【ChatGPT 成品号·自助提货与使用须知】",
-        "guide": GPT_DIRECT_DELIVERY_GUIDE,
+        "section_title": "【ChatGPT Plus 独享成品号·自助提货与使用须知】",
+        "guide": GPT_PLUS_DIRECT_DELIVERY_GUIDE,
+    },
+    "gpt_pro_direct": {
+        "link_label": "点链接自助提交配号与查收账密：",
+        "section_title": "【ChatGPT Pro 100（10x升级版）·交付与使用须知】",
+        "guide": GPT_PRO_DIRECT_DELIVERY_GUIDE,
     },
     "gmail_direct": {
         "link_label": "点链接自助提取账号信息：",
@@ -314,6 +361,11 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【ChatGPT Business 独享席位·提货与使用须知】",
         "guide": GPT_BUSINESS_SLOT_DELIVERY_GUIDE,
     },
+    "gpt_business_slot_renewable": {
+        "link_label": "点链接自助填邮箱提货（旗舰可续费·不用在旺旺发邮箱）：",
+        "section_title": "【ChatGPT Business 旗舰可续费席位·提货与使用须知】",
+        "guide": GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE,
+    },
     "adobe_account": {
         "link_label": "点链接自助提取 Adobe 登录信息：",
         "section_title": "【Adobe CC 全套成品号·提货与使用须知】",
@@ -334,6 +386,11 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【Claude API (VIP3)·提货与使用须知】",
         "guide": CLAUDE_API_VIP3_DELIVERY_GUIDE,
     },
+    "codex_api": {
+        "link_label": "点链接自助提取 Codex API 额度信息：",
+        "section_title": "【Codex API (VIP2)·兑换与使用须知】",
+        "guide": CODEX_API_DELIVERY_GUIDE,
+    },
     "vibi_elevenlabs": {
         "link_label": "点链接自助提取 Vibi.Pro 激活码：",
         "section_title": "【ElevenLabs 语音积分（Vibi.Pro 兑换）·提货与使用须知】",
@@ -351,9 +408,9 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "ultra_shared_slot_random": "google_ultra_slot_random",
     "ultra_exclusive_slot": "google_ultra_antigravity_slot",
     "ultra_exclusive_admin": "ultra_exclusive",
-    "gpt_plus_apple": "gpt_direct",
-    "gpt_plus_ggpay": "gpt_direct",
-    "gpt_pro_100": "gpt_direct",
+    "gpt_plus_apple": "gpt_plus_direct",
+    "gpt_plus_ggpay": "gpt_plus_direct",
+    "gpt_pro_100": "gpt_pro_direct",
     "gmail_ytb_trial": "gmail_direct",
     "gmail_new_recovery": "gmail_direct",
     "gmail_multi_trial": "gmail_direct",
@@ -361,12 +418,18 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "capcut_pro_30d": "capcut_direct",
     "canva_pro_1m": "canva_invite",
     "gpt_business_slot_1m": "gpt_business_slot",
+    "gpt_business_slot_renewable": "gpt_business_slot_renewable",
     "adobe_cc_account_1m": "adobe_account",
     "adobe_cc_slot_1m": "adobe_slot",
     "claude_api_10m": "claude_api_vip2",
     "claude_api_50m": "claude_api_vip2",
     "claude_api_100m": "claude_api_vip3",
     "claude_api_200m": "claude_api_vip3",
+    "codex_api_10m": "codex_api",
+    "codex_api_50m": "codex_api",
+    "codex_api_100m": "codex_api",
+    "codex_api_200m": "codex_api",
+    "codex_api_500m": "codex_api",
     "elevenlabs_131k": "vibi_elevenlabs",
     "elevenlabs_300k": "vibi_elevenlabs",
     "elevenlabs_1m": "vibi_elevenlabs",

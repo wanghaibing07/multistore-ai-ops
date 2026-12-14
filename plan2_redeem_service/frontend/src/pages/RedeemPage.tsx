@@ -51,9 +51,17 @@ import {
 import {
   isGoogleConsumerEmail,
   isNonGoogleConsumerEmail,
+  normalizeEmailInput,
   normalizeRedeemCode,
   validateGmailInput,
 } from "../utils/validation";
+import {
+  extractTotpSecret,
+  generateTotpSnapshot,
+  isTwoFactorCredentialLabel,
+  isWebCryptoTotpSupported,
+  type TotpSnapshot,
+} from "../utils/totp";
 import { runRedeemViewTransition } from "../utils/viewTransition";
 import paymentClosedExampleUrl from "../assets/guides/google-payments-closed-example.png?inline";
 
@@ -365,8 +373,10 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [checkDirectRule, setCheckDirectRule] = useState(false);
 
   const [buyerEmail, setBuyerEmail] = useState("");
+  const [buyerEmailConfirm, setBuyerEmailConfirm] = useState("");
   const [submittingRedeem, setSubmittingRedeem] = useState(false);
   const [redeemError, setRedeemError] = useState<string | null>(null);
+  const [totpSnapshot, setTotpSnapshot] = useState<TotpSnapshot | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
@@ -390,6 +400,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const paymentExampleDialogRef = useRef<HTMLDialogElement | null>(null);
   const [paymentConfirmOpen, setPaymentConfirmOpen] = useState(false);
   const paymentConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [genericSlotConfirmOpen, setGenericSlotConfirmOpen] = useState(false);
+  const genericSlotConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const [warrantyConfirmOpen, setWarrantyConfirmOpen] = useState(false);
   const [warrantyConfirmPaymentChecked, setWarrantyConfirmPaymentChecked] = useState(false);
   const [warrantyConfirmInviteChecked, setWarrantyConfirmInviteChecked] = useState(false);
@@ -440,11 +452,15 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   useEffect(() => {
     setPaymentExampleOpen(false);
     setPaymentConfirmOpen(false);
+    setGenericSlotConfirmOpen(false);
     setWarrantyConfirmOpen(false);
     setWarrantyConfirmPaymentChecked(false);
     setWarrantyConfirmInviteChecked(false);
     setCheckExclusiveInvited(false);
     setGenericSlotChecks({});
+    setBuyerEmail("");
+    setBuyerEmailConfirm("");
+    setTotpSnapshot(null);
   }, [code]);
 
   useEffect(() => {
@@ -541,6 +557,64 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const handlePaymentConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
     if (paymentConfirmBusy) return;
     const dialog = paymentConfirmDialogRef.current;
+    if (!dialog || event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const clickedOutside =
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom;
+    if (clickedOutside) {
+      dialog.close();
+    }
+  };
+
+  useEffect(() => {
+    const dialog = genericSlotConfirmDialogRef.current;
+    if (!dialog) return;
+    if (genericSlotConfirmOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [genericSlotConfirmOpen]);
+
+  useEffect(() => {
+    const dialog = genericSlotConfirmDialogRef.current;
+    if (!dialog) return;
+    const handleCancel = (event: Event) => {
+      if (submittingRedeem) {
+        event.preventDefault();
+      }
+    };
+    const handleClose = () => {
+      setGenericSlotConfirmOpen(false);
+    };
+    dialog.addEventListener("cancel", handleCancel);
+    dialog.addEventListener("close", handleClose);
+    return () => {
+      dialog.removeEventListener("cancel", handleCancel);
+      dialog.removeEventListener("close", handleClose);
+    };
+  }, [submittingRedeem]);
+
+  useEffect(() => {
+    if (!genericSlotConfirmOpen || submittingRedeem) return;
+    if (record?.status !== "unused") {
+      setGenericSlotConfirmOpen(false);
+    }
+  }, [genericSlotConfirmOpen, record?.status, submittingRedeem]);
+
+  const handleCloseGenericSlotConfirm = () => {
+    if (submittingRedeem) return;
+    genericSlotConfirmDialogRef.current?.close();
+  };
+
+  const handleGenericSlotConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
+    if (submittingRedeem) return;
+    const dialog = genericSlotConfirmDialogRef.current;
     if (!dialog || event.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();
     const clickedOutside =
@@ -864,6 +938,15 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       slotEmailCheck.valid &&
       isNonGoogleConsumerEmail(slotEmailCheck.normalized)
   );
+  const normalizedSlotEmail = slotEmailCheck.valid
+    ? normalizeEmailInput(slotEmailCheck.normalized)
+    : "";
+  const normalizedBuyerEmailConfirm = normalizeEmailInput(buyerEmailConfirm);
+  const genericSlotEmailMatched = Boolean(
+    slotEmailCheck.valid &&
+      normalizedBuyerEmailConfirm.length > 0 &&
+      normalizedBuyerEmailConfirm === normalizedSlotEmail
+  );
 
   useEffect(() => {
     if (!exclusiveCustomDomain) {
@@ -928,6 +1011,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setRedeemError("暂不支持 QQ、163、126、Outlook、iCloud、Yahoo 等非 Google 邮箱，请改填你的 @gmail.com。");
       return;
     }
+    if (isGenericSlot) {
+      if (!genericSlotEmailMatched) {
+        setRedeemError("请先在下方确认框中手动再次输入相同邮箱，确保两次拼写完全一致。");
+        return;
+      }
+      setGenericSlotConfirmOpen(true);
+      return;
+    }
     setSubmittingRedeem(true);
     try {
       const updated = await redeemPublicCode(code, {
@@ -948,6 +1039,60 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         );
       }
     } catch (err) {
+      if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
+        pushToast("这个码已经提过货了，已帮你刷新进度", "info");
+        await fetchRecord(false);
+      } else {
+        const message = err instanceof Error ? err.message : "提交没成功，请稍后再试。";
+        setRedeemError(message);
+        pushToast(message, "error");
+      }
+    } finally {
+      setSubmittingRedeem(false);
+    }
+  };
+
+  const executeGenericSlotRedeem = async () => {
+    if (submittingRedeem) return;
+    setRedeemError(null);
+    if (!preflightReady) {
+      setGenericSlotConfirmOpen(false);
+      setRedeemError("请先勾选上方的提货前确认项。");
+      return;
+    }
+    if (!slotEmailCheck.valid || !genericSlotEmailMatched) {
+      setGenericSlotConfirmOpen(false);
+      setRedeemError("两次输入的邮箱不一致，请核对拼写后再提交。");
+      return;
+    }
+    setSubmittingRedeem(true);
+    try {
+      const updated = await redeemPublicCode(code, {
+        buyer_email: normalizedSlotEmail,
+        buyer_email_confirm: normalizedBuyerEmailConfirm,
+        preflight_confirmed: true,
+      });
+      setGenericSlotConfirmOpen(false);
+      setRecord(updated);
+      if (updated.status === "needs_manual_review") {
+        const nextWechat = (updated.support_wechat || "").trim();
+        pushToast(
+          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          "info"
+        );
+      } else if (updated.status === "completed") {
+        pushToast(
+          profile?.manualRefreshCompletedToast || "官方邀请已发出！快去邮箱查收吧。",
+          "success"
+        );
+      } else {
+        pushToast(
+          genericSlotConfig?.submitSuccessToast || "提交成功，已为你安排开通",
+          "success"
+        );
+      }
+    } catch (err) {
+      setGenericSlotConfirmOpen(false);
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
         pushToast("这个码已经提过货了，已帮你刷新进度", "info");
         await fetchRecord(false);
@@ -1385,6 +1530,35 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           record.delivery.account_text ||
           ""
       : "";
+  const directTotpEntry =
+    record?.status === "completed" && isDirectAccount
+      ? directCredentials.find(
+          (cred) => isTwoFactorCredentialLabel(cred.label) && Boolean(extractTotpSecret(cred.value))
+        ) ?? null
+      : null;
+  const directTotpRawValue = directTotpEntry ? directTotpEntry.value : null;
+
+  useEffect(() => {
+    if (!directTotpRawValue || !isWebCryptoTotpSupported()) {
+      setTotpSnapshot(null);
+      return;
+    }
+    let cancelled = false;
+    const refreshTotp = async () => {
+      const next = await generateTotpSnapshot(directTotpRawValue, Date.now());
+      if (!cancelled) {
+        setTotpSnapshot(next);
+      }
+    };
+    void refreshTotp();
+    const timerId = window.setInterval(() => {
+      void refreshTotp();
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [directTotpRawValue]);
   const buyerWarrantyBadge = getBuyerWarrantyBadgeMeta(
     record?.warranty?.status,
     Boolean(record?.fulfillment.exclusive_activated_at)
@@ -2446,7 +2620,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <GmailDoubleInput
                     email={buyerEmail}
                     onEmailChange={setBuyerEmail}
+                    confirmEmail={buyerEmailConfirm}
+                    onConfirmEmailChange={setBuyerEmailConfirm}
+                    requireConfirmInput
                     primaryLabel={genericSlotConfig.emailLabel}
+                    confirmLabel="再次输入确认邮箱（防错填）"
+                    confirmPlaceholder="请手动再次输入上方邮箱核对"
                     placeholder={genericSlotConfig.emailPlaceholder}
                     helperText={genericSlotConfig.emailHelper}
                     warningText={genericSlotConfig.emailWarning}
@@ -2462,6 +2641,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                           <span className="presubmit-dot" aria-hidden="true" />
                         )}
                         <span>已填好并核对接收邀请的邮箱格式</span>
+                      </li>
+                      <li className={`presubmit-item ${genericSlotEmailMatched ? "is-pass" : ""}`}>
+                        {genericSlotEmailMatched ? (
+                          <CastoriceIcon name="check" size={15} />
+                        ) : (
+                          <span className="presubmit-dot" aria-hidden="true" />
+                        )}
+                        <span>已手动再次输入确认邮箱且两次一致</span>
                       </li>
                       <li className={`presubmit-item ${preflightReady ? "is-pass" : ""}`}>
                         {preflightReady ? (
@@ -2479,7 +2666,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <button
                     type="submit"
                     className={`btn btn-primary btn-lg btn-block ${submittingRedeem ? "is-loading" : ""}`}
-                    disabled={!preflightReady || !slotEmailCheck.valid || submittingRedeem}
+                    disabled={!preflightReady || !genericSlotEmailMatched || submittingRedeem}
                     aria-busy={submittingRedeem}
                   >
                     {submittingRedeem ? (
@@ -3815,7 +4002,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     {directRawText ? (
                       <CopyButton
                         text={directRawText}
-                        label="复制完整一行"
+                        label={directRawText.includes("\n") ? "复制全部信息" : "复制完整一行"}
                         copiedLabel="✓ 已复制全部"
                         toastMessage={directConfig.copyAllToast}
                         variant="primary"
@@ -3870,6 +4057,39 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       </div>
                     )}
                   </div>
+
+                  {totpSnapshot ? (
+                    <div className="totp-live-card" data-testid="totp-live-card">
+                      <div className="totp-live-header">
+                        <div className="totp-live-title-group">
+                          <span className="totp-live-eyebrow">实时 2FA 动态验证码</span>
+                          <span
+                            className={`totp-live-countdown ${
+                              totpSnapshot.remainingSeconds <= 5 ? "is-expiring" : ""
+                            }`}
+                          >
+                            剩余 {totpSnapshot.remainingSeconds} 秒
+                          </span>
+                        </div>
+                        <CopyButton
+                          text={totpSnapshot.code}
+                          label={`一键复制 ${totpSnapshot.code.length} 位码`}
+                          copiedLabel={`✓ 已复制 ${totpSnapshot.code.length} 位码`}
+                          toastMessage={`已复制 ${totpSnapshot.code.length} 位验证码 ${totpSnapshot.code}`}
+                          variant="primary"
+                          size="sm"
+                        />
+                      </div>
+                      <div className="totp-live-code mono" aria-live="polite">
+                        {totpSnapshot.code.length === 6
+                          ? `${totpSnapshot.code.slice(0, 3)} ${totpSnapshot.code.slice(3)}`
+                          : totpSnapshot.code}
+                      </div>
+                      <div className="totp-live-note">
+                        由当前浏览器纯本地实时计算，密钥不会发往任何第三方服务；每 {totpSnapshot.periodSeconds} 秒自动更新。
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="field-hint">{directConfig.credentialHint}</div>
                 </div>
@@ -4002,6 +4222,83 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               onClick={() => paymentExampleDialogRef.current?.close()}
             >
               我知道了
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={genericSlotConfirmDialogRef}
+        className="native-dialog payment-confirm-dialog generic-slot-confirm-dialog"
+        aria-labelledby="generic-slot-confirm-dialog-title"
+        aria-describedby="generic-slot-confirm-dialog-desc"
+        onClick={handleGenericSlotConfirmBackdropClick}
+      >
+        <div className="payment-confirm-accent-bar" aria-hidden="true" />
+        <div className="dialog-body payment-confirm-body">
+          <div className="dialog-header payment-confirm-header">
+            <div className="payment-confirm-title-wrap">
+              <span className="payment-confirm-badge-icon" aria-hidden="true">
+                <CastoriceIcon name="alert" size={22} />
+              </span>
+              <div className="payment-confirm-heading-group">
+                <span className="payment-confirm-eyebrow">
+                  {profile?.shortLabel || "席位开通"} · 提交前二次核对
+                </span>
+                <h3 id="generic-slot-confirm-dialog-title" className="card-title payment-confirm-title">
+                  请再次确认接收邀请的邮箱
+                </h3>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon payment-confirm-close"
+              aria-label="关闭确认弹窗"
+              disabled={submittingRedeem}
+              onClick={handleCloseGenericSlotConfirm}
+            >
+              <CastoriceIcon name="close" size={18} />
+            </button>
+          </div>
+
+          <p id="generic-slot-confirm-dialog-desc" className="payment-confirm-desc">
+            请确认邮箱拼写无误，提交后系统将立即发起官方席位开通，错填邮箱可能导致无法修改或退换。
+          </p>
+
+          <div className="payment-confirm-email-highlight">
+            <div className="payment-confirm-email-label">即将提交的接收邀请邮箱</div>
+            <div className="payment-confirm-email-value mono">
+              {slotEmailCheck.normalized || buyerEmail.trim() || "-"}
+            </div>
+          </div>
+
+          <div className="dialog-actions payment-confirm-actions">
+            <button
+              type="button"
+              className="btn btn-secondary payment-confirm-cancel"
+              disabled={submittingRedeem}
+              onClick={handleCloseGenericSlotConfirm}
+            >
+              返回检查
+            </button>
+            <button
+              type="button"
+              className={`btn btn-primary payment-confirm-submit ${submittingRedeem ? "is-loading" : ""}`}
+              disabled={submittingRedeem}
+              aria-busy={submittingRedeem}
+              onClick={() => void executeGenericSlotRedeem()}
+            >
+              {submittingRedeem ? (
+                <>
+                  <CastoriceIcon name="refresh" size={16} spin />
+                  <span>正在提交开通...</span>
+                </>
+              ) : (
+                <>
+                  <CastoriceIcon name="check" size={17} />
+                  <span>确认无误，立即提交</span>
+                </>
+              )}
             </button>
           </div>
         </div>

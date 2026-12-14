@@ -6,6 +6,7 @@ export type SkuCategory =
   | "gmail"
   | "creative"
   | "claude_api"
+  | "codex_api"
   | "voice_ai";
 
 export interface SkuCtaLink {
@@ -252,74 +253,351 @@ function makeChatGptDirectConfig(isPro100: boolean): DirectAccountUiConfig {
   return {
     unusedTitle: isPro100 ? "确认提货 · 进入 24h 配号" : "确认提货获取成品账号",
     unusedSubtitle: isPro100
-      ? "本商品为 24 小时内人工配号，提交后排队发货，配好后本页自动展示账号密码与登录方式。"
-      : "现货秒发，点击确认后一般数秒内自动展示完整账号密码与登录指引。",
-    noticeItems: [
-      isPro100
-        ? {
-            lead: "24 小时人工配号 + 7 天双保：",
-            text: "提交后预计 24 小时内配号完成；7 天内如出现掉订阅或账号不可用，支持联系客服核实处理。",
-          }
-        : {
-            lead: "30 天双保：",
-            text: "支持 30 天内掉订阅或账号不可用售后；使用过程中请遵守以下规则以保障账号稳定。",
+      ? "Pro 100 10x 升级版（额度大幅提升 · Work/Codex 无 5h 限额 · GPT-6.3 Astra & GPT-6 Pro），下单确认后 24 小时内人工现配交付，请收藏本页查收账密。"
+      : "现货秒发，点击确认后数秒内自动展示完整账号密码与 2FA 密钥，并支持在本页直接实时生成 6 位动态验证码。",
+    noticeItems: isPro100
+      ? [
+          {
+            lead: "10x 升级版规格说明：",
+            text: "支持 GPT-6.3 Astra & GPT-6 Pro，Work / Codex 无 5 小时窗口限额（具体限额以官方实时动态政策为准）；不含 Ultrafast 及 API Credits。",
           },
-      {
-        lead: "请勿在第三方中转/共享平台登录：",
-        text: "请仅通过 ChatGPT 官网或官方 App 正常自用，避免接入 9Router 等聚合转发工具，同时不要随意更换账号绑定邮箱。",
-      },
-      {
-        lead: "若页面返回含 2FA 密钥：",
-        text: "可使用 ",
-        linkLabel: "2fa.live",
-        linkUrl: "https://2fa.live",
-        tail: " 或任意 Authenticator 应用输入密钥获取 6 位一次性验证码。",
-      },
-    ],
+          {
+            lead: "24 小时人工现配 · 排单规则：",
+            text: "提交后进入 24 小时人工现配队列，排单处理中不支持中途取消，如遇缺货系统会自动全额退；交付起享 7 天双保（掉订阅或账号不可用可带截图核实）。",
+          },
+          {
+            lead: "登录方式与本页内置 2FA：",
+            text: "请使用邮箱+密码登录（Continue with password），切勿点击 Continue with Google / Apple；本页内置 2FA 6 位动态码（同时保留原始密钥与 ",
+            linkLabel: "2fa.live",
+            linkUrl: "https://2fa.live",
+            tail: " 备用）。",
+          },
+          {
+            lead: "独立使用与设备提醒：",
+            text: "账号仅限单人独立使用（不含原邮箱收信权限，请勿修改密码/2FA、多人共享或接入第三方中转/自动化工具）；遇 Device Limit Reached 换设备重登即可，请勿点 Cancel Subscription；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
+          },
+        ]
+      : [
+          {
+            lead: "30 天全保 · 现货秒发：",
+            text: "确认后数秒内展示账密与 2FA 密钥；30 天内如出现掉订阅或账号不可用，请带截图联系客服核实处理。",
+          },
+          {
+            lead: "请用密码登录（勿点 Google / Apple）：",
+            text: "登录时请选择邮箱+密码（Continue with password），请勿点击 Continue with Google 或 Apple；页面内置 2FA 6 位动态码，点击复制即可填入（也提供原始密钥与 ",
+            linkLabel: "2fa.live",
+            linkUrl: "https://2fa.live",
+            tail: " 备用）。",
+          },
+          {
+            lead: "独立使用与账号保护：",
+            text: "账号为独立使用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方中转/自动化工具）；如遇 Device Limit Reached，切换设备重新登录即可，请勿点击 Cancel Subscription；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
+          },
+        ],
     checkboxText: isPro100
-      ? "我已了解 24 小时配号时效与 7 天保修规则，确认提交配号"
-      : "我已了解账号使用与 30 天保修规则，确认立即提货（一经出号不支持无理由退换）",
+      ? "我已了解 10x 升级版规则、24 小时现配（排单中不可取消）与 7 天双保说明，确认提交配号"
+      : "我已了解密码登录方式、独立使用提醒与 30 天全保规则，确认立即提货（一经出号不支持无理由退换）",
     submitLabel: isPro100 ? "确认提交 · 进入 24h 配号" : "确认提货 · 立即获取账号",
     submittingLabel: isPro100 ? "正在提交配号，请稍等…" : "正在秒发出号，请稍等…",
     submitCompletedToast: "提货成功，完整账号密码已在页面显示！",
-    submitWaitingToast: "配号申请已提交，预计 24 小时内出号，请保存本页链接。",
+    submitWaitingToast: "配号申请已提交，预计 24 小时内人工现配交付，请收藏本页链接。",
     waitingTitle: isPro100 ? "正在 24 小时人工配号中" : "正在等待账号出货",
     waitingFallbackEta: isPro100
-      ? "正在 24 小时人工配号中，配好后本页将自动展示账号密码与 2FA 信息。"
-      : "现货秒发，一般数秒内自动显示账号密码。",
+      ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），配好后本页自动展示账密与 2FA 密钥。"
+      : "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）。",
     waitingNote: "关掉页面也不会掉队，随时回到本页都能查到最新状态。",
     completedBannerTitle: "已出号，请按下方指引登录",
     credentialsHeading: "你的专属账号信息",
     copyAllToast: "已复制全部账号信息",
     credentialHint:
-      "点击右侧按钮可逐项复制，建议截图或妥善保存本页信息（若邮箱里带有「+」号，它是完整邮箱地址的一部分，请勿删改）。",
+      "点击右侧按钮可逐项复制，建议妥善保存本页信息；若含 2FA 密钥，下方已内置实时 6 位动态验证码生成器（纯本地计算，不上传密钥）。",
     primaryCtas: [
       { label: "去 ChatGPT 官网登录", url: "https://chatgpt.com", variant: "primary" },
-      { label: "打开 2FA 取码工具 (2fa.live)", url: "https://2fa.live", variant: "secondary" },
+      { label: "备用 2FA 取码页 (2fa.live)", url: "https://2fa.live", variant: "secondary" },
     ],
     guideTitle: "接下来怎么登录？",
     guideSteps: [
       {
+        lead: "使用邮箱 + 密码登录：",
         text: "打开 ",
         linkLabel: "chatgpt.com",
         linkUrl: "https://chatgpt.com",
-        tail: "，依次粘贴上方账号邮箱与登录密码（邮箱含「+」号时请原样完整复制）。",
+        tail: "，输入上方邮箱后点击「Continue with password」粘贴密码登录，请勿点击 Continue with Google / Apple（邮箱含「+」号请原样复制）。",
       },
       {
-        text: "如果提示输入 6 位双重验证码（2FA），把上方「双重验证 / 2FA 密钥」粘贴到 ",
+        lead: "填入 6 位动态验证码：",
+        text: "如提示双重验证（2FA），可直接点击上方本页内置的「一键复制 6 位码」填入；也可把「2FA 密钥」粘贴到 ",
         linkLabel: "2fa.live",
         linkUrl: "https://2fa.live",
-        tail: " 即可立刻生成实时验证码。",
+        tail: " 或任意 Authenticator 应用备用取码。",
       },
       {
-        lead: "使用提醒：",
-        text: "请保持单人正常使用，不要修改账号绑定邮箱，不要接入第三方共享转发平台。",
+        lead: "设备与账号保护：",
+        text: "如遇 Device Limit Reached，切换设备重新登录即可，请勿点击 Cancel Subscription；账号为独立使用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方中转/自动化工具）；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
       },
       {
-        lead: isPro100 ? "7 天双保：" : "30 天双保：",
-        text: "质保期内如遇掉订阅或账号异常，请截图并复制下方信息联系客服核实处理。",
+        lead: isPro100 ? "7 天双保与规格边界：" : "30 天全保：",
+        text: isPro100
+          ? "交付起 7 天内如遇掉订阅或账号异常，请截图联系客服核实处理；不含 Ultrafast 与 API Credits，实际额度以官方实时动态政策为准。"
+          : "30 天内如遇掉订阅或账号异常，请截图并复制下方信息联系客服核实处理。",
       },
     ],
+  };
+}
+
+function makeCodexVip2Profile(
+  skuKey: "codex_api_10m" | "codex_api_50m" | "codex_api_100m" | "codex_api_200m" | "codex_api_500m",
+  quota: "10M" | "50M" | "100M" | "200M" | "500M",
+  tierTitle: string
+): SkuUiProfile {
+  return {
+    skuKey,
+    title: `Codex API ${quota} ${tierTitle}（30天全保·VIP2秒发）`,
+    shortLabel: `Codex API ${quota}`,
+    category: "codex_api",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "api_relay",
+    buyerProcessingStatusLabel: "正在发放 Codex API 凭据",
+    buyerWaitingStatusLabel: "等待发放 Codex API 凭据",
+    buyerCompletedStatusLabel: "API 凭据已发出",
+    stepperSteps: ["核对兑换码", "获取 CDK", "换 Key 接入"],
+    chibiUnusedBubble: `点一下确认就能秒领 Codex API ${quota} 开发者额度哦`,
+    chibiWaitingBubble: "正在为你自动提取 Codex API CDK，稍等几秒就好",
+    chibiCompletedBubble: "CDK 已经领好啦，换取 API Key 就能配置使用！",
+    courierNodes: ["核对兑换码", "自动发码", "提取 CDK 凭据"],
+    courierValidatingCaption: "正在核对兑换码，马上发放 CDK 凭据…",
+    courierPurchasingCaption: "正在自动提取 Codex API CDK / 密钥，一般数秒内完成…",
+    courierWaitingCaption: "系统已受理订单，正在等待 CDK 返回，完成后本页自动展示",
+    courierWaitingPill: "等待发放中",
+    waitingTips: [
+      "正在自动提取 Codex API VIP2 凭据，请稍候片刻",
+      "完成后页面会自动展示 CDK、换 Key 入口与 Base URL",
+      "关掉页面也不会丢进度，随时回来都能看到",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "Codex API 凭据已就绪！",
+    bloomSub: "已自动发放，正在为你展开 CDK 与换 Key 入口…",
+    manualRefreshCompletedToast: "Codex API 凭据已就绪，请前往兑换页换取 API Key！",
+    directConfig: {
+      unusedTitle: `确认提货获取 Codex API ${quota} 额度`,
+      unusedSubtitle: "VIP2 线路现货秒发，提货获得 CDK 后在兑换页换取 API Key，即可配置 Base URL 使用。",
+      noticeItems: [
+        {
+          lead: "先换 Key 再配置 Base URL：",
+          text: "拿到 CDK 后请打开 ",
+          linkLabel: "redeem.teamsoclo.site",
+          linkUrl: "https://redeem.teamsoclo.site/",
+          tail: " 将 CDK 兑换成 API Key，接口地址（Base URL）填写 https://gpt.teamsoclo.site/v1。",
+        },
+        {
+          lead: "支持模型列表：",
+          text: "支持 gpt-6.1-sol / gpt-6-sol / gpt-6-luna / gpt-5.6-sol，支持标准 Codex CLI 与兼容客户端接入，有效期 30 天。",
+        },
+        {
+          lead: "余量查询与接入文档：",
+          text: "可随时在 ",
+          linkLabel: "gpt.teamsoclo.site/check",
+          linkUrl: "https://gpt.teamsoclo.site/check",
+          tail: " 查询剩余额度，配置方法见 docs.teamsoclo.site/。",
+        },
+        {
+          lead: "30 天按未用额度比例质保：",
+          text: "30 天质保期内如遇线路或密钥异常无法使用，将按剩余未使用额度比例为您核实保障。",
+        },
+      ],
+      checkboxText: "我已了解 CDK 换 Key 步骤、Base URL 与 30 天未用额度按比例质保说明，确认立即提货",
+      submitLabel: "确认提货 · 立即获取凭据",
+      submittingLabel: "正在秒发 CDK 凭据，请稍等…",
+      submitCompletedToast: "提货成功，Codex API CDK 凭据已在页面显示！",
+      submitWaitingToast: "订单已受理，请稍候自动发放凭据。",
+      waitingTitle: "正在等待 Codex API 凭据发放",
+      waitingFallbackEta:
+        "现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1）。",
+      waitingNote: "如果长时间未刷新，可以点下方按钮手动刷新一次状态。",
+      completedBannerTitle: "CDK 已发出，请按下方步骤兑换并配置接入",
+      credentialsHeading: `你的 Codex API ${quota} 凭据（VIP2）`,
+      copyAllToast: "已复制全部 Codex API 凭据",
+      credentialHint:
+        "点击右侧按钮可逐项复制；Base URL 固定为 https://gpt.teamsoclo.site/v1，请妥善保存兑换后的 API Key。",
+      primaryCtas: [
+        {
+          label: "去把 CDK 换成 API Key (redeem.teamsoclo.site)",
+          url: "https://redeem.teamsoclo.site/",
+          variant: "primary",
+        },
+        {
+          label: "查询额度余额 (gpt.teamsoclo.site/check)",
+          url: "https://gpt.teamsoclo.site/check",
+          variant: "secondary",
+        },
+        {
+          label: "查看接入文档 (docs.teamsoclo.site)",
+          url: "https://docs.teamsoclo.site/",
+          variant: "secondary",
+        },
+      ],
+      guideTitle: "接下来怎么兑换与配置？",
+      guideSteps: [
+        {
+          lead: "第 1 步（CDK 兑换 API Key）：",
+          text: "打开 ",
+          linkLabel: "redeem.teamsoclo.site",
+          linkUrl: "https://redeem.teamsoclo.site/",
+          tail: "，粘贴上方 CDK 生成专属 API Key，请妥善保存。",
+        },
+        {
+          lead: "第 2 步（配置 Base URL）：",
+          text: "在 Codex CLI 或兼容客户端中将 Base URL 设为 https://gpt.teamsoclo.site/v1，填入刚兑换的 API Key（支持 gpt-6.1-sol / gpt-6-sol / gpt-6-luna / gpt-5.6-sol）；详细配置可参考 ",
+          linkLabel: "docs.teamsoclo.site",
+          linkUrl: "https://docs.teamsoclo.site/",
+          tail: "。",
+        },
+        {
+          lead: "第 3 步（查余量与 30 天质保）：",
+          text: "随时前往 ",
+          linkLabel: "gpt.teamsoclo.site/check",
+          linkUrl: "https://gpt.teamsoclo.site/check",
+          tail: " 查看剩余额度；30 天质保期内如遇异常，请带截图联系客服按剩余未使用额度比例核实保障。",
+        },
+      ],
+    },
+  };
+}
+
+function makeChatGptBusinessSlotProfile(renewable: boolean): SkuUiProfile {
+  const skuKey = renewable ? "gpt_business_slot_renewable" : "gpt_business_slot_1m";
+  return {
+    skuKey,
+    title: renewable
+      ? "ChatGPT Business 旗舰可续费席位（自己邮箱·可延月·30天全保）"
+      : "ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保）",
+    shortLabel: renewable ? "GPT Business 可续费席位" : "GPT Business 席位",
+    category: "chatgpt",
+    productType: "slot",
+    fulfillmentFlow: "generic_slot",
+    deliveryFormat: "slot_invite",
+    buyerProcessingStatusLabel: renewable ? "正在提交可续费席位申请" : "正在提交开通申请",
+    buyerWaitingStatusLabel: renewable ? "排队开通可续费席位中" : "自动开通发邀请中",
+    buyerCompletedStatusLabel: "官方邀请已发出",
+    stepperSteps: ["核对并填写邮箱", renewable ? "排队开通席位" : "自动发邀请", "接受邀请使用"],
+    chibiUnusedBubble: renewable
+      ? "填写你常用的 ChatGPT 邮箱，支持到期前按月续费保留同一工作区！"
+      : "填写你平时登 ChatGPT 的邮箱（不限 Gmail），系统自动发官方邀请！",
+    chibiWaitingBubble: renewable
+      ? "正在排队开通可续费 ChatGPT Business 席位，关掉页面也会继续处理"
+      : "正在自动发送 ChatGPT Business 官方邀请，关掉页面也会继续处理",
+    chibiCompletedBubble: "官方邀请发出去啦，快去邮箱点 Join 就能进入独立工作区！",
+    courierNodes: ["核对兑换码", "提交邮箱", renewable ? "排队发邀请" : "自动发邀请"],
+    courierValidatingCaption: "正在核对兑换码与邮箱信息，马上为你提交…",
+    courierPurchasingCaption: renewable
+      ? "正在提交 ChatGPT Business 旗舰可续费席位申请…"
+      : "正在自动发起 ChatGPT Business 官方席位邀请…",
+    courierWaitingCaption: renewable
+      ? "已进入可续费席位开通队列，最晚 24 小时内发送官方 Workspace 邀请邮件到你的邮箱"
+      : "已提交自动开通请求，通常数分钟内送达、最晚 24 小时内发送官方 Workspace 邀请邮件",
+    courierWaitingPill: renewable ? "排队发邀请中" : "自动开通中",
+    waitingTips: [
+      renewable
+        ? "你的邮箱已提交，正在排队开通可续费 ChatGPT Business 席位"
+        : "你的邮箱已提交，系统正在自动发起 ChatGPT Business 官方邀请邮件",
+      renewable
+        ? "最晚 24 小时内发送官方邀请，到期前可联系客服按月续费保留工作区"
+        : "通常数分钟内送达、最晚 24 小时，关掉页面也会继续处理",
+      "邀请发出后页面会自动变绿，记得同时留意收件箱与垃圾箱",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "官方邀请已发出！",
+    bloomSub: "请打开邮箱查收 ChatGPT Business 邀请邮件并点击 Join 加入…",
+    manualRefreshCompletedToast: "ChatGPT Business 官方邀请已发出！快去邮箱查收吧。",
+    slotConfig: {
+      heading: renewable
+        ? "填写要开通旗舰可续费 ChatGPT Business 的邮箱"
+        : "填写要开通 ChatGPT Business 的邮箱",
+      subtitle: renewable
+        ? "支持任意常用邮箱（不限 Gmail），独立工作区数据默认不用于模型训练，到期前可联系客服续月保留历史工作区。"
+        : "支持任意常用邮箱（不限 Gmail），提交后系统自动向该邮箱发送官方独立工作区邀请（数据默认不用于模型训练）。",
+      emailLabel: "接收邀请的 ChatGPT 邮箱（任意常用邮箱均可）",
+      emailPlaceholder: "例如：yourname@example.com",
+      emailHelper: "请填写你可以正常收邮件、用于登录 chatgpt.com 的个人邮箱，并在下方手动再次输入核对。",
+      emailWarning: renewable
+        ? "请务必两次核对邮箱拼写无误后再提交！提交后将排队开通可续费席位，若不慎错填请在提交后尽快联系客服核查。"
+        : "请务必两次核对邮箱拼写无误后再提交！提交后系统将立即自动占座发邀请，错填邮箱可能无法修改或退换。",
+      submitLabel: "核对无误 · 提交开通申请",
+      submittingLabel: "正在提交开通申请，请稍等…",
+      submitSuccessToast: renewable
+        ? "邮箱已提交！最晚 24 小时内将发送可续费席位官方邀请到你的邮箱。"
+        : "邮箱已提交！系统正在自动发送官方邀请，请留意邮箱查收。",
+      checks: [
+        {
+          id: "valid_email",
+          lead: "已核对邮箱拼写且可正常收信：",
+          text: renewable
+            ? "任意常用邮箱均可使用（不限 Gmail）；提交前请仔细核对拼写，若不慎错填请在提交后尽快联系客服核查。"
+            : "任意常用邮箱均可使用（不限 Gmail）；提交后系统立即自动占座发邀请，错填邮箱可能无法修改或退换。",
+        },
+        {
+          id: "no_merge_workspace",
+          lead: "接受邀请后切勿点击「合并个人空间」：",
+          text: "收到官方邀请邮件点 Join 加入独立工作区即可，弹窗询问时请勿点击「合并个人空间（Merge）」，该操作为官方不可逆机制。",
+        },
+        {
+          id: "warranty_and_backup",
+          lead: renewable ? "可续费说明与 30 天全保：" : "单月席位边界与 30 天全保：",
+          text: renewable
+            ? "本款支持到期前联系客服按月续费保留工作区；不含 API Credits，不续费时请在到期前自行备份重要对话；30 天内账号实际异常或封禁可带截图核实保障。"
+            : "本款为单月席位（不支持延月），不含 API Credits，到期前请自行备份重要对话；30 天内如遇账号实际异常或封禁请带截图核实保障，触及官方速率上限时需等待重置。",
+        },
+      ],
+      rules: [
+        {
+          lead: "独立工作区隐私保护：",
+          text: "在你自己的 ChatGPT 账号下启用独立 Business 工作区，对话数据默认不用于模型训练。",
+        },
+        {
+          lead: "查收官方邀请邮件：",
+          text: "留意主题包含「Invitation to join ChatGPT Business」的邮件，点 Join 加入即可（记得检查垃圾箱/推广邮件）。",
+        },
+        {
+          lead: "重要使用提醒：",
+          text: renewable
+            ? "请勿点击「合并个人空间」，请勿自行退出工作区或多人共享；本商品不含 API Credits，到期前可联系客服续月或自行备份对话。"
+            : "请勿点击「合并个人空间」，请勿自行退出工作区或多人共享；本商品不含 API Credits，单月到期前请自行备份重要对话。",
+        },
+      ],
+      waitingTitle: renewable
+        ? "正在排队发送可续费 ChatGPT Business 邀请"
+        : "正在自动发送 ChatGPT Business 官方邀请",
+      waitingFallbackEta: renewable
+        ? "提交邮箱后排队开通官方可续费席位，最晚 24 小时内发邀请邮件；到期前可联系客服续费保留工作区。"
+        : "提交邮箱后系统自动发起官方邀请，通常数分钟内送达、最晚 24 小时；请留意邮箱查收。",
+      waitingNote: "关掉页面也不会掉队，开通后本页会自动变绿提示，您也可以随时回来刷新查看。",
+      completedBannerTitle: "ChatGPT Business 官方邀请已发出",
+      completedHeading: "去邮箱点一下 Join，马上启用独立工作区",
+      completedSubtitle: "邀请邮件已发送到你刚才提交的邮箱，请按下面 3 步完成激活：",
+      completedSteps: [
+        {
+          lead: "第 1 步（查收邮件）：",
+          text: "打开你提交的邮箱（收件箱、垃圾箱或推广分类都看一眼），找到主题含「Invitation to join ChatGPT Business」的官方邮件。",
+        },
+        {
+          lead: "第 2 步（点击 Join 加入）：",
+          text: "点击邮件里的 Join 按钮，用同一个邮箱登录 ",
+          linkLabel: "chatgpt.com",
+          linkUrl: "https://chatgpt.com",
+          tail: "；如页面弹出提示，切勿点击「合并个人空间（Merge）」（官方机制不可撤销）。",
+        },
+        {
+          lead: "第 3 步（切换独立工作区）：",
+          text: renewable
+            ? "登录后切换到新的 Business 工作区即可使用（数据默认不用于训练，不含 API Credits）；到期前可联系客服续费延月，不续费请提前备份重要对话。"
+            : "登录后切换到新的 Business 工作区即可使用（数据默认不用于训练，不含 API Credits）；到期前请自行备份重要对话，30 天内如遇账号异常请带截图联系客服。",
+        },
+      ],
+      completedCtas: [
+        { label: "打开 ChatGPT 官网 (chatgpt.com)", url: "https://chatgpt.com", variant: "primary" },
+      ],
+    },
   };
 }
 
@@ -728,8 +1006,8 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
 
   gpt_plus_apple: {
     skuKey: "gpt_plus_apple",
-    title: "ChatGPT Plus 成品号（iOS直充·30天双保）",
-    shortLabel: "GPT Plus（iOS）",
+    title: "ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保）",
+    shortLabel: "GPT Plus（VIP PRO精选版）",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -748,7 +1026,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 ChatGPT Plus 账号密码，请稍候片刻",
-      "完成后页面会自动展示账号密码与 2FA 取码入口",
+      "完成后页面会自动展示账号密码与本页内置 2FA 6 位动态码",
       "关掉页面也不会丢进度，随时回来都能看到",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
@@ -760,8 +1038,8 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
 
   gpt_plus_ggpay: {
     skuKey: "gpt_plus_ggpay",
-    title: "ChatGPT Plus 成品号（GGPay直充·30天双保）",
-    shortLabel: "GPT Plus（GGPay）",
+    title: "ChatGPT Plus 独享成品号（VIP标准版·30天全保）",
+    shortLabel: "GPT Plus（VIP标准版）",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -780,7 +1058,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     courierWaitingPill: "等待出号中",
     waitingTips: [
       "正在自动提取 ChatGPT Plus 账号密码，请稍候片刻",
-      "完成后页面会自动展示账号密码与 2FA 取码入口",
+      "完成后页面会自动展示账号密码与本页内置 2FA 6 位动态码",
       "关掉页面也不会丢进度，随时回来都能看到",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
@@ -792,8 +1070,8 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
 
   gpt_pro_100: {
     skuKey: "gpt_pro_100",
-    title: "ChatGPT Pro 100 成品号（24h配号·7天双保）",
-    shortLabel: "GPT Pro 100",
+    title: "ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保）",
+    shortLabel: "GPT Pro 100（10x升级版）",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -802,7 +1080,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerWaitingStatusLabel: "24h 人工配号中",
     buyerCompletedStatusLabel: "已出号，直接登录",
     stepperSteps: ["确认须知", "24h 人工配号", "登录使用"],
-    chibiUnusedBubble: "ChatGPT Pro 100 提交后 24 小时内完成配号哦",
+    chibiUnusedBubble: "ChatGPT Pro 100（10x升级版）提交后 24 小时内人工现配交付哦",
     chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账密",
     chibiCompletedBubble: "Pro 100 账号配好啦，照着下方步骤登录就行！",
     courierNodes: ["核对兑换码", "24h人工配号", "提取账密"],
@@ -813,7 +1091,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     waitingTips: [
       "已进入 24 小时人工配号队列，配好后本页自动刷新展示账密",
       "关掉页面也不会掉队，随时重新打开本链接就能查看",
-      "配号完成后记得及时保存登录信息与 2FA 密钥",
+      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",
@@ -1157,105 +1435,14 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     },
   },
 
-  gpt_business_slot_1m: {
-    skuKey: "gpt_business_slot_1m",
-    title: "ChatGPT Business 独享席位（1个月全保·自己邮箱）",
-    shortLabel: "GPT Business 席位",
-    category: "chatgpt",
-    productType: "slot",
-    fulfillmentFlow: "generic_slot",
-    deliveryFormat: "slot_invite",
-    buyerProcessingStatusLabel: "正在提交开通申请",
-    buyerWaitingStatusLabel: "排队发邀请中",
-    buyerCompletedStatusLabel: "官方邀请已发出",
-    stepperSteps: ["填写邮箱", "排队发邀请", "接受邀请使用"],
-    chibiUnusedBubble: "填写你平时登 ChatGPT 的邮箱（不限 Gmail），最晚 24 小时开通！",
-    chibiWaitingBubble: "正在排队发送 ChatGPT Business 官方邀请，关掉页面也会继续处理",
-    chibiCompletedBubble: "官方邀请发出去啦，快去邮箱点 Join 就能用独享空间！",
-    courierNodes: ["核对兑换码", "提交邮箱", "排队发邀请"],
-    courierValidatingCaption: "正在核对兑换码与邮箱信息，马上安排排队…",
-    courierPurchasingCaption: "正在向官方渠道提交 ChatGPT Business 席位申请…",
-    courierWaitingCaption: "已进入开通队列，最晚 24 小时内发送官方 Workspace 邀请邮件到你的邮箱",
-    courierWaitingPill: "排队发邀请中",
-    waitingTips: [
-      "你的邮箱已提交，正在排队发送 ChatGPT Business 官方邀请邮件",
-      "最晚 24 小时内开通独享 Workspace，关掉页面也会继续处理",
-      "邀请发出后页面会自动变绿，记得同时留意收件箱与垃圾箱",
-    ],
-    pokeLines: GENERIC_SLOT_POKE_LINES,
-    bloomTitle: "官方邀请已发出！",
-    bloomSub: "请打开邮箱查收 ChatGPT Business 邀请邮件并点击加入…",
-    manualRefreshCompletedToast: "ChatGPT Business 官方邀请已发出！快去邮箱查收吧。",
-    slotConfig: {
-      heading: "填写要开通 ChatGPT Business 的邮箱",
-      subtitle: "支持任意常用邮箱（不限 Gmail），系统将向该邮箱发送官方独享 Workspace 邀请。",
-      emailLabel: "接收邀请的 ChatGPT 邮箱（任意常用邮箱均可）",
-      emailPlaceholder: "例如：yourname@example.com",
-      emailHelper: "请填写你可以正常收邮件、用于登录 chatgpt.com 的个人邮箱，不要求必须是 Gmail。",
-      emailWarning:
-        "请仔细核对邮箱拼写！提交后将进入 24 小时开通队列；如不慎填错邮箱或遇到异常，请在提交后 24 小时内联系客服核实处理。",
-      submitLabel: "确认邮箱 · 提交开通申请",
-      submittingLabel: "正在提交开通申请，请稍等…",
-      submitSuccessToast: "邮箱已提交！最晚 24 小时内将发送官方邀请到你的邮箱。",
-      checks: [
-        {
-          id: "valid_email",
-          lead: "邮箱可正常收信并登录 ChatGPT：",
-          text: "任意常用邮箱均可使用（不限 Gmail），建议确保该邮箱收件正常，方便接收官方邀请邮件。",
-        },
-        {
-          id: "sla_and_error",
-          lead: "开通时效与错填处理：",
-          text: "提交后排队向所填邮箱发送官方邀请，最晚 24 小时内开通独享 Workspace；若填错邮箱或未收到邀请，支持 24 小时内联系客服核实处理。",
-        },
-        {
-          id: "warranty_scope",
-          lead: "30 天全保说明：",
-          text: "质保覆盖 30 天内账号实际异常或封禁（请带错误截图联系核实）；正常使用达到官方速率上限时需等待重置，不支持为绕过额度限制而随意更换账号。",
-        },
-      ],
-      rules: [
-        {
-          lead: "独享私密空间：",
-          text: "开通后在你自己的 ChatGPT 账号下启用全新独立的 Business Workspace，数据独立保存。",
-        },
-        {
-          lead: "查收邀请邮件：",
-          text: "开通完成后会收到主题包含「Invitation to join ChatGPT Business」的官方邮件，点 Join 即可加入。",
-        },
-        {
-          lead: "使用提醒：",
-          text: "加入后请勿自行退出工作区，也不要将账号分享给多人同时使用。",
-        },
-      ],
-      waitingTitle: "正在排队发送 ChatGPT Business 官方邀请",
-      waitingFallbackEta: "提交后排队发邀请到您的邮箱，最晚 24 小时内开通独享 Workspace。",
-      waitingNote: "关掉页面也不会掉队，开通后本页会自动变绿提示，您也可以随时回来刷新查看。",
-      completedBannerTitle: "ChatGPT Business 官方邀请已发出",
-      completedHeading: "去邮箱点一下加入，马上开始使用",
-      completedSubtitle: "邀请邮件已发送到你刚才提交的邮箱，请按下面 3 步完成激活：",
-      completedSteps: [
-        {
-          lead: "第 1 步（查收邮件）：",
-          text: "打开你提交的邮箱（收件箱、垃圾箱或推广分类都看一眼），找到来自 OpenAI / ChatGPT 的「Invitation to join ChatGPT Business」邮件。",
-        },
-        {
-          lead: "第 2 步（点击加入）：",
-          text: "点击邮件里的 Join 按钮，用同一个邮箱登录 ",
-          linkLabel: "chatgpt.com",
-          linkUrl: "https://chatgpt.com",
-          tail: "。",
-        },
-        {
-          lead: "第 3 步（切换工作区）：",
-          text: "登录后在页面左上角或个人菜单中选择新加入的 Business 工作区，即可开始使用；如 30 天内出现账号实际异常，请带错误截图联系客服处理。",
-        },
-      ],
-      completedCtas: [
-        { label: "打开 ChatGPT 官网 (chatgpt.com)", url: "https://chatgpt.com", variant: "primary" },
-      ],
-    },
-  },
+  gpt_business_slot_1m: makeChatGptBusinessSlotProfile(false),
+  gpt_business_slot_renewable: makeChatGptBusinessSlotProfile(true),
+
+  codex_api_10m: makeCodexVip2Profile("codex_api_10m", "10M", "开发者额度"),
+  codex_api_50m: makeCodexVip2Profile("codex_api_50m", "50M", "开发者额度"),
+  codex_api_100m: makeCodexVip2Profile("codex_api_100m", "100M", "高阶额度"),
+  codex_api_200m: makeCodexVip2Profile("codex_api_200m", "200M", "重度开发额度"),
+  codex_api_500m: makeCodexVip2Profile("codex_api_500m", "500M", "旗舰开发额度"),
 
   adobe_cc_account_1m: {
     skuKey: "adobe_cc_account_1m",
@@ -1482,6 +1669,12 @@ export const ALL_SKU_KEYS: SkuKey[] = [
   "gpt_plus_ggpay",
   "gpt_pro_100",
   "gpt_business_slot_1m",
+  "gpt_business_slot_renewable",
+  "codex_api_10m",
+  "codex_api_50m",
+  "codex_api_100m",
+  "codex_api_200m",
+  "codex_api_500m",
   "gmail_ytb_trial",
   "gmail_new_recovery",
   "gmail_multi_trial",

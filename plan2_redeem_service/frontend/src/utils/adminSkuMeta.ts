@@ -32,6 +32,17 @@ function makeClaudeVip3AdminMeta(quota: "100M" | "200M"): AdminSkuMeta {
   };
 }
 
+function makeCodexVip2AdminMeta(quota: "10M" | "50M" | "100M" | "200M" | "500M"): AdminSkuMeta {
+  return {
+    adminDeliveryModeTitle: "Codex API 秒发（VIP2）",
+    adminIssueHint: `Codex API ${quota} 额度（VIP2 线路，redeem.teamsoclo.site 换 Key，Base URL gpt.teamsoclo.site/v1，支持 gpt-6.1-sol / gpt-6-sol / gpt-6-luna / gpt-5.6-sol，30 天全保），买家点确认秒发 CDK。`,
+    adminDeliveryLabel: "交付 API 凭据",
+    adminOrderTagLabel: "Codex API",
+    adminWaitingStatusLabel: "等待发放 API",
+    adminCompletedStatusLabel: "已发 API 完成",
+  };
+}
+
 function makeElevenLabsAdminMeta(credits: "131K" | "300K" | "1M"): AdminSkuMeta {
   return {
     adminDeliveryModeTitle: "Vibi.Pro 激活码秒发",
@@ -81,27 +92,27 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminCompletedStatusLabel: "已完成",
   },
   gpt_plus_apple: {
-    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminDeliveryModeTitle: "成品号秒发（VIP PRO精选版）",
     adminIssueHint:
-      "ChatGPT Plus iOS 直充成品号（30 天双保），买家打开链接点确认后秒发账号密码与 2FA 信息。",
+      "ChatGPT Plus 独享成品号（VIP PRO精选版·30 天全保），买家打开链接点确认后秒发账密与 2FA 密钥（前端内置 6 位动态取码）。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
   },
   gpt_plus_ggpay: {
-    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminDeliveryModeTitle: "成品号秒发（VIP标准版）",
     adminIssueHint:
-      "ChatGPT Plus GGPay 直充成品号（30 天双保），买家打开链接点确认后秒发账号密码与 2FA 信息。",
+      "ChatGPT Plus 独享成品号（VIP标准版·30 天全保），买家打开链接点确认后秒发账密与 2FA 密钥（前端内置 6 位动态取码）。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
   },
   gpt_pro_100: {
-    adminDeliveryModeTitle: "成品号 · 24h 人工配号",
+    adminDeliveryModeTitle: "成品号 · 10x升级版 · 24h配号",
     adminIssueHint:
-      "ChatGPT Pro 100 成品号（24 小时内人工配号，7 天双保），提交后由系统自动轮询上游并回显账密。",
+      "ChatGPT Pro 100 独享成品号（10x升级版·24 小时内人工现配·排单不可取消·7 天双保），提交后系统自动轮询上游并回显账密与 2FA。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     adminWaitingStatusLabel: "24h 人工配号中",
@@ -162,11 +173,20 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminCompletedStatusLabel: "已发链接完成",
   },
   gpt_business_slot_1m: {
-    adminDeliveryModeTitle: "官方邮箱邀请席位（24h 内开通）",
+    adminDeliveryModeTitle: "官方邮箱邀请席位（自动开通·单月）",
     adminIssueHint:
-      "ChatGPT Business 独享席位（接受任意常用邮箱，提交后排队发官方 Workspace 邀请，最晚 24 小时开通，30 天全保）。",
+      "ChatGPT Business 独享席位（自己邮箱·自动开通·30 天全保·单月不可续，提交即自动占座，前端已启用邮箱二次输入与弹窗确认）。",
     adminDeliveryLabel: "收邀请邮箱",
     adminOrderTagLabel: "席位",
+    adminWaitingStatusLabel: "排队发邀请中",
+    adminCompletedStatusLabel: "已完成",
+  },
+  gpt_business_slot_renewable: {
+    adminDeliveryModeTitle: "官方邮箱邀请席位（旗舰可续费）",
+    adminIssueHint:
+      "ChatGPT Business 旗舰可续费席位（自己邮箱·可按月续费保留工作区·最晚 24h 发邀请·30 天全保，前端已启用邮箱二次输入与弹窗确认）。",
+    adminDeliveryLabel: "收邀请邮箱",
+    adminOrderTagLabel: "可续席位",
     adminWaitingStatusLabel: "排队发邀请中",
     adminCompletedStatusLabel: "已完成",
   },
@@ -192,6 +212,11 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
   claude_api_50m: makeClaudeVip2AdminMeta("50M"),
   claude_api_100m: makeClaudeVip3AdminMeta("100M"),
   claude_api_200m: makeClaudeVip3AdminMeta("200M"),
+  codex_api_10m: makeCodexVip2AdminMeta("10M"),
+  codex_api_50m: makeCodexVip2AdminMeta("50M"),
+  codex_api_100m: makeCodexVip2AdminMeta("100M"),
+  codex_api_200m: makeCodexVip2AdminMeta("200M"),
+  codex_api_500m: makeCodexVip2AdminMeta("500M"),
   elevenlabs_131k: makeElevenLabsAdminMeta("131K"),
   elevenlabs_300k: makeElevenLabsAdminMeta("300K"),
   elevenlabs_1m: makeElevenLabsAdminMeta("1M"),

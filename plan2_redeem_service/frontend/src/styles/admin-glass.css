@@ -708,6 +708,26 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.40);
 }
 
+.admin-glass-stage .price-bar-fill.is-warning {
+  background: linear-gradient(90deg, #f59e0b 0%, #d97706 100%);
+  box-shadow:
+    0 2px 10px rgba(217, 119, 6, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.admin-glass-stage .ops-status-badges {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-glass-stage .ops-meta-val.is-warning {
+  color: #b45309;
+  font-weight: 700;
+}
+
 /* =========================================================================
    Order Progress Hierarchy:
    Row 1: 4 Priority Action Cards  |  Row 2: 1 Compact 4-Capsule Summary Strip
