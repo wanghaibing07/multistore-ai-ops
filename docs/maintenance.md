@@ -191,6 +191,7 @@ git status -sb
 - **利润与预期不一致**：依次核对付款日期范围、退款状态、实付/净额口径、采购成本确认状态与待核对清单，先定位来源层和计算层差异。
 - **Windows 桌面脚本闪退**：在 PowerShell 中直接运行 `.\scripts\start-desktop.ps1` 查看具体异常，常见原因为 `uv` 环境未同步、端口冲突或初始密码文件缺失。
 - **方案 2 线上报备或回调异常**：先用 `plan2-cloud.ps1 -Action logs -Lines 120` 查脱敏日志；Telegram Web K 失败时核对 `PLAYWRIGHT_BROWSERS_PATH` 是否在 `/home`/`/root` 之外且 `plan2` 用户可读，并确认管理员后台是否需要点击重试报备。
+- **方案 2 异步直发单（如 `gpt_pro_100`）上游显示完成但 API 空凭据**：在云端 `.env` 配置 `PLAN2_TG_BOT_DELIVERY_ENABLED=true` 与 `PLAN2_TG_BOT_TARGET=<Bot 的数字 peerId>` 后，后台轮询与管理员手动「查询上游」会自动复用既有 Telegram 会话从上游 Bot 拉取对应单号凭据并完成交付（总览页可查看「TG 机器人自动取号」就绪状态）；若 Telegram 会话掉线或 Bot 改版导致未命中，可在管理后台订单抽屉使用「人工补录凭据并完成（兜底）」直接粘贴凭据落库，无需向 Canboso 重复下单。
 
 ## 变更与发布检查清单
 

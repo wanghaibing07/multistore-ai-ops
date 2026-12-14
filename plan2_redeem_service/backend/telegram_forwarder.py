@@ -26,6 +26,542 @@ ERROR_PREFIX_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning
 WEB_MIN_TIMEOUT_SECONDS = 30.0
 WEB_DEFAULT_TIMEOUT_SECONDS = 45.0
 
+_BOT_ORDER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])ORDER[A-Za-z0-9]{4,32}(?![A-Za-z0-9])", re.IGNORECASE)
+_BOT_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_BOT_FIND_SUMMARY_RE = re.compile(
+    r"(?:找到\s*\d+\s*个与.+相关的订单|found\s+\d+\s+(?:matching\s+)?orders?)",
+    re.IGNORECASE,
+)
+_BOT_COPY_LINE_RE = re.compile(r"^(?:copy|copied|复制|已复制)$", re.IGNORECASE)
+_BOT_COPY_PREFIX_RE = re.compile(r"^(?:copy|copied|复制|已复制)(?:\s+|[:：]\s*)", re.IGNORECASE)
+_BOT_INLINE_SPLIT_RE = re.compile(
+    r"(?:您的账号|账号信息|账号如下|交付内容|your\s+account|account)\s*[:：]\s*",
+    re.IGNORECASE,
+)
+_BOT_COMPLETION_CUES = (
+    "已完成",
+    "您的账号",
+    "账号信息",
+    "账号如下",
+    "发货完成",
+    "交付完成",
+    "已交付",
+    "completed",
+    "delivered",
+    "your account",
+    "account:",
+)
+_BOT_REJECT_CUES = (
+    "已受理",
+    "正在等待处理",
+    "等待处理",
+    "排队中",
+    "处理中",
+    "已取消",
+    "已退款",
+    "退款成功",
+    "未找到",
+    "不存在",
+    "order received",
+    "order pending",
+    "order cancelled",
+    "order canceled",
+    "order refunded",
+    "order failed",
+)
+_BOT_ENGLISH_REJECT_RE = re.compile(
+    r"\b(?:order\s+received|pending|processing|cancelled|canceled|refunded|failed)\b",
+    re.IGNORECASE,
+)
+_BOT_MENU_NOISE_CUES = (
+    "欢迎使用",
+    "主菜单",
+    "请选择",
+    "可用命令",
+    "/start",
+    "/help",
+    "/find",
+    "/orders",
+    "查询余额",
+    "联系客服",
+    "welcome to",
+    "main menu",
+)
+_BOT_CREDENTIAL_HINTS = (
+    "账号",
+    "邮箱",
+    "密码",
+    "密钥",
+    "激活码",
+    "兑换码",
+    "卡密",
+    "password",
+    "email",
+    "token",
+    "api key",
+    "sk-",
+    "2fa",
+    "totp",
+)
+_BOT_ADVISORY_CUES = (
+    "请勿",
+    "切勿",
+    "不要修改",
+    "勿改",
+    "不要泄露",
+    "请妥善保管",
+    "质保说明",
+    "售后说明",
+    "使用说明",
+    "使用教程",
+    "操作教程",
+    "注意事项",
+    "温馨提示",
+    "do not change",
+    "don't change",
+    "do not share",
+    "don't share",
+    "tutorial",
+    "instructions",
+)
+_BOT_ADVISORY_PREFIX_RE = re.compile(
+    r"^(?:温馨提示|重要提示|注意事项|提示|注意|说明|教程|帮助|guide|tip|tips|note|warning|notice|docs?)\s*[:：]",
+    re.IGNORECASE,
+)
+_BOT_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_BOT_DOC_URL_RE = re.compile(
+    r"https?://(?:docs|help|support|wiki|guide|faq)\.",
+    re.IGNORECASE,
+)
+_BOT_CLAIM_URL_RE = re.compile(
+    r"https?://\S*(?:/(?:r|redeem|invite|claim|activate|gift|join|login|auth)/|\b(?:redeem|invite|claim|token)=)\S*",
+    re.IGNORECASE,
+)
+_BOT_SECRET_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b")
+_BOT_CREDENTIAL_KV_RE = re.compile(
+    r"^\s*(?:[-•*]\s*)?(账号邮箱|登录邮箱|登录账号|账号|邮箱|登录密码|密码|2fa\s*密钥|2fa|totp|密钥|激活码|兑换码|卡密|account|email|username|user|password|pass|pwd|secret|token|api[\s_-]*key|redeem[\s_-]*code|license)\s*[:：=]\s*(\S.+?)\s*$",
+    re.IGNORECASE,
+)
+_BOT_STRONG_KV_SECRET_KEYS = (
+    "密码",
+    "密钥",
+    "2fa",
+    "totp",
+    "激活码",
+    "兑换码",
+    "卡密",
+    "password",
+    "pass",
+    "pwd",
+    "secret",
+    "token",
+    "api",
+    "redeem",
+    "license",
+)
+_BOT_ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9_@.+*/=-]{4,}")
+_BOT_CJK_PROSE_RE = re.compile(r"[\u4e00-\u9fff]{4,}")
+
+
+def _is_advisory_or_guide_line(line: str) -> bool:
+    stripped = str(line or "").strip()
+    if not stripped:
+        return True
+    low = stripped.lower()
+    if any(cue in low for cue in _BOT_ADVISORY_CUES):
+        return True
+    if _BOT_DOC_URL_RE.search(stripped):
+        return True
+    if _BOT_ADVISORY_PREFIX_RE.match(stripped):
+        if (
+            not _BOT_EMAIL_RE.search(stripped)
+            and not _BOT_SECRET_TOKEN_RE.search(stripped)
+            and not any(delim in stripped for delim in ("|", "----", "\t"))
+        ):
+            return True
+    return False
+
+
+def _is_advisory_or_guide_text(text: str) -> bool:
+    lines = [line.strip() for line in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n") if line.strip()]
+    if not lines:
+        return True
+    return all(_is_advisory_or_guide_line(line) for line in lines)
+
+
+def _has_strong_credential_kv(text: str) -> bool:
+    kv_count = 0
+    has_secret_kv = False
+    for raw_line in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.strip()
+        if not line or _is_advisory_or_guide_line(line):
+            continue
+        match = _BOT_CREDENTIAL_KV_RE.match(line)
+        if not match:
+            continue
+        key = match.group(1).strip().lower()
+        val = match.group(2).strip()
+        if not val or _BOT_DOC_URL_RE.search(val):
+            continue
+        if not _BOT_ASCII_TOKEN_RE.search(val):
+            continue
+        if _BOT_CJK_PROSE_RE.search(val) and not _BOT_EMAIL_RE.search(val):
+            continue
+        kv_count += 1
+        if any(k in key for k in _BOT_STRONG_KV_SECRET_KEYS):
+            has_secret_kv = True
+    return kv_count >= 2 or (kv_count >= 1 and has_secret_kv)
+
+
+def clean_bot_credential_text(raw: Any) -> str:
+    text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return ""
+    lines = [line.rstrip() for line in text.split("\n")]
+    while lines and (not lines[0].strip() or _BOT_COPY_LINE_RE.match(lines[0].strip())):
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if not lines:
+        return ""
+    first_clean = _BOT_COPY_PREFIX_RE.sub("", lines[0].lstrip(), count=1).strip()
+    if first_clean:
+        lines[0] = first_clean
+    elif len(lines) > 1:
+        lines.pop(0)
+        while lines and (not lines[0].strip() or _BOT_COPY_LINE_RE.match(lines[0].strip())):
+            lines.pop(0)
+    return "\n".join(lines).strip()
+
+
+def _has_bot_reject_cue(text: str, *, allow_english_words: bool = True) -> bool:
+    low = str(text or "").lower()
+    if any(cue in low for cue in _BOT_REJECT_CUES):
+        return True
+    if allow_english_words and _BOT_ENGLISH_REJECT_RE.search(low):
+        return True
+    return False
+
+
+def _looks_like_credential_payload(text: str, *, order_code: str = "", strong_only: bool = False) -> bool:
+    cleaned = clean_bot_credential_text(text)
+    if not cleaned or len(cleaned) > 2000:
+        return False
+    norm_order = str(order_code or "").strip().upper()
+    if norm_order and cleaned.upper() == norm_order:
+        return False
+    if _BOT_ORDER_TOKEN_RE.search(cleaned):
+        return False
+    if _BOT_FIND_SUMMARY_RE.search(cleaned):
+        return False
+    low = cleaned.lower()
+    if any(cue in low for cue in _BOT_MENU_NOISE_CUES):
+        return False
+    if _has_bot_reject_cue(cleaned, allow_english_words=False):
+        return False
+    if _BOT_EMAIL_RE.search(cleaned):
+        return True
+    for delim in ("|", "----", "\t"):
+        if delim in cleaned:
+            parts = [part.strip() for part in cleaned.split(delim) if part.strip()]
+            if len(parts) >= 2 and sum(len(p) for p in parts) >= 8:
+                return True
+    if _BOT_SECRET_TOKEN_RE.search(cleaned):
+        return True
+    if _has_strong_credential_kv(cleaned):
+        return True
+    if strong_only:
+        return False
+    if _BOT_ENGLISH_REJECT_RE.search(low):
+        return False
+    if _is_advisory_or_guide_text(cleaned):
+        return False
+    if _BOT_CLAIM_URL_RE.search(cleaned) and not _BOT_DOC_URL_RE.search(cleaned):
+        return True
+    if any(hint in low for hint in _BOT_CREDENTIAL_HINTS):
+        if len(cleaned) >= 8 and any(ch in cleaned for ch in (":", "：", "=", "|", "@", "/", "\n")):
+            return True
+    return False
+
+
+def _extract_credential_from_code_blocks(
+    code_blocks: Iterable[Any],
+    full_text: str,
+    *,
+    order_code: str,
+    strong_only: bool = False,
+    is_anchor: bool = False,
+) -> tuple[str, str]:
+    norm_order = str(order_code or "").strip().upper()
+    non_trivial_blocks: list[str] = []
+    for block in code_blocks or ():
+        cleaned = clean_bot_credential_text(block)
+        if not cleaned:
+            continue
+        if norm_order and cleaned.upper() == norm_order:
+            continue
+        if is_anchor and _BOT_ORDER_TOKEN_RE.search(cleaned):
+            continue
+        non_trivial_blocks.append(cleaned)
+    if not non_trivial_blocks:
+        return "", ""
+
+    block_source = "inline_code_block" if is_anchor else "code_block"
+    if len(non_trivial_blocks) == 1:
+        single = non_trivial_blocks[0]
+        if _looks_like_credential_payload(single, order_code=norm_order, strong_only=strong_only):
+            return single, block_source
+        return "", ""
+
+    if all(
+        _looks_like_credential_payload(block, order_code=norm_order, strong_only=strong_only)
+        for block in non_trivial_blocks
+    ):
+        return "\n".join(non_trivial_blocks), block_source
+
+    if not is_anchor:
+        cleaned_full = clean_bot_credential_text(full_text)
+        if (
+            cleaned_full
+            and _has_strong_credential_kv(cleaned_full)
+            and _looks_like_credential_payload(cleaned_full, order_code=norm_order, strong_only=strong_only)
+        ):
+            return cleaned_full, "message_text"
+        joined = "\n".join(non_trivial_blocks)
+        if _looks_like_credential_payload(joined, order_code=norm_order, strong_only=strong_only):
+            return joined, block_source
+        if cleaned_full and _looks_like_credential_payload(cleaned_full, order_code=norm_order, strong_only=strong_only):
+            return cleaned_full, "message_text"
+        return "", ""
+
+    joined = "\n".join(non_trivial_blocks)
+    if _looks_like_credential_payload(joined, order_code=norm_order, strong_only=strong_only):
+        return joined, block_source
+    return "", ""
+
+
+def _extract_inline_credential_from_anchor(
+    anchor_text: str,
+    order_code: str,
+    code_blocks: Iterable[Any],
+    *,
+    strong_only: bool = False,
+) -> tuple[str, str]:
+    order_re = re.compile(rf"(?<![A-Za-z0-9]){re.escape(order_code)}(?![A-Za-z0-9])", re.IGNORECASE)
+    trailing_lines: list[str] = []
+    saw_order = False
+    for raw_line in anchor_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if order_re.search(line):
+            saw_order = True
+            continue
+        if saw_order:
+            low_line = line.lower()
+            if any(cue in low_line for cue in _BOT_COMPLETION_CUES) and not _looks_like_credential_payload(
+                line, order_code=order_code, strong_only=True
+            ):
+                continue
+            if _is_advisory_or_guide_line(line):
+                continue
+            trailing_lines.append(line)
+
+    norm_order = str(order_code or "").strip().upper()
+    non_trivial_anchor_blocks = [
+        cleaned
+        for block in (code_blocks or ())
+        if (cleaned := clean_bot_credential_text(block))
+        and cleaned.upper() != norm_order
+        and not _BOT_ORDER_TOKEN_RE.search(cleaned)
+    ]
+    if len(non_trivial_anchor_blocks) > 1 and trailing_lines:
+        joined_trailing = clean_bot_credential_text("\n".join(trailing_lines))
+        if (
+            joined_trailing
+            and _has_strong_credential_kv(joined_trailing)
+            and all(block in joined_trailing for block in non_trivial_anchor_blocks)
+            and _looks_like_credential_payload(joined_trailing, order_code=order_code, strong_only=strong_only)
+        ):
+            return joined_trailing, "inline"
+
+    block_cred, block_source = _extract_credential_from_code_blocks(
+        code_blocks,
+        anchor_text,
+        order_code=order_code,
+        strong_only=strong_only,
+        is_anchor=True,
+    )
+    if block_cred:
+        return block_cred, block_source
+
+    match = _BOT_INLINE_SPLIT_RE.search(anchor_text)
+    if match:
+        remainder = clean_bot_credential_text(anchor_text[match.end() :])
+        if remainder and _looks_like_credential_payload(remainder, order_code=order_code, strong_only=strong_only):
+            return remainder, "inline"
+
+    if trailing_lines:
+        joined = clean_bot_credential_text("\n".join(trailing_lines))
+        if joined and _looks_like_credential_payload(joined, order_code=order_code, strong_only=strong_only):
+            return joined, "inline"
+    return "", ""
+
+
+def extract_bot_order_delivery(
+    messages: Iterable[dict[str, Any]],
+    order_code: str,
+) -> Optional[dict[str, Any]]:
+    norm_order = str(order_code or "").strip().upper()
+    if not norm_order:
+        return None
+    order_re = re.compile(rf"(?<![A-Za-z0-9]){re.escape(norm_order)}(?![A-Za-z0-9])", re.IGNORECASE)
+
+    incoming_by_id: dict[int, dict[str, Any]] = {}
+    for item in messages or ():
+        if not isinstance(item, dict):
+            continue
+        if bool(item.get("is_out")):
+            continue
+        raw_id = item.get("id")
+        try:
+            mid = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if mid <= 0:
+            continue
+        raw_blocks = item.get("code_blocks") or []
+        code_blocks = [str(b) for b in raw_blocks if str(b or "").strip()] if isinstance(raw_blocks, list) else []
+        incoming_by_id[mid] = {
+            "id": mid,
+            "text": str(item.get("text") or ""),
+            "code_blocks": code_blocks,
+        }
+
+    if not incoming_by_id:
+        return None
+
+    ordered = [incoming_by_id[mid] for mid in sorted(incoming_by_id)]
+    anchor_indices = [
+        idx for idx, msg in enumerate(ordered) if order_re.search(msg["text"])
+    ]
+    for idx in reversed(anchor_indices):
+        anchor = ordered[idx]
+        anchor_text = anchor["text"]
+        anchor_mid = anchor["id"]
+        if _BOT_FIND_SUMMARY_RE.search(anchor_text):
+            continue
+        other_orders = {
+            tok.upper() for tok in _BOT_ORDER_TOKEN_RE.findall(anchor_text) if tok.upper() != norm_order
+        }
+        if other_orders:
+            continue
+        low_anchor = anchor_text.lower()
+        has_completion = any(cue in low_anchor for cue in _BOT_COMPLETION_CUES)
+        has_reject = _has_bot_reject_cue(anchor_text, allow_english_words=True)
+        if has_reject and not has_completion:
+            continue
+
+        inline_cred, inline_source = _extract_inline_credential_from_anchor(
+            anchor_text,
+            norm_order,
+            anchor["code_blocks"],
+            strong_only=True,
+        )
+        if inline_cred:
+            return {
+                "order_code": norm_order,
+                "credential_text": inline_cred,
+                "order_message_id": anchor_mid,
+                "delivery_message_id": anchor_mid,
+                "source": inline_source,
+            }
+
+        if not has_completion:
+            weak_inline, weak_source = _extract_inline_credential_from_anchor(
+                anchor_text,
+                norm_order,
+                anchor["code_blocks"],
+                strong_only=False,
+            )
+            if weak_inline:
+                return {
+                    "order_code": norm_order,
+                    "credential_text": weak_inline,
+                    "order_message_id": anchor_mid,
+                    "delivery_message_id": anchor_mid,
+                    "source": weak_source,
+                }
+            continue
+
+        for cand in ordered[idx + 1 : idx + 3]:
+            cand_mid = cand["id"]
+            if cand_mid <= anchor_mid:
+                continue
+            if cand_mid - anchor_mid > 500:
+                break
+            cand_text = cand["text"]
+            cand_blocks = cand["code_blocks"]
+            combined_check = "\n".join([cand_text, *cand_blocks])
+            if _BOT_ORDER_TOKEN_RE.search(combined_check):
+                break
+            if _BOT_FIND_SUMMARY_RE.search(cand_text):
+                break
+            low_cand = cand_text.lower()
+            if any(cue in low_cand for cue in _BOT_MENU_NOISE_CUES):
+                break
+            if _has_bot_reject_cue(cand_text, allow_english_words=False):
+                break
+            if (
+                not cand_blocks
+                and not _BOT_EMAIL_RE.search(cand_text)
+                and not any(d in cand_text for d in ("|", "----", "\t"))
+                and _BOT_ENGLISH_REJECT_RE.search(low_cand)
+            ):
+                break
+
+            block_cred, block_source = _extract_credential_from_code_blocks(
+                cand_blocks,
+                cand_text,
+                order_code=norm_order,
+                strong_only=False,
+                is_anchor=False,
+            )
+            if block_cred:
+                return {
+                    "order_code": norm_order,
+                    "credential_text": block_cred,
+                    "order_message_id": anchor_mid,
+                    "delivery_message_id": cand_mid,
+                    "source": block_source,
+                }
+
+            cleaned_cand = clean_bot_credential_text(cand_text)
+            if cleaned_cand and _looks_like_credential_payload(cleaned_cand, order_code=norm_order):
+                return {
+                    "order_code": norm_order,
+                    "credential_text": cleaned_cand,
+                    "order_message_id": anchor_mid,
+                    "delivery_message_id": cand_mid,
+                    "source": "message_text",
+                }
+
+        weak_inline, weak_source = _extract_inline_credential_from_anchor(
+            anchor_text,
+            norm_order,
+            anchor["code_blocks"],
+            strong_only=False,
+        )
+        if weak_inline:
+            return {
+                "order_code": norm_order,
+                "credential_text": weak_inline,
+                "order_message_id": anchor_mid,
+                "delivery_message_id": anchor_mid,
+                "source": weak_source,
+            }
+    return None
+
 
 def normalize_web_timeout_seconds(timeout_seconds: Any) -> float:
     if timeout_seconds is None or timeout_seconds == "":
@@ -134,10 +670,24 @@ async def _resolve_entity(client: Any, target_text: str) -> Any:
 class DryRunTelegramForwarder:
     transport = "dry_run"
 
-    def __init__(self, enabled: bool = False, target: str = ""):
+    def __init__(
+        self,
+        enabled: bool = False,
+        target: str = "",
+        *,
+        bot_delivery_enabled: bool = False,
+        bot_target: str = "",
+        bot_deliveries: Optional[dict[str, str]] = None,
+    ):
         self.enabled = bool(enabled)
         self.target = str(target or "")
+        self.bot_delivery_enabled = bool(bot_delivery_enabled)
+        self.bot_target = str(bot_target or "")
+        self.bot_deliveries: dict[str, str] = {
+            str(k).strip().upper(): str(v) for k, v in (bot_deliveries or {}).items() if str(k or "").strip()
+        }
         self.sent: list[dict[str, Any]] = []
+        self.fetched_orders: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._seq = 0
 
@@ -148,6 +698,14 @@ class DryRunTelegramForwarder:
     @property
     def is_ready(self) -> bool:
         return bool(self.enabled and self.target.strip())
+
+    @property
+    def bot_target_configured(self) -> bool:
+        return bool(self.bot_target.strip())
+
+    @property
+    def bot_delivery_ready(self) -> bool:
+        return bool(self.bot_delivery_enabled and self.bot_target.strip())
 
     def send_text(self, text: str) -> dict[str, Any]:
         with self._lock:
@@ -168,6 +726,33 @@ class DryRunTelegramForwarder:
     def verify_connection(self) -> dict[str, Any]:
         return {"ok": self.is_ready, "mode": "dry_run", "target": self.target.strip()}
 
+    def fetch_order_delivery(self, order_code: str, target: Optional[str] = None) -> Optional[dict[str, Any]]:
+        resolved_target = (self.bot_target if target is None else str(target or "")).strip()
+        if not self.bot_delivery_enabled or not resolved_target:
+            raise TelegramForwardError("Telegram bot delivery fetcher is not configured")
+        norm_order = str(order_code or "").strip().upper()
+        with self._lock:
+            self.fetched_orders.append(
+                {
+                    "order_code": norm_order,
+                    "target": resolved_target,
+                    "fetched_at": now_iso(),
+                }
+            )
+            raw = self.bot_deliveries.get(norm_order)
+        cleaned = clean_bot_credential_text(raw)
+        if not cleaned:
+            return None
+        return {
+            "order_code": norm_order,
+            "credential_text": cleaned,
+            "order_message_id": 1,
+            "delivery_message_id": 2,
+            "target": resolved_target,
+            "source": "dry_run",
+            "fetched_at": now_iso(),
+        }
+
 
 class TelegramWarrantyForwarder:
     transport = "telethon"
@@ -183,12 +768,16 @@ class TelegramWarrantyForwarder:
         min_interval_seconds: float = 1.5,
         *,
         client_factory: Optional[Callable[[], Any]] = None,
+        bot_delivery_enabled: bool = False,
+        bot_target: str = "",
     ):
         self.enabled = bool(enabled)
         self.api_id = int(api_id or 0)
         self.api_hash = str(api_hash or "")
         self.session = str(session or "")
         self.target = str(target or "")
+        self.bot_delivery_enabled = bool(bot_delivery_enabled)
+        self.bot_target = str(bot_target or "")
         self.timeout_seconds = max(1.0, float(timeout_seconds or 20.0))
         self.min_interval_seconds = max(0.0, float(min_interval_seconds))
         self._client_factory = client_factory
@@ -209,8 +798,22 @@ class TelegramWarrantyForwarder:
             and self.target.strip()
         )
 
-    def _secrets(self) -> tuple[str, ...]:
-        return (self.api_hash, self.session)
+    @property
+    def bot_target_configured(self) -> bool:
+        return bool(self.bot_target.strip())
+
+    @property
+    def bot_delivery_ready(self) -> bool:
+        return bool(
+            self.bot_delivery_enabled
+            and self.api_id > 0
+            and self.api_hash.strip()
+            and self.session.strip()
+            and self.bot_target.strip()
+        )
+
+    def _secrets(self, extra: Iterable[str] = ()) -> tuple[str, ...]:
+        return (self.api_hash, self.session, self.target, self.bot_target, *tuple(str(item or "") for item in extra))
 
     def _build_client(self) -> Any:
         if self._client_factory is not None:
@@ -305,6 +908,95 @@ class TelegramWarrantyForwarder:
             raise TelegramForwardError(sanitize_tg_error(exc, self._secrets())) from None
         except Exception as exc:
             raise TelegramForwardError(sanitize_tg_error(exc, self._secrets())) from None
+
+    def fetch_order_delivery(self, order_code: str, target: Optional[str] = None) -> Optional[dict[str, Any]]:
+        resolved_target = (self.bot_target if target is None else str(target or "")).strip()
+        if not (
+            self.bot_delivery_enabled
+            and resolved_target
+            and (
+                self._client_factory is not None
+                or (self.api_id > 0 and self.api_hash.strip() and self.session.strip())
+            )
+        ):
+            raise TelegramForwardError("Telegram bot delivery fetcher is not configured")
+        norm_order = str(order_code or "").strip().upper()
+        if not norm_order:
+            return None
+
+        def _to_msg_dict(msg: Any) -> Optional[dict[str, Any]]:
+            if msg is None:
+                return None
+            mid = getattr(msg, "id", None)
+            if mid is None:
+                return None
+            text = getattr(msg, "raw_text", None)
+            if text is None:
+                text = getattr(msg, "message", None)
+            if text is None:
+                text = getattr(msg, "text", "")
+            return {
+                "id": int(mid),
+                "is_out": bool(getattr(msg, "out", False)),
+                "text": str(text or ""),
+                "code_blocks": [],
+            }
+
+        async def _do_fetch() -> Optional[dict[str, Any]]:
+            client = self._build_client()
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise TelegramForwardError("Telegram session is not authorized")
+                entity = await _resolve_entity(client, resolved_target)
+                collected: dict[int, dict[str, Any]] = {}
+                anchor_ids: list[int] = []
+
+                search_hits = await client.get_messages(entity, search=norm_order, limit=10)
+                for hit in search_hits or ():
+                    parsed = _to_msg_dict(hit)
+                    if parsed is None:
+                        continue
+                    collected[parsed["id"]] = parsed
+                    if not parsed["is_out"]:
+                        anchor_ids.append(parsed["id"])
+
+                for anchor_id in sorted(set(anchor_ids), reverse=True)[:5]:
+                    neighbors = await client.get_messages(entity, min_id=anchor_id, reverse=True, limit=5)
+                    if not isinstance(neighbors, (list, tuple)):
+                        neighbors = [neighbors] if neighbors is not None else []
+                    for item in neighbors:
+                        parsed = _to_msg_dict(item)
+                        if parsed is not None:
+                            collected[parsed["id"]] = parsed
+
+                match = extract_bot_order_delivery(collected.values(), norm_order)
+                if match is None:
+                    recent = await client.get_messages(entity, limit=30)
+                    for item in recent or ():
+                        parsed = _to_msg_dict(item)
+                        if parsed is not None:
+                            collected[parsed["id"]] = parsed
+                    match = extract_bot_order_delivery(collected.values(), norm_order)
+
+                if match is None:
+                    return None
+                match["target"] = resolved_target
+                match["fetched_at"] = now_iso()
+                return match
+            finally:
+                await _safe_disconnect(client)
+
+        async def _with_timeout() -> Optional[dict[str, Any]]:
+            return await asyncio.wait_for(_do_fetch(), timeout=self.timeout_seconds)
+
+        with self._send_lock:
+            try:
+                return _run_async(_with_timeout)
+            except TelegramForwardError as exc:
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets((resolved_target,)))) from None
+            except Exception as exc:
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets((resolved_target,)))) from None
 
 
 @contextmanager
@@ -418,10 +1110,14 @@ class PlaywrightTelegramWebForwarder:
         min_interval_seconds: float = 1.5,
         *,
         page_factory: Optional[Callable[[], Any]] = None,
+        bot_delivery_enabled: bool = False,
+        bot_target: str = "",
     ):
         self.enabled = bool(enabled)
         self.profile_dir = str(profile_dir or "").strip()
         self.target = str(target or "")
+        self.bot_delivery_enabled = bool(bot_delivery_enabled)
+        self.bot_target = str(bot_target or "")
         self.web_url = (str(web_url or "").strip() or "https://web.telegram.org/k/").rstrip("/") + "/"
         self.timeout_seconds = max(5.0, float(timeout_seconds or 45.0))
         self.min_interval_seconds = max(0.0, float(min_interval_seconds))
@@ -439,12 +1135,38 @@ class PlaywrightTelegramWebForwarder:
             return None
         return Path(self.profile_dir).expanduser()
 
+    def _secrets(self, extra: Iterable[str] = ()) -> tuple[str, ...]:
+        profile = self.profile_path
+        return (
+            self.target,
+            self.bot_target,
+            self.profile_dir,
+            str(profile) if profile is not None else "",
+            *extra,
+        )
+
     @property
     def is_ready(self) -> bool:
         profile = self.profile_path
         cleaned_target = self.target.strip()
         return bool(
             self.enabled
+            and cleaned_target
+            and NUMERIC_PEER_RE.match(cleaned_target)
+            and profile is not None
+            and profile.is_dir()
+        )
+
+    @property
+    def bot_target_configured(self) -> bool:
+        return bool(self.bot_target.strip())
+
+    @property
+    def bot_delivery_ready(self) -> bool:
+        profile = self.profile_path
+        cleaned_target = self.bot_target.strip()
+        return bool(
+            self.bot_delivery_enabled
             and cleaned_target
             and NUMERIC_PEER_RE.match(cleaned_target)
             and profile is not None
@@ -481,8 +1203,15 @@ class PlaywrightTelegramWebForwarder:
                 except Exception:
                     pass
 
-    async def _open_target_chat(self, page: Any, deadline: float) -> dict[str, Any]:
-        cleaned = self.target.strip()
+    async def _open_target_chat(
+        self,
+        page: Any,
+        deadline: float,
+        *,
+        target: Optional[str] = None,
+        require_composer: bool = True,
+    ) -> dict[str, Any]:
+        cleaned = (self.target if target is None else str(target or "")).strip()
         if not cleaned:
             raise TelegramForwardError("Telegram admin target is empty")
         if not NUMERIC_PEER_RE.match(cleaned):
@@ -544,23 +1273,26 @@ class PlaywrightTelegramWebForwarder:
                     const topPeer = document.querySelector('.chat.active .topbar .peer-title, .chat.active .chat-info .peer-title');
                     const composer = document.querySelector('.chat.active .input-message-input[contenteditable="true"]');
                     const rect = composer ? composer.getBoundingClientRect() : null;
+                    const bubbleCount = document.querySelectorAll('.chat.active .bubble[data-mid]').length;
                     return {
                         hash: (location.hash || '').trim(),
                         peerId: topPeer ? (topPeer.getAttribute('data-peer-id') || '').trim() : '',
                         peerTitle: topPeer ? (topPeer.innerText || '').trim().slice(0, 80) : '',
                         composerVisible: Boolean(rect && rect.width > 0 && rect.height > 0),
+                        bubbleCount,
                     };
                 }"""
             )
             active_peer_id = str(chat_state.get("peerId") or "")
             composer_visible = bool(chat_state.get("composerVisible"))
+            bubble_count = int(chat_state.get("bubbleCount") or 0)
 
-            if active_peer_id == cleaned and composer_visible:
+            if active_peer_id == cleaned and (composer_visible if require_composer else (composer_visible or bubble_count > 0)):
                 return {
                     "me_id": me_id,
                     "target_id": active_peer_id,
                     "target_title": str(chat_state.get("peerTitle") or ""),
-                    "composer_ready": True,
+                    "composer_ready": composer_visible,
                 }
             if not fallback_clicked and time.monotonic() >= click_fallback_at:
                 fallback_clicked = True
@@ -583,6 +1315,190 @@ class PlaywrightTelegramWebForwarder:
             await page.wait_for_timeout(300)
 
         raise TelegramForwardError("Telegram Web target chat could not be opened or peer mismatch")
+
+    async def _collect_active_chat_bubbles(self, page: Any) -> list[dict[str, Any]]:
+        raw_bubbles = await page.evaluate(
+            """() => {
+                const SKIP_SELECTOR = [
+                    'button',
+                    '.time',
+                    '.time-inner',
+                    '.reactions',
+                    '.reply-markup',
+                    '.code-header',
+                    '.code-title',
+                    '.code-language',
+                    '.copy-button',
+                    '.btn-copy',
+                    '.btn-icon',
+                    '[class*="copy-btn"]',
+                    '[class*="copy-button"]',
+                    '[aria-label="Copy"]',
+                    '[aria-label="Copied"]',
+                    '.translatable-message-button',
+                    '.message-date-group',
+                    '.name',
+                ].join(',');
+                const BLOCK_TAGS = new Set(['DIV', 'P', 'PRE', 'LI', 'TR', 'BLOCKQUOTE']);
+                const extractText = (node) => {
+                    if (!node) return '';
+                    if (node.nodeType === Node.TEXT_NODE) {
+                        return node.nodeValue || '';
+                    }
+                    if (node.nodeType !== Node.ELEMENT_NODE) {
+                        return '';
+                    }
+                    if (node.tagName === 'BR') {
+                        return '\\n';
+                    }
+                    if (node.matches && node.matches(SKIP_SELECTOR)) {
+                        return '';
+                    }
+                    let out = '';
+                    for (const child of node.childNodes) {
+                        out += extractText(child);
+                    }
+                    if (BLOCK_TAGS.has(node.tagName) && out && !out.endsWith('\\n')) {
+                        out += '\\n';
+                    }
+                    return out;
+                };
+                const results = [];
+                for (const el of document.querySelectorAll('.chat.active .bubble[data-mid]')) {
+                    const rawMid = (el.getAttribute('data-mid') || '').trim();
+                    if (!/^\\d+$/.test(rawMid)) continue;
+                    const mid = Number(rawMid);
+                    if (!Number.isSafeInteger(mid) || mid <= 0) continue;
+                    const msgRoot = el.querySelector('.message') || el;
+                    const codeBlocks = [];
+                    for (const codeEl of msgRoot.querySelectorAll('pre code, code.monospace-text, code')) {
+                        const codeText = extractText(codeEl).trim();
+                        if (codeText && !codeBlocks.includes(codeText)) {
+                            codeBlocks.push(codeText);
+                        }
+                    }
+                    const text = extractText(msgRoot).trim();
+                    results.push({
+                        id: mid,
+                        is_out: el.classList.contains('is-out'),
+                        text,
+                        code_blocks: codeBlocks,
+                    });
+                }
+                return results;
+            }"""
+        )
+        if not isinstance(raw_bubbles, list):
+            return []
+        return [item for item in raw_bubbles if isinstance(item, dict)]
+
+    async def _fetch_order_delivery_on_page(
+        self,
+        page: Any,
+        order_code: str,
+        target: str,
+        deadline: float,
+    ) -> Optional[dict[str, Any]]:
+        await self._open_target_chat(page, deadline, target=target, require_composer=False)
+        norm_order = str(order_code or "").strip().upper()
+
+        seen_by_mid: dict[int, dict[str, Any]] = {}
+
+        async def _scan() -> Optional[dict[str, Any]]:
+            bubbles = await self._collect_active_chat_bubbles(page)
+            for item in bubbles:
+                try:
+                    mid = int(item.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                if mid > 0:
+                    seen_by_mid[mid] = item
+            return extract_bot_order_delivery(seen_by_mid.values(), norm_order)
+
+        settle_until = min(deadline, time.monotonic() + 2.0)
+        match = await _scan()
+        while match is None and not seen_by_mid and time.monotonic() < settle_until:
+            await page.wait_for_timeout(300)
+            match = await _scan()
+        if match is not None:
+            return match
+
+        for _scroll_pass in range(4):
+            if time.monotonic() >= deadline - 6.0:
+                break
+            prev_min_mid = min(seen_by_mid) if seen_by_mid else None
+            scrolled = await page.evaluate(
+                """() => {
+                    const scroller =
+                        document.querySelector('.chat.active .bubbles .scrollable') ||
+                        document.querySelector('.chat.active .bubbles-inner')?.parentElement ||
+                        document.querySelector('.chat.active .scrollable-y');
+                    if (!scroller) return false;
+                    if (scroller.scrollTop <= 0) return false;
+                    scroller.scrollTop = 0;
+                    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+                    return true;
+                }"""
+            )
+            if not scrolled:
+                break
+            loaded_older = False
+            wait_until = min(deadline - 5.0, time.monotonic() + 2.0)
+            while True:
+                await page.wait_for_timeout(400)
+                match = await _scan()
+                if match is not None:
+                    return match
+                next_min_mid = min(seen_by_mid) if seen_by_mid else None
+                if prev_min_mid is None or (next_min_mid is not None and next_min_mid < prev_min_mid):
+                    loaded_older = True
+                    break
+                if time.monotonic() >= wait_until:
+                    break
+            if prev_min_mid is not None and not loaded_older:
+                break
+
+        if time.monotonic() < deadline - 4.0:
+            try:
+                search_btn = page.locator(
+                    '.chat.active .topbar button[aria-label="Search"], '
+                    '.chat.active .topbar .btn-icon.tgico-search'
+                ).first
+                if await search_btn.count() > 0:
+                    await search_btn.click(timeout=4000)
+                    await page.wait_for_timeout(300)
+                    search_input = page.locator(
+                        '.topbar-search-input input, input.topbar-search-input, .topbar-search-input'
+                    ).first
+                    if await search_input.count() > 0:
+                        await search_input.click(timeout=3000)
+                        await page.keyboard.press("Control+A")
+                        await page.keyboard.press("Backspace")
+                        await page.keyboard.insert_text(norm_order)
+                        await page.keyboard.press("Enter")
+                        await page.wait_for_timeout(1200)
+                        match = await _scan()
+                        if match is not None:
+                            return match
+                        hit_items = page.locator(
+                            '.topbar-search-results [data-mid], '
+                            '.search-super-content-messages [data-mid], '
+                            '.search-group-messages [data-mid]'
+                        )
+                        hit_count = min(int(await hit_items.count()), 5)
+                        for hit_idx in range(hit_count):
+                            if time.monotonic() >= deadline - 2.0:
+                                break
+                            candidate_hit = hit_items.nth(hit_idx) if hasattr(hit_items, "nth") else hit_items.first
+                            await candidate_hit.click(timeout=4000)
+                            await page.wait_for_timeout(800)
+                            match = await _scan()
+                            if match is not None:
+                                return match
+            except Exception:
+                pass
+
+        return None
 
     async def _send_on_page(self, page: Any, text: str, deadline: float) -> dict[str, Any]:
         chat_info = await self._open_target_chat(page, deadline)
@@ -780,9 +1696,9 @@ class PlaywrightTelegramWebForwarder:
                             time.sleep(wait_seconds)
                     return _run_async(_with_timeout)
             except TelegramForwardError as exc:
-                raise TelegramForwardError(sanitize_tg_error(exc)) from None
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets())) from None
             except Exception as exc:
-                raise TelegramForwardError(sanitize_tg_error(exc)) from None
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets())) from None
             finally:
                 self._last_send_monotonic = time.monotonic()
 
@@ -826,9 +1742,45 @@ class PlaywrightTelegramWebForwarder:
                 with _profile_file_lock(profile, timeout_seconds=lock_timeout) if profile is not None else contextmanager(lambda: (yield))():
                     return _run_async(_with_timeout)
             except TelegramForwardError as exc:
-                raise TelegramForwardError(sanitize_tg_error(exc)) from None
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets())) from None
             except Exception as exc:
-                raise TelegramForwardError(sanitize_tg_error(exc)) from None
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets())) from None
+
+    def fetch_order_delivery(self, order_code: str, target: Optional[str] = None) -> Optional[dict[str, Any]]:
+        resolved_target = (self.bot_target if target is None else str(target or "")).strip()
+        if not self.bot_delivery_enabled or not resolved_target:
+            raise TelegramForwardError("Telegram Web bot delivery fetcher is not configured")
+        if not NUMERIC_PEER_RE.match(resolved_target):
+            raise TelegramForwardError("Telegram Web transport requires a numeric peerId target")
+        profile = self.profile_path
+        if self._page_factory is None and (profile is None or not profile.is_dir()):
+            raise TelegramForwardError("Telegram Web profile directory does not exist")
+        norm_order = str(order_code or "").strip().upper()
+        if not norm_order:
+            return None
+
+        async def _do_fetch() -> Optional[dict[str, Any]]:
+            async with self._open_page() as page:
+                deadline = time.monotonic() + self.timeout_seconds
+                result = await self._fetch_order_delivery_on_page(page, norm_order, resolved_target, deadline)
+                if result is None:
+                    return None
+                result["target"] = resolved_target
+                result["fetched_at"] = now_iso()
+                return result
+
+        async def _with_timeout() -> Optional[dict[str, Any]]:
+            return await asyncio.wait_for(_do_fetch(), timeout=self.timeout_seconds + 15.0)
+
+        lock_timeout = min(self.timeout_seconds, 30.0)
+        with self._send_lock:
+            try:
+                with _profile_file_lock(profile, timeout_seconds=lock_timeout) if profile is not None else contextmanager(lambda: (yield))():
+                    return _run_async(_with_timeout)
+            except TelegramForwardError as exc:
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets((resolved_target,)))) from None
+            except Exception as exc:
+                raise TelegramForwardError(sanitize_tg_error(exc, self._secrets((resolved_target,)))) from None
 
 
 def resolve_tg_transport(settings: Any) -> str:
@@ -854,6 +1806,8 @@ def build_telegram_forwarder(settings: Any) -> Any:
         return DryRunTelegramForwarder(
             enabled=settings.tg_warranty_enabled,
             target=settings.tg_admin_target,
+            bot_delivery_enabled=getattr(settings, "tg_bot_delivery_enabled", False),
+            bot_target=getattr(settings, "tg_bot_target", ""),
         )
     transport = resolve_tg_transport(settings)
     if transport == "web":
@@ -863,6 +1817,8 @@ def build_telegram_forwarder(settings: Any) -> Any:
             target=settings.tg_admin_target,
             web_url=getattr(settings, "tg_web_url", "https://web.telegram.org/k/"),
             timeout_seconds=normalize_web_timeout_seconds(getattr(settings, "tg_timeout_seconds", None)),
+            bot_delivery_enabled=getattr(settings, "tg_bot_delivery_enabled", False),
+            bot_target=getattr(settings, "tg_bot_target", ""),
         )
     return TelegramWarrantyForwarder(
         enabled=settings.tg_warranty_enabled,
@@ -871,4 +1827,6 @@ def build_telegram_forwarder(settings: Any) -> Any:
         session=settings.tg_session,
         target=settings.tg_admin_target,
         timeout_seconds=settings.tg_timeout_seconds,
+        bot_delivery_enabled=getattr(settings, "tg_bot_delivery_enabled", False),
+        bot_target=getattr(settings, "tg_bot_target", ""),
     )

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,8 +34,14 @@ from backend.agiso import (
     resolve_agiso_guide_key,
 )
 from backend.db import now_iso
+from backend.app import create_app
+from backend.config import Settings
+from backend.gateways import DryRunCanboso
 from backend.gateways import UpstreamError
+from backend.service import Mailer
 from backend.service import SKUS
+from backend.telegram_forwarder import DryRunTelegramForwarder
+from tests.conftest import Fake16688
 
 
 ADMIN = {"Authorization": "Bearer test-admin"}
@@ -1110,3 +1118,419 @@ def test_generic_slot_instant_completed_vs_processing_and_email_confirm(componen
         assert polled_row["completed_at"] is not None
         polled_stored = json.loads(app.state.ledger.get_code(code_wait)["delivery_json"])
         assert {item["label"]: item["value"] for item in polled_stored["credentials"]} == {"附加信息": "Async invite dispatched"}
+
+
+def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallback(tmp_path: Path):
+    settings = Settings(
+        db_path=str(tmp_path / "redeem.sqlite3"),
+        storage_dir=str(tmp_path / "private"),
+        admin_token="test-admin",
+        public_base_url="http://testserver",
+        execution_mode="dry_run",
+        merchant_email="merchant@example.com",
+        tg_warranty_enabled=False,
+        tg_admin_target="",
+        tg_bot_delivery_enabled=True,
+        tg_bot_target="7766554433",
+    )
+    canboso = DryRunCanboso(initial_balance=1000)
+    channel = Fake16688()
+    mailer = Mailer(settings)
+    tg_fwd = DryRunTelegramForwarder(
+        enabled=False,
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+    )
+    fetch_calls: list[str] = []
+    orig_fetch = tg_fwd.fetch_order_delivery
+
+    def tracked_fetch(order_code: str, target: str | None = None):
+        fetch_calls.append(order_code)
+        return orig_fetch(order_code, target=target)
+
+    tg_fwd.fetch_order_delivery = tracked_fetch
+    app = create_app(settings, canboso=canboso, channel=channel, mailer=mailer, tg_forwarder=tg_fwd)
+
+    with TestClient(app) as client:
+        overview = client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert overview.status_code == 200
+        ov = overview.json()
+        assert ov["telegram_warranty"] == {"enabled": False, "ready": False, "target_configured": False}
+        assert ov["telegram_bot_delivery"] == {"enabled": True, "ready": True, "target_configured": True}
+
+        # 1) Background poll auto-recovers empty Canboso delivery via TG bot
+        code1 = _issue(client, "gpt_pro_100", channel="16688")
+        r1 = client.post(f"/api/v1/public/codes/{code1}/redeem", json={"preflight_confirmed": True})
+        assert r1.status_code == 200 and r1.json()["status"] == "waiting_fulfillment"
+        order1 = app.state.ledger.get_code(code1)["upstream_order_code"]
+        canboso.orders[order1]["status"] = "completed"
+        canboso.orders[order1]["deliveredAt"] = now_iso()
+        canboso.orders[order1]["delivery"] = {}
+        tg_fwd.bot_deliveries[order1] = "copy\npro.tg1@example.com | TgPass!11 | TG2FAKEY11"
+
+        polled1 = app.state.service.poll(code1)
+        assert polled1["status"] == "completed"
+        creds1 = {item["label"]: item["value"] for item in polled1["delivery"]["credentials"]}
+        assert creds1 == {
+            "账号邮箱": "pro.tg1@example.com",
+            "登录密码": "TgPass!11",
+            "2FA 密钥": "TG2FAKEY11",
+        }
+        assert fetch_calls == [order1]
+        with closing(app.state.ledger.connect()) as conn:
+            reasons1 = [
+                row["reason"]
+                for row in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code1,)).fetchall()
+            ]
+        assert "direct_account_delivered_via_tg" in reasons1
+
+        # 2) Public refresh skips TG fallback and keeps waiting_fulfillment without alerting
+        code2 = _issue(client, "gpt_pro_100", channel="16688")
+        r2 = client.post(f"/api/v1/public/codes/{code2}/redeem", json={"preflight_confirmed": True})
+        assert r2.status_code == 200 and r2.json()["status"] == "waiting_fulfillment"
+        order2 = app.state.ledger.get_code(code2)["upstream_order_code"]
+        canboso.orders[order2]["status"] = "completed"
+        canboso.orders[order2]["deliveredAt"] = now_iso()
+        canboso.orders[order2]["delivery"] = {}
+
+        fetch_calls.clear()
+        sent_before = len(mailer.sent)
+        pub_refresh = client.post(f"/api/v1/public/codes/{code2}/refresh")
+        assert pub_refresh.status_code == 200
+        assert pub_refresh.json()["status"] == "waiting_fulfillment"
+        assert fetch_calls == []
+        assert len(mailer.sent) == sent_before
+
+        # 3) Background poll miss retries within 3-attempt grace window before falling back + alerting
+        miss1 = app.state.service.poll(code2)
+        assert miss1["status"] == "waiting_fulfillment"
+        assert fetch_calls == [order2]
+        row2_after_1 = app.state.ledger.get_code(code2)
+        assert row2_after_1["last_error_code"] == "TG_BOT_DELIVERY_PENDING"
+        assert "第 1/3 次" in (row2_after_1["last_error_message"] or "")
+        assert len(mailer.sent) == sent_before
+
+        # Active cooldown right after attempt 1 skips TG without consuming attempt budget
+        cd_mid = app.state.service.poll(code2)
+        assert cd_mid["status"] == "waiting_fulfillment"
+        assert fetch_calls == [order2]
+        assert len(mailer.sent) == sent_before
+
+        # Attempt 2 (after cooldown) still waits within grace window
+        app.state.service._tg_bot_delivery_last_attempt[order2] = time.monotonic() - 200.0
+        miss2 = app.state.service.poll(code2)
+        assert miss2["status"] == "waiting_fulfillment"
+        assert fetch_calls == [order2, order2]
+        row2_after_2 = app.state.ledger.get_code(code2)
+        assert row2_after_2["last_error_code"] == "TG_BOT_DELIVERY_PENDING"
+        assert "第 2/3 次" in (row2_after_2["last_error_message"] or "")
+        assert len(mailer.sent) == sent_before
+
+        # Attempt 3 exhausts grace window -> needs_manual_review + single alert
+        app.state.service._tg_bot_delivery_last_attempt[order2] = time.monotonic() - 200.0
+        miss_res = app.state.service.poll(code2)
+        assert miss_res["status"] == "needs_manual_review"
+        assert fetch_calls == [order2, order2, order2]
+        row2 = app.state.ledger.get_code(code2)
+        assert row2["last_error_code"] == "UPSTREAM_EMPTY_DELIVERY"
+        assert "已尝试从 TG 机器人自动取号但未找到匹配交付消息" in (row2["last_error_message"] or "")
+        assert len(mailer.sent) == sent_before + 1
+
+        # 4) Admin poll bypasses 180s cooldown and recovers needs_manual_review via TG
+        tg_fwd.bot_deliveries[order2] = "pro.tg2@example.com | TgPass!22 | TG2FAKEY22"
+        admin_poll = client.post(f"/api/v1/admin/codes/{code2}/poll", headers=ADMIN)
+        assert admin_poll.status_code == 200
+        admin_body = admin_poll.json()
+        assert admin_body["status"] == "completed"
+        creds2 = {item["label"]: item["value"] for item in admin_body["delivery"]["credentials"]}
+        assert creds2 == {
+            "账号邮箱": "pro.tg2@example.com",
+            "登录密码": "TgPass!22",
+            "2FA 密钥": "TG2FAKEY22",
+        }
+        assert fetch_calls == [order2, order2, order2, order2]
+        with closing(app.state.ledger.connect()) as conn:
+            reasons2 = [
+                row["reason"]
+                for row in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code2,)).fetchall()
+            ]
+        assert "admin_poll_completed_via_tg" in reasons2
+
+        # 5) Active cooldown during background poll keeps waiting_fulfillment without hitting TG again
+        code3 = _issue(client, "gpt_pro_100", channel="16688")
+        r3 = client.post(f"/api/v1/public/codes/{code3}/redeem", json={"preflight_confirmed": True})
+        assert r3.status_code == 200 and r3.json()["status"] == "waiting_fulfillment"
+        order3 = app.state.ledger.get_code(code3)["upstream_order_code"]
+        canboso.orders[order3]["status"] = "completed"
+        canboso.orders[order3]["deliveredAt"] = now_iso()
+        canboso.orders[order3]["delivery"] = {}
+        app.state.service._tg_bot_delivery_last_attempt[order3] = time.monotonic()
+
+        fetch_calls.clear()
+        cooldown_res = app.state.service.poll(code3)
+        assert cooldown_res["status"] == "waiting_fulfillment"
+        assert fetch_calls == []
+
+        # 6) Admin poll on waiting_fulfillment writes admin_poll_completed_via_tg on hit,
+        #    and transitions without sending an email alert on miss
+        tg_fwd.bot_deliveries[order3] = "pro.tg3@example.com | TgPass!33 | TG2FAKEY33"
+        admin_wait_hit = client.post(f"/api/v1/admin/codes/{code3}/poll", headers=ADMIN)
+        assert admin_wait_hit.status_code == 200
+        assert admin_wait_hit.json()["status"] == "completed"
+        with closing(app.state.ledger.connect()) as conn:
+            reasons3 = [
+                row["reason"]
+                for row in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code3,)).fetchall()
+            ]
+        assert "admin_poll_completed_via_tg" in reasons3
+
+        code4 = _issue(client, "gpt_pro_100", channel="16688")
+        r4 = client.post(f"/api/v1/public/codes/{code4}/redeem", json={"preflight_confirmed": True})
+        assert r4.status_code == 200 and r4.json()["status"] == "waiting_fulfillment"
+        order4 = app.state.ledger.get_code(code4)["upstream_order_code"]
+        canboso.orders[order4]["status"] = "completed"
+        canboso.orders[order4]["deliveredAt"] = now_iso()
+        canboso.orders[order4]["delivery"] = {}
+        sent_before_admin_miss = len(mailer.sent)
+        admin_wait_miss = client.post(f"/api/v1/admin/codes/{code4}/poll", headers=ADMIN)
+        assert admin_wait_miss.status_code == 200
+        assert admin_wait_miss.json()["status"] == "needs_manual_review"
+        assert len(mailer.sent) == sent_before_admin_miss
+        with closing(app.state.ledger.connect()) as conn:
+            reasons4 = [
+                row["reason"]
+                for row in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code4,)).fetchall()
+            ]
+        assert "admin_poll_empty_delivery" in reasons4
+
+        # 7) Synchronous empty Canboso completion in _purchase() waits for TG instead of immediate manual review
+        orig_purchase = canboso.purchase
+
+        def sync_empty_purchase(*args, **kwargs):
+            res = orig_purchase(*args, **kwargs)
+            order_id = res["order"]["orderCode"]
+            res["order"]["status"] = "completed"
+            res["order"]["deliveredAt"] = now_iso()
+            res["order"]["delivery"] = {}
+            canboso.orders[order_id]["status"] = "completed"
+            canboso.orders[order_id]["deliveredAt"] = res["order"]["deliveredAt"]
+            canboso.orders[order_id]["delivery"] = {}
+            return res
+
+        canboso.purchase = sync_empty_purchase
+        try:
+            sent_before_sync = len(mailer.sent)
+            code5 = _issue(client, "gpt_pro_100", channel="16688")
+            r5 = client.post(f"/api/v1/public/codes/{code5}/redeem", json={"preflight_confirmed": True})
+            assert r5.status_code == 200
+            assert r5.json()["status"] == "waiting_fulfillment"
+            assert len(mailer.sent) == sent_before_sync
+            order5 = app.state.ledger.get_code(code5)["upstream_order_code"]
+            row5 = app.state.ledger.get_code(code5)
+            assert row5["last_error_code"] == "TG_BOT_DELIVERY_PENDING"
+            with closing(app.state.ledger.connect()) as conn:
+                reasons5 = [
+                    row["reason"]
+                    for row in conn.execute("SELECT reason FROM audit_events WHERE code=? ORDER BY rowid", (code5,)).fetchall()
+                ]
+            assert "direct_account_waiting_tg_delivery" in reasons5
+
+            tg_fwd.bot_deliveries[order5] = "pro.tg5@example.com | TgPass!55 | TG2FAKEY55"
+            polled5 = app.state.service.poll(code5)
+            assert polled5["status"] == "completed"
+        finally:
+            canboso.purchase = orig_purchase
+
+
+def test_admin_manual_delivery_success_redaction_and_error_guards(components):
+    app, _, canboso, _, _ = components
+    with TestClient(app) as client:
+        # 404 unknown code
+        not_found = client.post(
+            "/api/v1/admin/codes/GPTP-XXXX-YYYY/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "u@example.com | Pass!1 | KEY1"},
+        )
+        assert not_found.status_code == 404
+        assert not_found.json()["error_code"] == "CODE_NOT_FOUND"
+
+        # 409 non-direct SKU (shared slot & exclusive admin)
+        slot_code = _issue(client, "ultra_shared_slot")
+        slot_resp = client.post(
+            f"/api/v1/admin/codes/{slot_code}/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "u@example.com | Pass!1 | KEY1"},
+        )
+        assert slot_resp.status_code == 409
+        assert slot_resp.json()["error_code"] == "MANUAL_DELIVERY_NOT_APPLICABLE"
+
+        excl_code = _issue(client, "ultra_exclusive_admin")
+        excl_resp = client.post(
+            f"/api/v1/admin/codes/{excl_code}/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "u@example.com | Pass!1 | KEY1"},
+        )
+        assert excl_resp.status_code == 409
+        assert excl_resp.json()["error_code"] == "MANUAL_DELIVERY_NOT_APPLICABLE"
+
+        # 409 direct account without upstream order yet
+        unused_code = _issue(client, "gpt_pro_100")
+        unused_detail = client.get(f"/api/v1/admin/codes/{unused_code}", headers=ADMIN).json()
+        assert unused_detail["can_manual_deliver"] is False
+        no_order = client.post(
+            f"/api/v1/admin/codes/{unused_code}/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "u@example.com | Pass!1 | KEY1"},
+        )
+        assert no_order.status_code == 409
+        assert no_order.json()["error_code"] == "NO_UPSTREAM_ORDER"
+
+        # Transition a gpt_pro_100 order to needs_manual_review via empty Canboso completion
+        code = _issue(client, "gpt_pro_100", channel="16688")
+        redeem = client.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
+        assert redeem.status_code == 200 and redeem.json()["status"] == "waiting_fulfillment"
+        order_code = app.state.ledger.get_code(code)["upstream_order_code"]
+        canboso.orders[order_code]["status"] = "completed"
+        canboso.orders[order_code]["deliveredAt"] = now_iso()
+        canboso.orders[order_code]["delivery"] = {}
+        app.state.service.poll(code)
+        detail_before = client.get(f"/api/v1/admin/codes/{code}", headers=ADMIN).json()
+        assert detail_before["status"] == "needs_manual_review"
+        assert detail_before["can_manual_deliver"] is True
+
+        # 422 empty / copy-only credential text
+        empty_resp = client.post(
+            f"/api/v1/admin/codes/{code}/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "copy\n   "},
+        )
+        assert empty_resp.status_code == 422
+        assert empty_resp.json()["error_code"] == "MANUAL_DELIVERY_EMPTY"
+
+        # 200 success + note secret redaction
+        ok_resp = client.post(
+            f"/api/v1/admin/codes/{code}/manual-delivery",
+            headers=ADMIN,
+            json={
+                "delivery_text": "copy\nmanual.pro@example.com | SecretPass!88 | MANUAL2FA77",
+                "note": "人工补录含密码 SecretPass!88",
+            },
+        )
+        assert ok_resp.status_code == 200, ok_resp.text
+        ok_body = ok_resp.json()
+        assert ok_body["status"] == "completed"
+        assert ok_body["can_manual_deliver"] is False
+        assert ok_body["last_error_code"] is None
+        creds = {item["label"]: item["value"] for item in ok_body["delivery"]["credentials"]}
+        assert creds == {
+            "账号邮箱": "manual.pro@example.com",
+            "登录密码": "SecretPass!88",
+            "2FA 密钥": "MANUAL2FA77",
+        }
+        reasons = [ev["reason"] for ev in ok_body["audit_events"]]
+        assert "admin_manual_delivery" in reasons
+        assert all("SecretPass!88" not in r for r in reasons)
+
+        pub = client.get(f"/api/v1/public/codes/{code}")
+        assert pub.status_code == 200
+        assert pub.json()["status"] == "completed"
+
+        # Already completed -> 409 MANUAL_DELIVERY_NOT_ALLOWED
+        again = client.post(
+            f"/api/v1/admin/codes/{code}/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "other@example.com | Other!1 | KEY2"},
+        )
+        assert again.status_code == 409
+        assert again.json()["error_code"] == "MANUAL_DELIVERY_NOT_ALLOWED"
+
+        # Clean non-secret note works on waiting_fulfillment order
+        wait_code = _issue(client, "gpt_pro_100", channel="16688")
+        w_redeem = client.post(f"/api/v1/public/codes/{wait_code}/redeem", json={"preflight_confirmed": True})
+        assert w_redeem.status_code == 200 and w_redeem.json()["status"] == "waiting_fulfillment"
+        w_resp = client.post(
+            f"/api/v1/admin/codes/{wait_code}/manual-delivery",
+            headers=ADMIN,
+            json={
+                "delivery_text": "wait.pro@example.com | WaitPass!99 | WAIT2FA99",
+                "note": "人工从TG补录",
+            },
+        )
+        assert w_resp.status_code == 200, w_resp.text
+        assert w_resp.json()["status"] == "completed"
+        assert "admin_manual_delivery:人工从TG补录" in [ev["reason"] for ev in w_resp.json()["audit_events"]]
+
+        # Cancelled upstream order -> 409 MANUAL_DELIVERY_NOT_ALLOWED
+        cancelled_code = _issue(client, "gpt_pro_100", channel="16688")
+        c_redeem = client.post(f"/api/v1/public/codes/{cancelled_code}/redeem", json={"preflight_confirmed": True})
+        assert c_redeem.status_code == 200
+        c_order = app.state.ledger.get_code(cancelled_code)["upstream_order_code"]
+        canboso.orders[c_order]["status"] = "cancelled"
+        app.state.service.poll(cancelled_code)
+        c_detail = client.get(f"/api/v1/admin/codes/{cancelled_code}", headers=ADMIN).json()
+        assert c_detail["can_manual_deliver"] is False
+        c_resp = client.post(
+            f"/api/v1/admin/codes/{cancelled_code}/manual-delivery",
+            headers=ADMIN,
+            json={"delivery_text": "cancel@example.com | Pass!1 | KEY1"},
+        )
+        assert c_resp.status_code == 409
+        assert c_resp.json()["error_code"] == "MANUAL_DELIVERY_NOT_ALLOWED"
+
+        # Note > 200 chars rejected at validation boundary, and pre-truncation redaction catches secrets near boundary
+        boundary_code = _issue(client, "gpt_pro_100", channel="16688")
+        b_redeem = client.post(f"/api/v1/public/codes/{boundary_code}/redeem", json={"preflight_confirmed": True})
+        assert b_redeem.status_code == 200
+        too_long = client.post(
+            f"/api/v1/admin/codes/{boundary_code}/manual-delivery",
+            headers=ADMIN,
+            json={
+                "delivery_text": "bound@example.com | BoundaryPass!99 | BOUND2FA99",
+                "note": "x" * 201,
+            },
+        )
+        assert too_long.status_code == 422
+
+        # Direct service call with >200 char note whose secret crosses char 200 must redact before truncating
+        detail_redacted, err_redacted = app.state.service.manual_deliver(
+            boundary_code,
+            "bound@example.com | BoundaryPass!99 | BOUND2FA99",
+            note=("a" * 195) + "BoundaryPass!99",
+        )
+        assert err_redacted is None
+        assert detail_redacted["status"] == "completed"
+        b_reasons = [ev["reason"] for ev in detail_redacted["audit_events"]]
+        assert "admin_manual_delivery" in b_reasons
+        assert all("Boundary" not in r for r in b_reasons)
+
+        # Atomic TOCTOU guard: if upstream_status becomes cancelled in DB before commit, manual_deliver must reject
+        race_code = _issue(client, "gpt_pro_100", channel="16688")
+        race_redeem = client.post(f"/api/v1/public/codes/{race_code}/redeem", json={"preflight_confirmed": True})
+        assert race_redeem.status_code == 200
+        orig_transaction = app.state.ledger.transaction
+        injected = {"done": False}
+
+        def racing_transaction(*args, **kwargs):
+            if not injected["done"]:
+                injected["done"] = True
+                with closing(app.state.ledger.connect()) as conn:
+                    conn.execute(
+                        "UPDATE codes SET upstream_status='cancelled' WHERE code=?",
+                        (race_code,),
+                    )
+                    conn.commit()
+            return orig_transaction(*args, **kwargs)
+
+        app.state.ledger.transaction = racing_transaction
+        try:
+            race_detail, race_err = app.state.service.manual_deliver(
+                race_code,
+                "race@example.com | RacePass!1 | RACE2FA1",
+                note="race check",
+            )
+        finally:
+            app.state.ledger.transaction = orig_transaction
+        assert race_err == "MANUAL_DELIVERY_NOT_ALLOWED"
+        assert race_detail["status"] == "waiting_fulfillment"
+        assert app.state.ledger.get_code(race_code)["delivery_json"] is None

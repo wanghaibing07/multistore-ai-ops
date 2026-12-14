@@ -22,6 +22,8 @@ from backend.telegram_forwarder import (
     TelegramWarrantyForwarder,
     _build_playwright_env,
     build_telegram_forwarder,
+    clean_bot_credential_text,
+    extract_bot_order_delivery,
     normalize_web_timeout_seconds,
     resolve_tg_transport,
     sanitize_tg_error,
@@ -1221,3 +1223,525 @@ def test_build_playwright_env_isolates_fallback_dirs_by_user_or_uid(tmp_path: Pa
     for key, dir_value in existing_dirs.items():
         assert preserved_env[key] == dir_value
     assert list(writable_tmp.iterdir()) == []
+
+
+def test_clean_bot_credential_text_and_extract_bot_order_delivery():
+    assert clean_bot_credential_text("  copy\r\nuser@example.com | Pass!123 | KEY2FA  \r\n") == (
+        "user@example.com | Pass!123 | KEY2FA"
+    )
+    assert clean_bot_credential_text("COPY user@example.com | Pass!123") == "user@example.com | Pass!123"
+    assert clean_bot_credential_text("   copy   \n   ") == ""
+
+    two_bubble = extract_bot_order_delivery(
+        [
+            {"id": 25085, "is_out": True, "text": "/find ORDERDEMO123456", "code_blocks": []},
+            {
+                "id": 25086,
+                "is_out": False,
+                "text": "✅ Your order ORDERDEMO123456 is completed! Account details below:",
+                "code_blocks": [],
+            },
+            {
+                "id": 25087,
+                "is_out": False,
+                "text": "copy\npro.buyer@example.com | ProPass!2026 | JBSWY3DPEHPK3PXP",
+                "code_blocks": ["copy\npro.buyer@example.com | ProPass!2026 | JBSWY3DPEHPK3PXP"],
+            },
+        ],
+        "orderdemo123456",
+    )
+    assert two_bubble is not None
+    assert two_bubble["order_code"] == "ORDERDEMO123456"
+    assert two_bubble["credential_text"] == "pro.buyer@example.com | ProPass!2026 | JBSWY3DPEHPK3PXP"
+    assert two_bubble["order_message_id"] == 25086
+    assert two_bubble["delivery_message_id"] == 25087
+    assert two_bubble["source"] == "code_block"
+
+    inline_hit = extract_bot_order_delivery(
+        [
+            {
+                "id": 26001,
+                "is_out": False,
+                "text": "🎉 Order ORDERINLINE8888 completed\nYour account: inline@example.com | Pass!88 | TOTPINLINE88",
+                "code_blocks": [],
+            }
+        ],
+        "ORDERINLINE8888",
+    )
+    assert inline_hit is not None
+    assert inline_hit["credential_text"] == "inline@example.com | Pass!88 | TOTPINLINE88"
+    assert inline_hit["order_message_id"] == 26001
+    assert inline_hit["delivery_message_id"] == 26001
+    assert inline_hit["source"] == "inline"
+
+    english_word_in_cred = extract_bot_order_delivery(
+        [
+            {
+                "id": 26100,
+                "is_out": False,
+                "text": "Order ORDERWORDS99999 completed",
+                "code_blocks": [],
+            },
+            {
+                "id": 26101,
+                "is_out": False,
+                "text": "pending.user@example.com | FailedPass!9 | REFUND2FAKEY",
+                "code_blocks": [],
+            },
+        ],
+        "ORDERWORDS99999",
+    )
+    assert english_word_in_cred is not None
+    assert english_word_in_cred["credential_text"] == "pending.user@example.com | FailedPass!9 | REFUND2FAKEY"
+
+    assert (
+        extract_bot_order_delivery(
+            [
+                {"id": 10, "is_out": True, "text": "Order ORDEROUTONLY123 completed", "code_blocks": []},
+                {"id": 11, "is_out": False, "text": "out@example.com | Pass!1 | KEY1", "code_blocks": []},
+            ],
+            "ORDEROUTONLY123",
+        )
+        is None
+    )
+    assert (
+        extract_bot_order_delivery(
+            [
+                {"id": 20, "is_out": False, "text": "Order ORDERBOUNDARY11 completed", "code_blocks": []},
+                {"id": 21, "is_out": False, "text": "Order ORDEROTHER99999 completed", "code_blocks": []},
+                {"id": 22, "is_out": False, "text": "wrong@example.com | Pass!2 | KEY2", "code_blocks": []},
+            ],
+            "ORDERBOUNDARY11",
+        )
+        is None
+    )
+    assert (
+        extract_bot_order_delivery(
+            [
+                {
+                    "id": 30,
+                    "is_out": False,
+                    "text": "找到 1 个与 ORDERFIND123456 相关的订单\n状态：已完成",
+                    "code_blocks": [],
+                },
+                {"id": 31, "is_out": False, "text": "no@example.com | Pass!3 | KEY3", "code_blocks": []},
+            ],
+            "ORDERFIND123456",
+        )
+        is None
+    )
+    assert (
+        extract_bot_order_delivery(
+            [
+                {
+                    "id": 32,
+                    "is_out": False,
+                    "text": "Found 1 matching order for ORDERFIND789012\nStatus: completed",
+                    "code_blocks": [],
+                },
+                {"id": 33, "is_out": False, "text": "no2@example.com | Pass!3 | KEY3", "code_blocks": []},
+            ],
+            "ORDERFIND789012",
+        )
+        is None
+    )
+    assert (
+        extract_bot_order_delivery(
+            [
+                {"id": 40, "is_out": False, "text": "Order ORDERPENDING111 is still pending", "code_blocks": []},
+                {"id": 41, "is_out": False, "text": "notready@example.com | Pass!4 | KEY4", "code_blocks": []},
+            ],
+            "ORDERPENDING111",
+        )
+        is None
+    )
+
+
+def test_bot_delivery_readiness_decoupled_from_warranty_toggle(tmp_path: Path, monkeypatch):
+    profile_dir = tmp_path / "tg_web_profile"
+    profile_dir.mkdir()
+
+    monkeypatch.setenv("PLAN2_TG_BOT_DELIVERY_ENABLED", "true")
+    monkeypatch.setenv("PLAN2_TG_BOT_TARGET", "7766554433")
+    env_settings = Settings.from_env()
+    assert env_settings.tg_bot_delivery_enabled is True
+    assert env_settings.tg_bot_target == "7766554433"
+
+    dry_fwd = build_telegram_forwarder(
+        Settings(
+            execution_mode="dry_run",
+            tg_warranty_enabled=False,
+            tg_admin_target="",
+            tg_bot_delivery_enabled=True,
+            tg_bot_target="7766554433",
+        )
+    )
+    assert isinstance(dry_fwd, DryRunTelegramForwarder)
+    assert dry_fwd.is_ready is False
+    assert dry_fwd.bot_delivery_ready is True
+    assert dry_fwd.fetch_order_delivery("ORDERMISSING1") is None
+    dry_fwd.bot_deliveries["ORDERDRYHIT01"] = "dry@example.com | DryPass!1 | DRY2FA"
+    dry_hit = dry_fwd.fetch_order_delivery("orderdryhit01")
+    assert dry_hit is not None
+    assert dry_hit["credential_text"] == "dry@example.com | DryPass!1 | DRY2FA"
+
+    telethon_fwd = build_telegram_forwarder(
+        Settings(
+            execution_mode="live",
+            tg_transport="telethon",
+            tg_warranty_enabled=False,
+            tg_admin_target="",
+            tg_api_id=123456,
+            tg_api_hash="hash-secret-value",
+            tg_session="session-secret-value",
+            tg_bot_delivery_enabled=True,
+            tg_bot_target="@bot_handle_demo",
+        )
+    )
+    assert isinstance(telethon_fwd, TelegramWarrantyForwarder)
+    assert telethon_fwd.is_ready is False
+    assert telethon_fwd.bot_delivery_ready is True
+
+    web_fwd = build_telegram_forwarder(
+        Settings(
+            execution_mode="live",
+            tg_transport="web",
+            tg_warranty_enabled=False,
+            tg_admin_target="",
+            tg_web_profile_dir=str(profile_dir),
+            tg_bot_delivery_enabled=True,
+            tg_bot_target="7766554433",
+        )
+    )
+    assert isinstance(web_fwd, PlaywrightTelegramWebForwarder)
+    assert web_fwd.is_ready is False
+    assert web_fwd.bot_delivery_ready is True
+
+    bad_web_fwd = build_telegram_forwarder(
+        Settings(
+            execution_mode="live",
+            tg_transport="web",
+            tg_warranty_enabled=False,
+            tg_web_profile_dir=str(profile_dir),
+            tg_bot_delivery_enabled=True,
+            tg_bot_target="@non_numeric_bot",
+        )
+    )
+    assert isinstance(bad_web_fwd, PlaywrightTelegramWebForwarder)
+    assert bad_web_fwd.bot_delivery_ready is False
+    with pytest.raises(TelegramForwardError, match="numeric peerId"):
+        bad_web_fwd.fetch_order_delivery("ORDERDEMO123456")
+
+
+def test_telethon_fetch_order_delivery_search_neighbors_and_recent_fallback():
+    class _FakeTelethonClient:
+        def __init__(self, *, authorized: bool = True, use_recent_fallback: bool = False) -> None:
+            self.authorized = authorized
+            self.use_recent_fallback = use_recent_fallback
+            self.calls: list[dict[str, Any]] = []
+
+        async def connect(self) -> None:
+            return None
+
+        async def disconnect(self) -> None:
+            return None
+
+        async def is_user_authorized(self) -> bool:
+            return self.authorized
+
+        async def get_entity(self, target: Any) -> Any:
+            return SimpleNamespace(id=7766554433, title="Demo Bot")
+
+        async def get_messages(self, entity: Any, **kwargs: Any) -> list[Any]:
+            self.calls.append(kwargs)
+            if "search" in kwargs:
+                if self.use_recent_fallback:
+                    return []
+                return [
+                    SimpleNamespace(
+                        id=500,
+                        out=False,
+                        raw_text="✅ Order ORDERTELE500001 completed!",
+                    )
+                ]
+            if kwargs.get("min_id") == 500 and kwargs.get("reverse") is True:
+                return [
+                    SimpleNamespace(
+                        id=509,
+                        out=False,
+                        raw_text="tele@example.com | TelePass!501 | TELE2FA501",
+                    )
+                ]
+            return [
+                SimpleNamespace(id=600, out=False, raw_text="✅ Order ORDERFALLBACK600 completed!"),
+                SimpleNamespace(id=601, out=False, raw_text="fb@example.com | FbPass!601 | FB2FA601"),
+            ]
+
+    client_hit = _FakeTelethonClient()
+    fwd_hit = TelegramWarrantyForwarder(
+        enabled=False,
+        api_id=123456,
+        api_hash="secret-hash",
+        session="secret-session",
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        client_factory=lambda: client_hit,
+    )
+    result = fwd_hit.fetch_order_delivery("ORDERTELE500001")
+    assert result is not None
+    assert result["credential_text"] == "tele@example.com | TelePass!501 | TELE2FA501"
+    assert result["order_message_id"] == 500
+    assert result["delivery_message_id"] == 509
+    assert result["target"] == "7766554433"
+    assert result["fetched_at"]
+    assert any(
+        call.get("min_id") == 500 and call.get("reverse") is True and call.get("limit") == 5
+        for call in client_hit.calls
+    )
+
+    client_fb = _FakeTelethonClient(use_recent_fallback=True)
+    fwd_fb = TelegramWarrantyForwarder(
+        enabled=False,
+        api_id=123456,
+        api_hash="secret-hash",
+        session="secret-session",
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        client_factory=lambda: client_fb,
+    )
+    fb_result = fwd_fb.fetch_order_delivery("ORDERFALLBACK600")
+    assert fb_result is not None
+    assert fb_result["credential_text"] == "fb@example.com | FbPass!601 | FB2FA601"
+    assert any(call.get("limit") == 30 for call in client_fb.calls)
+
+    fwd_unauth = TelegramWarrantyForwarder(
+        enabled=False,
+        api_id=123456,
+        api_hash="secret-hash",
+        session="secret-session",
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        client_factory=lambda: _FakeTelethonClient(authorized=False),
+    )
+    with pytest.raises(TelegramForwardError, match="not authorized"):
+        fwd_unauth.fetch_order_delivery("ORDERTELE500001")
+
+
+def test_playwright_web_fetch_order_delivery_bubbles_scroll_and_guards(tmp_path: Path):
+    profile_dir = tmp_path / "tg_web_profile"
+    profile_dir.mkdir()
+
+    class _FakeBotWebPage(_FakeWebPage):
+        def __init__(
+            self,
+            *,
+            initial_bubbles: list[dict[str, Any]],
+            after_scroll_bubbles: list[dict[str, Any]] | None = None,
+            **kwargs: Any,
+        ) -> None:
+            super().__init__(**kwargs)
+            self._bubbles = list(initial_bubbles)
+            self._after_scroll = list(after_scroll_bubbles or [])
+            self.scroll_calls = 0
+
+        async def evaluate(self, script: str, arg: Any = None) -> Any:
+            if "querySelectorAll('.chat.active .bubble[data-mid]')" in script and "codeBlocks" in script:
+                return list(self._bubbles)
+            if "scroller.scrollTop = 0" in script:
+                self.scroll_calls += 1
+                if self._after_scroll:
+                    self._bubbles = self._after_scroll + self._bubbles
+                    self._after_scroll = []
+                    return True
+                return False
+            return await super().evaluate(script, arg)
+
+    direct_page = _FakeBotWebPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        initial_bubbles=[
+            {
+                "id": 25086,
+                "is_out": False,
+                "text": "✅ Your order ORDERWEB25086 is completed!",
+                "code_blocks": [],
+            },
+            {
+                "id": 25087,
+                "is_out": False,
+                "text": "copy\nweb.acct@example.com | WebPass!87 | WEB2FA87",
+                "code_blocks": ["copy\nweb.acct@example.com | WebPass!87 | WEB2FA87"],
+            },
+        ],
+    )
+    fwd_direct = PlaywrightTelegramWebForwarder(
+        enabled=False,
+        profile_dir=str(profile_dir),
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        timeout_seconds=10.0,
+        min_interval_seconds=0.0,
+        page_factory=_page_ctx_factory(direct_page),
+    )
+    hit = fwd_direct.fetch_order_delivery("ORDERWEB25086")
+    assert hit is not None
+    assert hit["credential_text"] == "web.acct@example.com | WebPass!87 | WEB2FA87"
+    assert hit["order_message_id"] == 25086
+    assert hit["delivery_message_id"] == 25087
+    assert hit["target"] == "7766554433"
+    assert direct_page.last_url == "https://web.telegram.org/k/#7766554433"
+    assert direct_page.scroll_calls == 0
+
+    scroll_page = _FakeBotWebPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        initial_bubbles=[
+            {"id": 25100, "is_out": False, "text": "Recent unrelated notice", "code_blocks": []},
+        ],
+        after_scroll_bubbles=[
+            {"id": 25070, "is_out": False, "text": "Order ORDERSCROLL70 completed", "code_blocks": []},
+            {
+                "id": 25071,
+                "is_out": False,
+                "text": "scroll@example.com | ScrollPass!70 | SCROLL2FA",
+                "code_blocks": ["scroll@example.com | ScrollPass!70 | SCROLL2FA"],
+            },
+        ],
+    )
+    fwd_scroll = PlaywrightTelegramWebForwarder(
+        enabled=False,
+        profile_dir=str(profile_dir),
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        timeout_seconds=10.0,
+        min_interval_seconds=0.0,
+        page_factory=_page_ctx_factory(scroll_page),
+    )
+    scroll_hit = fwd_scroll.fetch_order_delivery("ORDERSCROLL70")
+    assert scroll_hit is not None
+    assert scroll_hit["credential_text"] == "scroll@example.com | ScrollPass!70 | SCROLL2FA"
+    assert scroll_page.scroll_calls == 1
+
+    logged_out_page = _FakeBotWebPage(
+        logged_in=False,
+        target_peer="7766554433",
+        active_peer="7766554433",
+        initial_bubbles=[],
+    )
+    fwd_logged_out = PlaywrightTelegramWebForwarder(
+        enabled=False,
+        profile_dir=str(profile_dir),
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        timeout_seconds=10.0,
+        min_interval_seconds=0.0,
+        page_factory=_page_ctx_factory(logged_out_page),
+    )
+    with pytest.raises(TelegramForwardError, match="not logged in"):
+        fwd_logged_out.fetch_order_delivery("ORDERWEB25086")
+
+
+def test_bot_delivery_multi_code_blocks_advisory_skip_gap_and_secret_redaction(tmp_path: Path):
+    # 1) Multi-<code> block bubble preserves email, password, and 2FA without truncating to first block
+    multi_block_hit = extract_bot_order_delivery(
+        [
+            {"id": 100, "is_out": False, "text": "✅ Order ORDERMULTI100 completed!", "code_blocks": []},
+            {
+                "id": 108,
+                "is_out": False,
+                "text": "Email: multi@example.com\nPassword: MultiPass!108\n2FA: MULTI2FA108",
+                "code_blocks": ["multi@example.com", "MultiPass!108", "MULTI2FA108"],
+            },
+        ],
+        "ORDERMULTI100",
+    )
+    assert multi_block_hit is not None
+    assert multi_block_hit["order_message_id"] == 100
+    assert multi_block_hit["delivery_message_id"] == 108
+    assert "multi@example.com" in multi_block_hit["credential_text"]
+    assert "MultiPass!108" in multi_block_hit["credential_text"]
+    assert "MULTI2FA108" in multi_block_hit["credential_text"]
+
+    # 2) Advisory text / guide link on anchor does not short-circuit next credential bubble (even with ID gap > 3)
+    advisory_hit = extract_bot_order_delivery(
+        [
+            {
+                "id": 300,
+                "is_out": False,
+                "text": (
+                    "✅ Order ORDERGUIDE300 completed!\n"
+                    "提示：请勿修改密码或泄露账号\n"
+                    "Guide: https://docs.example.com/setup"
+                ),
+                "code_blocks": [],
+            },
+            {
+                "id": 307,
+                "is_out": False,
+                "text": "copy\nguide.user@example.com | GuidePass!307 | GUIDE2FA307",
+                "code_blocks": ["copy\nguide.user@example.com | GuidePass!307 | GUIDE2FA307"],
+            },
+        ],
+        "ORDERGUIDE300",
+    )
+    assert advisory_hit is not None
+    assert advisory_hit["order_message_id"] == 300
+    assert advisory_hit["delivery_message_id"] == 307
+    assert advisory_hit["credential_text"] == "guide.user@example.com | GuidePass!307 | GUIDE2FA307"
+
+    # 3) Telethon & Playwright error sanitization redacts bot_target and profile_dir
+    class _BoomTelethonClient:
+        async def connect(self) -> None:
+            return None
+
+        async def disconnect(self) -> None:
+            return None
+
+        async def is_user_authorized(self) -> bool:
+            return True
+
+        async def get_entity(self, target: Any) -> Any:
+            raise RuntimeError(f"peer lookup failed for {target} with secret-hash")
+
+    tele_fwd = TelegramWarrantyForwarder(
+        enabled=False,
+        api_id=123456,
+        api_hash="secret-hash",
+        session="secret-session",
+        target="1122334455",
+        bot_delivery_enabled=True,
+        bot_target="9988776655",
+        client_factory=lambda: _BoomTelethonClient(),
+    )
+    with pytest.raises(TelegramForwardError) as tele_err:
+        tele_fwd.fetch_order_delivery("ORDERBOOM1")
+    assert "9988776655" not in str(tele_err.value)
+    assert "secret-hash" not in str(tele_err.value)
+
+    profile_dir = tmp_path / "secret_tg_profile_dir"
+    profile_dir.mkdir()
+
+    class _BoomWebPage(_FakeWebPage):
+        async def goto(self, url: str, **kwargs: Any) -> None:
+            raise RuntimeError(f"failed loading {url} from {profile_dir}")
+
+    web_fwd = PlaywrightTelegramWebForwarder(
+        enabled=False,
+        profile_dir=str(profile_dir),
+        target="1122334455",
+        bot_delivery_enabled=True,
+        bot_target="9988776655",
+        timeout_seconds=10.0,
+        min_interval_seconds=0.0,
+        page_factory=_page_ctx_factory(_BoomWebPage(target_peer="9988776655", active_peer="9988776655")),
+    )
+    with pytest.raises(TelegramForwardError) as web_err:
+        web_fwd.fetch_order_delivery("ORDERBOOM2")
+    assert "9988776655" not in str(web_err.value)
+    assert str(profile_dir) not in str(web_err.value)

@@ -232,6 +232,27 @@ export function AdminOverviewPage({
                 </span>
               </div>
             )}
+            {overview.telegram_bot_delivery && (
+              <div className="ops-meta-row">
+                <span className="ops-meta-key">TG 机器人自动取号</span>
+                <span
+                  className={`badge ${
+                    overview.telegram_bot_delivery.enabled && overview.telegram_bot_delivery.ready
+                      ? "badge-success"
+                      : overview.telegram_bot_delivery.enabled
+                      ? "badge-warning"
+                      : "badge-neutral"
+                  }`}
+                  style={{ fontSize: 11.5, padding: "2px 8px" }}
+                >
+                  {overview.telegram_bot_delivery.enabled && overview.telegram_bot_delivery.ready
+                    ? "已开启 · 就绪"
+                    : overview.telegram_bot_delivery.enabled
+                    ? "已开启 · 配置待补"
+                    : "未开启（手动查单/补录）"}
+                </span>
+              </div>
+            )}
           </div>
 
           {todayPurchases && (

@@ -239,6 +239,11 @@
     "ready": false,
     "target_configured": false
   },
+  "telegram_bot_delivery": {
+    "enabled": false,
+    "ready": false,
+    "target_configured": false
+  },
   "skus": [
     {
       "sku_key": "ultra_shared_slot",
@@ -383,6 +388,7 @@
       "last_error_message": null,
       "is_overdue_24h": false,
       "elapsed_minutes": 45,
+      "can_manual_deliver": false,
       "submitted_at": "2026-11-23T06:10:00+08:00",
       "completed_at": null,
       "created_at": "2026-11-23T06:00:00+08:00",
@@ -414,7 +420,8 @@
 - 返回图片二进制流与对应 `Content-Type`（前端带 Bearer Token 拉取 Blob 展示，不公开暴露静态 URL）。
 
 ### 5.8 后台操作动作
-- `POST /api/v1/admin/codes/{code}/poll`：立即查一次 Canboso 订单状态。上游终止的订单转待人工，保留订单号和采购记录，退款以钱包入账为准。
+- `POST /api/v1/admin/codes/{code}/poll`：立即查一次 Canboso 订单状态。上游终止的订单转待人工，保留订单号和采购记录，退款以钱包入账为准。若非独享 `account` 直发单在 Canboso 已标记 `completed`/`delivered` 但订单接口未返回凭据，且已开启并就绪 `telegram_bot_delivery`，后台定时轮询在 10 分钟宽限窗口内按 180 秒冷却最多自动尝试 3 次从上游 Telegram Bot 取号（未命中期间保持 `waiting_fulfillment` 与 `TG_BOT_DELIVERY_PENDING`，超出次数或宽限期后转 `needs_manual_review` 并告警）；管理员手动调用 `/poll` 会绕过冷却立即取号（命中写 `admin_poll_completed_via_tg`，后台轮询命中写 `direct_account_delivered_via_tg`；买家公开 `/refresh` 不触发 TG 浏览器取号）。
+- `POST /api/v1/admin/codes/{code}/manual-delivery`：管理员人工补录直发成品号/凭据类商品交付内容并标记完成（仅当 `can_manual_deliver=true`，即非独享 `account`、已存在 `upstream_order_code`、状态为 `needs_manual_review` 或 `waiting_fulfillment` 且上游未取消时允许）。请求体 `{ "delivery_text": "...", "note": "" }`（`delivery_text` 1–4000 字符，自动清洗 Telegram `copy` 按钮前缀并复用标准凭据解析；`note` 最长 200 字符，在截断前执行凭据敏感片段检测，命中时自动剔除不落审计）。成功返回最新 `AdminCodeDetail`（状态流转至 `completed`，审计原因 `admin_manual_delivery` 或 `admin_manual_delivery:<note>`）。错误码：`404 CODE_NOT_FOUND`、`409 MANUAL_DELIVERY_NOT_APPLICABLE`、`409 NO_UPSTREAM_ORDER`、`409 MANUAL_DELIVERY_NOT_ALLOWED`、`422 MANUAL_DELIVERY_EMPTY`。
 - `POST /api/v1/admin/codes/{code}/revoke`：请求 `{ "reason": "买家退款", "force": false }`，作废兑换码并返回最新 `AdminCodeDetail`。已完成的单返回 `409 CANNOT_REVOKE_COMPLETED`；若已存在活跃（未取消）上游单且 `force=false`，默认返回 `409 UPSTREAM_ORDER_ACTIVE` 防误废，核实上游退款或确认需本地强制作废时传 `"force": true`。
 - `POST /api/v1/admin/codes/{code}/reset-unused`：请求 `{ "note": "" }`（`note` 最长 200 字符），仅允许将尚未生成上游单号的预检失败单（如余额不足、缺货、超限价）退回 `unused` 状态，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 CONCURRENT_IN_PROGRESS`、`409 UPSTREAM_ORDER_EXISTS`、`409 RESET_NOT_AVAILABLE`。
 - `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254，已废弃仅保留兼容，不再强制校验）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（在 `force_new_order=true` 时支持对 `slot` 类 SKU 与 `ultra_exclusive_admin` 更换买家/管理员邮箱，格式非法返回 `422 INVALID_EMAIL`；对 `ultra_exclusive_admin` 若新邮箱或目标邮箱等于店铺邀请邮箱 `exclusive_invite_email`，返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。对 `ultra_exclusive_admin` 执行 `force_new_order=true` 或确认无历史下单尝试的纯预检失败单重试时，默认传 `customer_email`（仅当实时商品声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`）且要求邮箱合法；对已发出过下单请求且尚无上游单号的订单默认原样复用已落库载荷与 `Idempotency-Key`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。

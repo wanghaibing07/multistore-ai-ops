@@ -62,6 +62,11 @@ class UpstreamRefundRequest(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
+class ManualDeliveryRequest(BaseModel):
+    delivery_text: str = Field(min_length=1, max_length=4000)
+    note: str = Field(default="", max_length=200)
+
+
 class WarrantyAckRequest(BaseModel):
     note: str = ""
 

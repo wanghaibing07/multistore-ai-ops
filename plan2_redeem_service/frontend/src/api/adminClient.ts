@@ -34,6 +34,7 @@ import type {
   AdminExclusiveSettingsResponse,
   AdminIssueCodeRequest,
   AdminIssueCodeResponse,
+  AdminManualDeliveryRequest,
   AdminOverviewResponse,
   AdminResetAgentCredentialsRequest,
   AdminSkuStatus,
@@ -196,6 +197,21 @@ export async function pollAdminCode(token: string, code: string): Promise<AdminC
     method: "POST",
     headers: authHeaders(token),
   });
+}
+
+export async function manualDeliverAdminCode(
+  token: string,
+  code: string,
+  payload: AdminManualDeliveryRequest
+): Promise<AdminCodeDetail> {
+  return requestJson<AdminCodeDetail>(
+    `/api/v1/admin/codes/${encodeURIComponent(code)}/manual-delivery`,
+    {
+      method: "POST",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    }
+  );
 }
 
 export async function revokeAdminCode(

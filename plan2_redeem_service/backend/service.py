@@ -56,7 +56,7 @@ from .dot_fulfillment import (
     validate_status_api_url,
 )
 from .gateways import UpstreamError, UpstreamTimeout, parse_env_channel16688_restock_rules
-from .telegram_forwarder import build_telegram_forwarder, sanitize_tg_error
+from .telegram_forwarder import build_telegram_forwarder, clean_bot_credential_text, sanitize_tg_error
 
 
 logger = logging.getLogger(__name__)
@@ -768,7 +768,117 @@ class Service:
         self._public_dot_sync_at: Optional[float] = None
         self._dot_code_locks_guard = threading.Lock()
         self._dot_code_locks: dict[str, threading.RLock] = {}
+        self._tg_bot_delivery_cooldown_lock = threading.Lock()
+        self._tg_bot_delivery_last_attempt: dict[str, float] = {}
+        self._tg_bot_delivery_attempts: dict[str, int] = {}
+        self._tg_bot_delivery_cooldown_seconds: float = 180.0
+        self._tg_bot_delivery_max_attempts: int = 3
+        self._tg_bot_delivery_grace_seconds: float = 600.0
         ledger.seed_skus(SKUS)
+
+    def is_tg_bot_delivery_ready(self) -> bool:
+        return bool(self.tg_forwarder and getattr(self.tg_forwarder, "bot_delivery_ready", False))
+
+    def _tg_forwarder_secrets(self) -> tuple[str, ...]:
+        forwarder = self.tg_forwarder
+        if forwarder is None:
+            return ()
+        secrets_fn = getattr(forwarder, "_secrets", None)
+        if callable(secrets_fn):
+            try:
+                return tuple(secrets_fn())
+            except Exception:
+                pass
+        values: list[str] = []
+        for attr in ("api_hash", "session_string", "target", "bot_target", "profile_dir"):
+            raw = getattr(forwarder, attr, "")
+            if raw:
+                values.append(str(raw))
+        return tuple(values)
+
+    def _clear_tg_bot_delivery_state(self, upstream_order_code: Optional[str]) -> None:
+        order_code = str(upstream_order_code or "").strip().upper()
+        if not order_code:
+            return
+        with self._tg_bot_delivery_cooldown_lock:
+            self._tg_bot_delivery_last_attempt.pop(order_code, None)
+            self._tg_bot_delivery_attempts.pop(order_code, None)
+
+    def _is_within_tg_delivery_grace_window(
+        self,
+        row: dict[str, Any],
+        item: dict[str, Any],
+        *,
+        attempt_count: int,
+        is_admin_triggered: bool,
+        is_over_24h: bool,
+    ) -> bool:
+        if is_admin_triggered or is_over_24h or row.get("status") != "waiting_fulfillment":
+            return False
+        if attempt_count >= self._tg_bot_delivery_max_attempts:
+            return False
+        delivered_raw = item.get("deliveredAt")
+        if delivered_raw:
+            now_dt = datetime.now(timezone.utc).astimezone()
+            delivered_dt = self._parse_iso_datetime(str(delivered_raw), now_dt.tzinfo)
+            if delivered_dt is not None:
+                elapsed = (now_dt - delivered_dt).total_seconds()
+                if elapsed >= self._tg_bot_delivery_grace_seconds:
+                    return False
+        return True
+
+    def _try_fetch_direct_account_delivery_from_tg(
+        self,
+        row: dict[str, Any],
+        *,
+        force: bool = False,
+    ) -> tuple[Optional[dict[str, Any]], Optional[str], int]:
+        if not self.is_tg_bot_delivery_ready():
+            return None, None, 0
+        upstream_order_code = str(row.get("upstream_order_code") or "").strip().upper()
+        if not upstream_order_code:
+            return None, None, 0
+        now_mono = time.monotonic()
+        with self._tg_bot_delivery_cooldown_lock:
+            if not force:
+                last_attempt = self._tg_bot_delivery_last_attempt.get(upstream_order_code)
+                if last_attempt is not None and (now_mono - last_attempt) < self._tg_bot_delivery_cooldown_seconds:
+                    return None, "COOLDOWN", self._tg_bot_delivery_attempts.get(upstream_order_code, 0)
+            if len(self._tg_bot_delivery_last_attempt) > 512:
+                cutoff = now_mono - max(self._tg_bot_delivery_cooldown_seconds * 4.0, 3600.0)
+                self._tg_bot_delivery_last_attempt = {
+                    key: ts for key, ts in self._tg_bot_delivery_last_attempt.items() if ts >= cutoff
+                }
+                self._tg_bot_delivery_attempts = {
+                    key: cnt for key, cnt in self._tg_bot_delivery_attempts.items() if key in self._tg_bot_delivery_last_attempt
+                }
+            self._tg_bot_delivery_last_attempt[upstream_order_code] = now_mono
+            if force:
+                attempt_count = self._tg_bot_delivery_attempts.get(upstream_order_code, 0)
+            else:
+                attempt_count = self._tg_bot_delivery_attempts.get(upstream_order_code, 0) + 1
+                self._tg_bot_delivery_attempts[upstream_order_code] = attempt_count
+        try:
+            fetched = self.tg_forwarder.fetch_order_delivery(upstream_order_code)
+        except Exception as exc:
+            err = sanitize_tg_error(exc, self._tg_forwarder_secrets())
+            logger.warning(
+                "tg bot delivery fetch failed code=%s order=%s error=%s",
+                row.get("code"),
+                upstream_order_code,
+                err,
+            )
+            return None, err, attempt_count
+        if not isinstance(fetched, dict):
+            return None, "NOT_FOUND", attempt_count
+        credential_text = clean_bot_credential_text(fetched.get("credential_text"))
+        if not credential_text:
+            return None, "NOT_FOUND", attempt_count
+        delivery = self._safe_delivery({"accounts": [credential_text]}, sku_key=row["sku_key"])
+        if not self._has_delivery_credentials(delivery):
+            return None, "UNPARSEABLE", attempt_count
+        self._clear_tg_bot_delivery_state(upstream_order_code)
+        return delivery, None, attempt_count
 
     def issue(self, sku_key: str, channel: str, external_order_id: str = "", remark: str = "", batch_id: Optional[str] = None, goods_no: Optional[str] = None) -> dict[str, Any]:
         sku = self.ledger.get_sku(sku_key)
@@ -2593,11 +2703,18 @@ class Service:
                     })
                     target, reason = "completed", "direct_account_delivered"
                 elif status in {"completed", "delivered"}:
-                    updates.update({
-                        "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
-                        "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
-                    })
-                    target, reason = "needs_manual_review", "direct_account_empty_delivery"
+                    if self.is_tg_bot_delivery_ready():
+                        updates.update({
+                            "last_error_code": "TG_BOT_DELIVERY_PENDING",
+                            "last_error_message": "上游显示已完成但未返回凭据，等待后台从 TG 机器人自动取号",
+                        })
+                        target, reason = "waiting_fulfillment", "direct_account_waiting_tg_delivery"
+                    else:
+                        updates.update({
+                            "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
+                            "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                        })
+                        target, reason = "needs_manual_review", "direct_account_empty_delivery"
                 else:
                     updates.update({"last_error_code": None, "last_error_message": None})
                     target, reason = "waiting_fulfillment", "direct_account_order_accepted"
@@ -2837,7 +2954,7 @@ class Service:
             return self.admin_detail(updated), error
         return self.admin_detail(updated), None
 
-    def poll(self, code: str, *, allow_manual_review: bool = False) -> dict[str, Any]:
+    def poll(self, code: str, *, allow_manual_review: bool = False, allow_tg_fallback: bool = True) -> dict[str, Any]:
         row = self.ledger.get_code(code)
         if not row:
             return {}
@@ -3119,8 +3236,34 @@ class Service:
                             if not is_manual_poll:
                                 self.alert(code, "UPSTREAM_ERROR")
                 else:
+                    is_admin_triggered = bool(allow_manual_review)
                     existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
                     delivery = fresh_direct_delivery if has_fresh_direct_credentials else existing_delivery
+                    delivered_via_tg = False
+                    tg_fetch_note: Optional[str] = None
+                    tg_attempt_count = 0
+                    if not self._has_delivery_credentials(delivery) and self.is_tg_bot_delivery_ready():
+                        if not allow_tg_fallback:
+                            if row["status"] == "waiting_fulfillment" and not is_over_24h:
+                                self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+                                return self.public_row(self.ledger.get_code(code))
+                        else:
+                            tg_delivery, tg_err, tg_attempt_count = self._try_fetch_direct_account_delivery_from_tg(
+                                row,
+                                force=is_admin_triggered,
+                            )
+                            if self._has_delivery_credentials(tg_delivery):
+                                delivery = tg_delivery
+                                delivered_via_tg = True
+                            elif tg_err == "COOLDOWN" and row["status"] == "waiting_fulfillment" and not is_over_24h:
+                                self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+                                return self.public_row(self.ledger.get_code(code))
+                            elif tg_err == "NOT_FOUND":
+                                tg_fetch_note = "已尝试从 TG 机器人自动取号但未找到匹配交付消息"
+                            elif tg_err == "UNPARSEABLE":
+                                tg_fetch_note = "已从 TG 机器人读取到消息但未能解析出有效账号凭据"
+                            elif tg_err:
+                                tg_fetch_note = f"TG 机器人自动取号失败（{tg_err}）"
                     if self._has_delivery_credentials(delivery):
                         updates["delivery_json"] = json.dumps(delivery, ensure_ascii=False)
                         updates.update({
@@ -3128,16 +3271,45 @@ class Service:
                             "last_error_code": None,
                             "last_error_message": None,
                         })
-                        reason = "admin_poll_completed" if is_manual_poll else "direct_account_delivered"
+                        if delivered_via_tg:
+                            reason = "admin_poll_completed_via_tg" if is_admin_triggered else "direct_account_delivered_via_tg"
+                        else:
+                            reason = "admin_poll_completed" if is_manual_poll else "direct_account_delivered"
                         self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        self._clear_tg_bot_delivery_state(row.get("upstream_order_code"))
+                    elif (
+                        self.is_tg_bot_delivery_ready()
+                        and allow_tg_fallback
+                        and self._is_within_tg_delivery_grace_window(
+                            row,
+                            item,
+                            attempt_count=tg_attempt_count,
+                            is_admin_triggered=is_admin_triggered,
+                            is_over_24h=is_over_24h,
+                        )
+                    ):
+                        pending_msg = "上游显示已完成但未返回凭据，等待后台从 TG 机器人自动取号"
+                        if tg_fetch_note:
+                            pending_msg = (
+                                f"{pending_msg}（第 {tg_attempt_count}/{self._tg_bot_delivery_max_attempts} 次："
+                                f"{tg_fetch_note}，稍后将自动重试）"
+                            )
+                        updates.update({
+                            "last_error_code": "TG_BOT_DELIVERY_PENDING",
+                            "last_error_message": pending_msg,
+                        })
+                        self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
                     else:
+                        empty_msg = "上游显示已完成但未返回账号凭据，请核对 Canboso 订单"
+                        if tg_fetch_note:
+                            empty_msg = f"{empty_msg}；{tg_fetch_note}，可在后台补录凭据或稍后重试查询"
                         updates.update({
                             "last_error_code": "UPSTREAM_EMPTY_DELIVERY",
-                            "last_error_message": "上游显示已完成但未返回账号凭据，请核对 Canboso 订单",
+                            "last_error_message": empty_msg,
                         })
-                        reason = "admin_poll_empty_delivery" if is_manual_poll else "direct_account_empty_delivery"
+                        reason = "admin_poll_empty_delivery" if is_admin_triggered else "direct_account_empty_delivery"
                         self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
-                        if not is_manual_poll:
+                        if not is_admin_triggered:
                             self.alert(code, "UPSTREAM_ERROR")
             else:
                 raw_slot_delivery = self._extract_order_delivery(item)
@@ -3821,6 +3993,89 @@ class Service:
             row = self.ledger.get_code(code)
             return (self.admin_detail(row) if row else {}), outcome
         return self.admin_detail(self.ledger.get_code(code)), None
+
+    def manual_deliver(self, code: str, delivery_text: str, note: str = "") -> tuple[dict[str, Any], Optional[str]]:
+        row = self.ledger.get_code(code)
+        if not row:
+            return {}, "CODE_NOT_FOUND"
+        sku = self.ledger.get_sku(row["sku_key"])
+        is_direct_account = bool(sku and sku["product_type"] == "account" and not is_exclusive_admin_sku(row["sku_key"]))
+        if not is_direct_account:
+            return self.admin_detail(row), "MANUAL_DELIVERY_NOT_APPLICABLE"
+        if not row.get("upstream_order_code"):
+            return self.admin_detail(row), "NO_UPSTREAM_ORDER"
+        upstream_status_low = str(row.get("upstream_status") or "").strip().lower()
+        if (
+            row["status"] not in {"needs_manual_review", "waiting_fulfillment"}
+            or upstream_status_low in CANBOSO_CANCELLED_STATUSES
+        ):
+            return self.admin_detail(row), "MANUAL_DELIVERY_NOT_ALLOWED"
+        cleaned_text = clean_bot_credential_text(delivery_text)
+        delivery = (
+            self._safe_delivery({"accounts": [cleaned_text]}, sku_key=row["sku_key"])
+            if cleaned_text
+            else None
+        )
+        if not self._has_delivery_credentials(delivery):
+            return self.admin_detail(row), "MANUAL_DELIVERY_EMPTY"
+        full_note = " ".join(str(note or "").split())
+        if full_note:
+            low_note = full_note.lower()
+            low_cleaned = cleaned_text.lower()
+            sensitive_tokens = {low_cleaned}
+            for item in (delivery or {}).get("credentials") or ():
+                val = str((item or {}).get("value") or "").strip()
+                if len(val) >= 4:
+                    sensitive_tokens.add(val.lower())
+                for piece in re.split(r"[\s|:,;]+", val):
+                    if len(piece) >= 6:
+                        sensitive_tokens.add(piece.lower())
+            for raw_line in (delivery or {}).get("raw_lines") or ():
+                line_val = str(raw_line or "").strip()
+                if len(line_val) >= 4:
+                    sensitive_tokens.add(line_val.lower())
+                for piece in re.split(r"[\s|:,;]+", line_val):
+                    if len(piece) >= 6:
+                        sensitive_tokens.add(piece.lower())
+            if (len(low_note) >= 6 and low_note in low_cleaned) or any(
+                tok and tok in low_note for tok in sensitive_tokens
+            ):
+                full_note = ""
+        clean_note = full_note[:200]
+        reason = f"admin_manual_delivery:{clean_note}" if clean_note else "admin_manual_delivery"
+        now_ts = now_iso()
+        changed = False
+        with self.ledger.transaction(immediate=True) as conn:
+            fresh = conn.execute(
+                "SELECT status, upstream_order_code, upstream_status, completed_at FROM codes WHERE code=?",
+                (code,),
+            ).fetchone()
+            if (
+                fresh
+                and fresh["upstream_order_code"]
+                and fresh["status"] in {"needs_manual_review", "waiting_fulfillment"}
+                and str(fresh["upstream_status"] or "").strip().lower() not in CANBOSO_CANCELLED_STATUSES
+            ):
+                values = {
+                    "status": "completed",
+                    "updated_at": now_ts,
+                    "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                    "completed_at": fresh["completed_at"] or now_ts,
+                    "last_error_code": None,
+                    "last_error_message": None,
+                }
+                set_sql = ",".join(f"{k}=?" for k in values)
+                conn.execute(f"UPDATE codes SET {set_sql} WHERE code=?", tuple(values.values()) + (code,))
+                conn.execute(
+                    "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
+                    (code, fresh["status"], "completed", reason, now_ts),
+                )
+                changed = True
+        latest = self.ledger.get_code(code)
+        if not changed:
+            return self.admin_detail(latest or row), "MANUAL_DELIVERY_NOT_ALLOWED"
+        self._clear_tg_bot_delivery_state((latest or row).get("upstream_order_code"))
+        return self.admin_detail(latest), None
 
     @staticmethod
     def _extract_canboso_balance_usd(balance_payload: Any) -> Optional[float]:
@@ -4922,6 +5177,13 @@ class Service:
             if resettable_codes is not None
             else self.ledger.can_reset_to_unused(row)
         )
+        is_direct_account = bool(sku.get("product_type") == "account" and not is_exclusive_admin_sku(row["sku_key"]))
+        can_manual_deliver = bool(
+            is_direct_account
+            and row.get("upstream_order_code")
+            and row["status"] in {"needs_manual_review", "waiting_fulfillment"}
+            and upstream_status_low not in CANBOSO_CANCELLED_STATUSES
+        )
         if dot_state.get("provider"):
             fulfillment_provider: Optional[str] = str(dot_state["provider"])
         elif is_exclusive_admin_sku(row["sku_key"]):
@@ -4961,6 +5223,7 @@ class Service:
             "can_poll_upstream": can_poll_upstream,
             "can_reorder": can_reorder,
             "can_reset_unused": can_reset_unused,
+            "can_manual_deliver": can_manual_deliver,
             "submitted_at": row.get("submitted_at"),
             "completed_at": row.get("completed_at"),
             "created_at": row["created_at"],
@@ -5048,6 +5311,11 @@ class Service:
                 "enabled": bool(self.settings.tg_warranty_enabled),
                 "ready": bool(self.tg_forwarder and getattr(self.tg_forwarder, "is_ready", False)),
                 "target_configured": bool((self.settings.tg_admin_target or "").strip()),
+            },
+            "telegram_bot_delivery": {
+                "enabled": bool(self.settings.tg_bot_delivery_enabled),
+                "ready": self.is_tg_bot_delivery_ready(),
+                "target_configured": bool((self.settings.tg_bot_target or "").strip()),
             },
             "low_balance_recovery": {
                 "enabled": bool(self.settings.low_balance_auto_recovery_enabled),

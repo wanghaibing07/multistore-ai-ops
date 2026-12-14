@@ -249,6 +249,7 @@ export interface AdminOverviewResponse {
   skus: AdminSkuStatus[];
   counts: AdminOverviewCounts;
   telegram_warranty?: AdminTelegramWarrantyStatus;
+  telegram_bot_delivery?: AdminTelegramWarrantyStatus;
   low_balance_recovery?: AdminLowBalanceRecoveryStatus;
 }
 
@@ -286,10 +287,16 @@ export interface AdminCodeSummary {
   can_poll_upstream?: boolean;
   can_reorder?: boolean;
   can_reset_unused?: boolean;
+  can_manual_deliver?: boolean;
   submitted_at: string | null;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AdminManualDeliveryRequest {
+  delivery_text: string;
+  note?: string;
 }
 
 export interface AdminWarrantyDetail {

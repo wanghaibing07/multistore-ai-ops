@@ -6,6 +6,7 @@ import {
   fetchAdminWarrantyScreenshot,
   forwardAdminWarranty,
   getAdminCodeDetail,
+  manualDeliverAdminCode,
   markAdminExclusiveActivated,
   pollAdminCode,
   recordAdminUpstreamRefund,
@@ -165,6 +166,11 @@ export function AdminOrderDrawer({
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
 
+  const [manualDeliveryText, setManualDeliveryText] = useState("");
+  const [manualDeliveryNote, setManualDeliveryNote] = useState("");
+  const [manualDeliveryConfirmOpen, setManualDeliveryConfirmOpen] = useState(false);
+  const [manualDelivering, setManualDelivering] = useState(false);
+
   const [revokeReason, setRevokeReason] = useState("买家退款或手动作废");
   const [revokeConfirmOpen, setRevokeConfirmOpen] = useState(false);
   const [revoking, setRevoking] = useState(false);
@@ -193,19 +199,24 @@ export function AdminOrderDrawer({
 
   const loadDetail = useCallback(async () => {
     if (!code) return;
+    const targetCode = code;
     setLoading(true);
     setError(null);
     try {
-      const loaded = await getAdminCodeDetail(token, code);
+      const loaded = await getAdminCodeDetail(token, targetCode);
+      if (activeCodeRef.current !== targetCode) return;
       setDetail(loaded);
     } catch (caught) {
+      if (activeCodeRef.current !== targetCode) return;
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
         return;
       }
       setError(caught instanceof ApiError ? caught.message : "加载订单详情失败");
     } finally {
-      setLoading(false);
+      if (activeCodeRef.current === targetCode) {
+        setLoading(false);
+      }
     }
   }, [token, code, onUnauthorized]);
 
@@ -222,6 +233,10 @@ export function AdminOrderDrawer({
     setRetryConfirmOpen(false);
     setResetNote("");
     setResetConfirmOpen(false);
+    setManualDeliveryText("");
+    setManualDeliveryNote("");
+    setManualDeliveryConfirmOpen(false);
+    setManualDelivering(false);
     setAckNote("");
     setActivationNote("");
     setRevokeReason("买家退款或手动作废");
@@ -318,6 +333,7 @@ export function AdminOrderDrawer({
       if (
         !retryConfirmOpen &&
         !resetConfirmOpen &&
+        !manualDeliveryConfirmOpen &&
         !revokeConfirmOpen &&
         !dotDispatchConfirmOpen &&
         !dotCompleteConfirmOpen
@@ -331,6 +347,7 @@ export function AdminOrderDrawer({
     code,
     dotCompleteConfirmOpen,
     dotDispatchConfirmOpen,
+    manualDeliveryConfirmOpen,
     onClose,
     resetConfirmOpen,
     retryConfirmOpen,
@@ -517,6 +534,41 @@ export function AdminOrderDrawer({
       pushToast(caught instanceof ApiError ? caught.message : "退回待提货失败", "error");
     } finally {
       setResetting(false);
+    }
+  };
+
+  const handleManualDeliverConfirm = async () => {
+    const targetCode = code;
+    const cleanedPayload = manualDeliveryText.trim();
+    if (!targetCode || manualDelivering || !canManualDeliver || !cleanedPayload || detail?.code !== targetCode) return;
+    setManualDelivering(true);
+    try {
+      const updated = await manualDeliverAdminCode(token, targetCode, {
+        delivery_text: cleanedPayload,
+        note: manualDeliveryNote.trim(),
+      });
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+        setManualDeliveryConfirmOpen(false);
+        setManualDeliveryText("");
+        setManualDeliveryNote("");
+      }
+      onMutated();
+      pushToast(`兑换码 ${targetCode} 已补录凭据并标记完成，买家刷新即可查看`, "success");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (activeCodeRef.current === targetCode) {
+        setManualDeliveryConfirmOpen(false);
+        void loadDetail();
+      }
+      pushToast(caught instanceof ApiError ? caught.message : "人工补录凭据失败", "error");
+    } finally {
+      if (activeCodeRef.current === targetCode) {
+        setManualDelivering(false);
+      }
     }
   };
 
@@ -778,6 +830,7 @@ export function AdminOrderDrawer({
     detail && isDotFulfilledOrder && detail.status === "needs_manual_review"
   );
   const canResetUnused = Boolean(detail?.can_reset_unused);
+  const canManualDeliver = Boolean(detail?.can_manual_deliver);
   const canRetry = canIdempotentRetry || canReorder;
   const forceNewOrderRequired = canReorder && !canIdempotentRetry;
   const effectiveForceNewOrder = forceNewOrderRequired || (canReorder && forceNewOrder);
@@ -805,6 +858,7 @@ export function AdminOrderDrawer({
   const hasActions =
     canPoll ||
     canResetUnused ||
+    canManualDeliver ||
     canRetry ||
     canRevoke ||
     showActiveUpstreamGuard ||
@@ -1899,6 +1953,63 @@ export function AdminOrderDrawer({
                       </div>
                     )}
 
+                    {canManualDeliver && (
+                      <form
+                        className="inset-panel stack-sm"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (manualDeliveryText.trim()) {
+                            setManualDeliveryConfirmOpen(true);
+                          }
+                        }}
+                      >
+                        <strong style={{ fontSize: 13.5 }}>人工补录凭据并完成（兜底）</strong>
+                        <p className="ops-price-label" style={{ margin: 0 }}>
+                          当上游接口未回传凭据且 TG 自动取号未命中时，可直接粘贴机器人下发的账号凭据（支持{" "}
+                          <span className="mono">邮箱|密码|2FA</span> 或多行原始格式），系统解析后立即向买家展示。
+                        </p>
+                        <div className="field-group">
+                          <label className="field-label" htmlFor="manual-delivery-text-input">
+                            <span>账号凭据原文</span>
+                          </label>
+                          <textarea
+                            id="manual-delivery-text-input"
+                            className="input mono"
+                            rows={3}
+                            maxLength={4000}
+                            placeholder="例如：example@domain.com | password | 2FA_SECRET"
+                            value={manualDeliveryText}
+                            onChange={(event) => setManualDeliveryText(event.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className="field-group">
+                          <label className="field-label" htmlFor="manual-delivery-note-input">
+                            <span>操作备注（可选，勿填密码）</span>
+                          </label>
+                          <input
+                            id="manual-delivery-note-input"
+                            type="text"
+                            className="input"
+                            maxLength={200}
+                            placeholder="例如：从上游 TG 机器人人工核对后补录"
+                            value={manualDeliveryNote}
+                            onChange={(event) => setManualDeliveryNote(event.target.value)}
+                          />
+                        </div>
+                        <div className="row" style={{ justifyContent: "flex-end" }}>
+                          <button
+                            type="submit"
+                            className={`btn btn-primary ${manualDelivering ? "is-loading" : ""}`}
+                            disabled={manualDelivering || !manualDeliveryText.trim()}
+                            aria-busy={manualDelivering}
+                          >
+                            <span>补录凭据并标记完成</span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
                     {canRetry && (
                       <form
                         className="inset-panel stack-sm"
@@ -2269,6 +2380,35 @@ export function AdminOrderDrawer({
             onChange={(event) => setResetNote(event.target.value)}
           />
         </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={manualDeliveryConfirmOpen && canManualDeliver && detail?.code === code}
+        title="确认人工补录凭据并完成订单"
+        confirmLabel="确认写入并完成"
+        busy={manualDelivering}
+        onConfirm={() => void handleManualDeliverConfirm()}
+        onClose={() => setManualDeliveryConfirmOpen(false)}
+      >
+        <p>
+          即将把已填写的账号凭据（共{" "}
+          <strong>
+            {manualDeliveryText
+              .trim()
+              .split(/\r?\n/)
+              .filter((line) => line.trim()).length}
+          </strong>{" "}
+          行）写入兑换码 <strong className="mono">{code}</strong>
+          {detail?.upstream_order_code ? (
+            <>
+              （上游单号 <strong className="mono">{detail.upstream_order_code}</strong>）
+            </>
+          ) : null}
+          并标记为已完成。
+        </p>
+        <p>
+          请确认凭据与本笔上游订单一一对应；写入后买家刷新原提货链接即可直接看到账号信息，不会向上游重复扣款。
+        </p>
       </ConfirmDialog>
 
       <ConfirmDialog

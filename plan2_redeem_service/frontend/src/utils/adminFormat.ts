@@ -293,6 +293,17 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
         : "已撤销独享进组生效标记，买家端恢复展示等待引导",
     };
   }
+  if (reason === "admin_manual_delivery" || reason.startsWith("admin_manual_delivery:")) {
+    const note = reason.startsWith("admin_manual_delivery:")
+      ? reason.slice("admin_manual_delivery:".length).trim()
+      : "";
+    return {
+      title: "商家人工补录凭据完成",
+      detail: note
+        ? `商家在后台补录了交付凭据并标记完成（备注：${note}）`
+        : "商家在后台补录了交付凭据并标记订单完成",
+    };
+  }
 
   switch (reason) {
     case "canboso_order_cancelled":
@@ -341,6 +352,12 @@ function translateAuditReason(rawReason: string): { title?: string; detail: stri
       return { title: "邀请已发出", detail: "上游确认已发送开通邀请，订单已完成" };
     case "direct_account_delivered":
       return { title: "凭据已出货", detail: "上游已交付完整提货内容，订单自动完成" };
+    case "direct_account_delivered_via_tg":
+      return { title: "TG 自动取号交付完成", detail: "系统已从上游 TG 机器人自动拉取账号凭据并完成交付" };
+    case "admin_poll_completed_via_tg":
+      return { title: "手动查询并从 TG 取号完成", detail: "商家触发上游查询后，系统自动从 TG 机器人取回凭据并完成交付" };
+    case "direct_account_waiting_tg_delivery":
+      return { title: "等待 TG 机器人自动取号", detail: "上游已完成但未返回凭据，系统将在后台轮询从 TG 机器人拉取凭据" };
     case "direct_account_order_accepted":
       return { title: "上游已接单处理", detail: "上游已受理订单，正在等待自动发货" };
     case "direct_account_poll":

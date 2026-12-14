@@ -65,6 +65,7 @@ from .models import (
     ExclusiveActivatedRequest,
     ExclusiveSettingsPatchRequest,
     IssueRequest,
+    ManualDeliveryRequest,
     RedeemRequest,
     ResetUnusedRequest,
     RetentionSendReminderRequest,
@@ -149,6 +150,9 @@ def status_for(code: str) -> int:
         "WARRANTY_NOT_ALLOWED": 409,
         "RETENTION_NOT_ELIGIBLE": 409,
         "RETENTION_KIND_MISMATCH": 409,
+        "MANUAL_DELIVERY_NOT_APPLICABLE": 409,
+        "MANUAL_DELIVERY_NOT_ALLOWED": 409,
+        "MANUAL_DELIVERY_EMPTY": 422,
         "INVALID_EMAIL": 422,
         "EMAIL_MISMATCH": 422,
         "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED": 422,
@@ -745,7 +749,7 @@ def create_app(
                     return result
             except ValueError:
                 pass
-        result = svc.poll(clean_code)
+        result = svc.poll(clean_code, allow_tg_fallback=False)
         if is_dot_order:
             if result.get("status") != "waiting_fulfillment":
                 result["cooldown_seconds"] = 0
@@ -1087,6 +1091,24 @@ def create_app(
             return error("CODE_NOT_FOUND", "没找到这个兑换码", 404)
         svc.poll(code, allow_manual_review=True)
         return svc.admin_detail(ledger.get_code(code))
+
+    @app.post("/api/v1/admin/codes/{code}/manual-delivery", dependencies=[Depends(require_admin)])
+    def admin_manual_delivery(
+        code: str,
+        body: ManualDeliveryRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        detail, err_code = svc.manual_deliver(code, body.delivery_text, body.note)
+        if err_code:
+            messages = {
+                "CODE_NOT_FOUND": "没找到这个兑换码",
+                "MANUAL_DELIVERY_NOT_APPLICABLE": "仅限直发成品号/凭据类商品支持人工补录凭据",
+                "NO_UPSTREAM_ORDER": "这笔单尚未关联上游采购单号，无法人工补录凭据",
+                "MANUAL_DELIVERY_NOT_ALLOWED": "当前订单状态不允许人工补录凭据（仅支持待人工处理或排队处理中且上游未取消的订单）",
+                "MANUAL_DELIVERY_EMPTY": "未能从粘贴内容中识别出有效账号凭据，请核对后重试",
+            }
+            return error(err_code, messages.get(err_code, "人工补录凭据失败"), status_for(err_code))
+        return detail
 
     @app.post("/api/v1/admin/codes/{code}/revoke", dependencies=[Depends(require_admin)])
     def revoke(code: str, body: RevokeRequest, svc: Service = Depends(get_service)) -> Any:
