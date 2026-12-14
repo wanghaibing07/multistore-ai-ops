@@ -14,7 +14,7 @@
 
 ## 2. 业务常量与枚举
 
-### 2.1 SKU 定义 (`sku_key`，共 23 个)
+### 2.1 SKU 定义 (`sku_key`，共 31 个)
 
 | `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
 |---|---|---|---|---|---|---|---:|---:|---:|---|
@@ -22,31 +22,39 @@
 | `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `google_ultra_slot` | `slot_invite` | `6aa13981fcf511ee841365b2` | — | `$17.02` | `$20.00` | `true` |
 | `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `slot` | `google_ultra_slot` | `slot_invite` | `6b1103e116018071fe89a263` | — | `$49.38` | `$55.00` | `false` |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6b1698e604feb2c14e743f59` | — | `$68.24` | `$72.00` | `false` |
-| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 成品号（iOS直充·30天双保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.32` | `$6.50` | `false` |
-| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 成品号（GGPay直充·30天双保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$4.94` | `$6.00` | `false` |
-| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 成品号（24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$72.00` | `false` |
+| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.75` | `$7.00` | `false` |
+| `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | `false` |
+| `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | `false` |
+| `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保） | `account` | `direct_account` | `email_pass` | `6af5b74797bebbcda854bbac` | — | `$87.39` | `$98.00` | `false` |
+| `gpt_pro_500` | `GP5H` | ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保） | `account` | `direct_account` | `email_pass` | `6af5b78c97bebbcda854db3f` | — | `$141.71` | `$158.00` | `false` |
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | `false` |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | `false` |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | `false` |
 | `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b17111e3c147a05e8ec655d` | `G90854840` | `$1.82` | `$2.50` | `false` |
 | `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | `G14859982` | `$1.33` | `$1.80` | `false` |
 | `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `account` | `direct_account` | `invite_link` | `6b1708b83c147a05e8ea2e75` | — | `$0.38` | `$0.70` | `false` |
-| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（1个月全保·自己邮箱） | `slot` | `generic_slot` | `slot_invite` | `6b170a063c147a05e8ea8096` | — | `$11.37` | `$13.50` | `false` |
+| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b170a063c147a05e8ea8096` | — | `$11.37` | `$13.50` | `false` |
+| `gpt_business_slot_renewable` | `GPTR` | ChatGPT Business 旗舰可续费席位（自己邮箱·可延月·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b1d8b03160111bfb6917e0c` | — | `$17.05` | `$20.00` | `false` |
 | `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `account` | `direct_account` | `adobe_3field` | `6b02b72a50b74633a57b789c` | — | `$11.37` | `$12.50` | `false` |
 | `adobe_cc_slot_1m` | `ADBS` | Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充） | `slot` | `generic_slot` | `slot_invite` | `6b0908ffdd968f5f7c7f040d` | — | `$10.10` | `$12.00` | `false` |
 | `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b170a7c3c147a05e8ea96f8` | — | `$1.48` | `$1.90` | `false` |
 | `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b170ac03c147a05e8eaa86e` | — | `$3.22` | `$3.80` | `false` |
 | `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6b170be03c147a05e8eaee37` | — | `$6.63` | `$8.00` | `false` |
 | `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6b170c0b3c147a05e8eaf8c9` | — | `$10.95` | `$12.00` | `false` |
+| `codex_api_10m` | `CX10` | Codex API 10M 开发者额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1704f03c147a05e8e93f7c` | — | `$1.71` | `$2.20` | `false` |
+| `codex_api_50m` | `CX50` | Codex API 50M 开发者额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17054e3c147a05e8e95a20` | — | `$3.22` | `$4.00` | `false` |
+| `codex_api_100m` | `CX1H` | Codex API 100M 高阶额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1705763c147a05e8e96639` | — | `$5.12` | `$6.20` | `false` |
+| `codex_api_200m` | `CX2H` | Codex API 200M 重度开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1705f63c147a05e8e98764` | — | `$9.66` | `$11.50` | `false` |
+| `codex_api_500m` | `CX5H` | Codex API 500M 旗舰开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17066e3c147a05e8e99f05` | — | `$16.25` | `$19.00` | `false` |
 | `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6b170f473c147a05e8ebc886` | — | `$2.66` | `$2.90` | `false` |
 | `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6b170f513c147a05e8ebcbda` | — | `$5.65` | `$6.30` | `false` |
 | `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51740675d4138eb8764a5` | — | `$10.25` | `$12.20` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
-  2. `generic_slot`（`gpt_business_slot_1m` / `adobe_cc_slot_1m`）：非 Google 的通用邮箱邀请席位链路，接受任意合法域名邮箱（不限 `@gmail.com`），提交后进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
+  2. `generic_slot`（`gpt_business_slot_1m` / `gpt_business_slot_renewable` / `adobe_cc_slot_1m`）：非 Google 的通用邮箱邀请席位链路，接受任意合法域名邮箱（不限 `@gmail.com`），提交后若即时完成直落 `completed`，否则进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
   3. `exclusive_admin`（`ultra_exclusive_admin`，前缀 `U20E`）：Google Ultra 独享整组管理员版。新机制采用“前置建组 + 前置邀请店铺邮箱 + 提货页直连提交管理员 Gmail”（4 步：关闭付款资料且不要删卡 -> 创建家庭组 -> 邀请店铺会员邮箱 -> 提交管理员 Gmail）：公开查询返回 `exclusive_invite_email`（来自 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email`，`delivery_on_hold` 时为 `null`）；核销要求传入 `buyer_email` 并校验不等于店铺邀请邮箱（否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）；下单默认直接传 `customer_email`（即使 Canboso `/products` 仍返回 `productType: "account"` 与空 `purchaseRequirements`），仅在实时商品显式声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`；直传受理进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独 `delivery`/`warranty` 且无需再手工登记保修）；若直传下单 0 秒即时返回 `completed` 且带店铺凭据，自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直落 `completed`（无合法邮箱则落 `delivered_pending_warranty`）；若直传下单 0 秒即时返回 `completed` 且无凭据，则落 `needs_manual_review`（`UPSTREAM_EMPTY_DELIVERY`）并告警，人工轮询在仍无凭据时保持 `needs_manual_review`。存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记）与存量 `delivered_pending_warranty` 旧单保持兼容。
-  4. `direct_account`（其余 17 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步配号如 `gpt_pro_100` 先进入 `waiting_fulfillment` 轮询）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
+  4. `direct_account`（其余 24 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步现配成品号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 先进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude / Codex API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
 
 ### 2.2 渠道 (`channel`)
 - `taobao`：淘宝订单（支持手动单笔发码、批量制码导出，以及阿奇索 Webhook 自动发码、退款作废/恢复与低水位补库）
@@ -57,7 +65,7 @@
 - `unused`：未使用，等待买家提交核销
 - `validating`：枚举保留态（`backend/db.py` 已定义，当前运行期由 `claim_for_purchase()` 通过 CAS 从 `unused` 直接原子跃迁至 `purchasing`）
 - `purchasing`：正在调用 Canboso 下单（`Idempotency-Key` 已落库，防双花）
-- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h）、独享整组新机制直连进组排队中（前端显示「排队进组中」，3-7h，最晚 24h），或异步成品号（如 `gpt_pro_100`）等待配号交付
+- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h）、独享整组新机制直连进组排队中（前端显示「排队进组中」，3-7h，最晚 24h），或异步现配成品号（如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500`，其中 200/500 交付起 1 天质保仅保掉包、不保封号）等待配号交付
 - `delivered_pending_warranty`：（历史与过渡兼容态）独享整组旧机制下已发商店套餐邮箱且未携带/未提交保修邮箱，待买家建家庭组邀请并回填保修信息
 - `completed`：履约完成（共享车位上游状态变为 `completed`/`delivered`；独享整组新机制上游进组完成 `exclusive_fulfillment_completed`，或过渡期/旧单已完成保修登记含自动保修 `exclusive_auto_warranty_submitted`；成品号直发已返回非空交付凭据）
 - `needs_manual_review`：触发异常需商家人工介入（价格熔断、余额不足、上游断货/报错、成品号空交付 `UPSTREAM_EMPTY_DELIVERY`、24h 超时等；对买家隐藏内部敏感原因）。其中尚未生成上游单号的 `LOW_BALANCE` 预检失败单，在 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（默认开启，后台每 60 秒轮询 + 买家刷新触发）且余额、价格与库存校验通过后，会自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它无上游单号的预检失败单也可手动通过 `reset-unused` 退回 `unused`。

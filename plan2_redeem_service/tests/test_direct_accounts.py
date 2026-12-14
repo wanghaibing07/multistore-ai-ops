@@ -24,6 +24,8 @@ from backend.agiso import (
     GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE,
     GPT_DIRECT_DELIVERY_GUIDE,
     GPT_PLUS_DIRECT_DELIVERY_GUIDE,
+    GPT_PRO_200_DIRECT_DELIVERY_GUIDE,
+    GPT_PRO_500_DIRECT_DELIVERY_GUIDE,
     GPT_PRO_DIRECT_DELIVERY_GUIDE,
     PLAN2_CODE_RE,
     SLOT_ANTIGRAVITY_EXCLUSIVE_DELIVERY_GUIDE,
@@ -406,7 +408,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 29
+        assert len(by_key) == 31
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
@@ -516,14 +518,14 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         assert CAPCUT_DIRECT_DELIVERY_GUIDE in mixed
 
 
-def test_all_29_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
+def test_all_31_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 29
+    assert len(SKUS) == 31
     assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 29
+    assert len(set(prefixes)) == 31
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -908,7 +910,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 29
+        assert len(by_key) == 31
 
         assert by_key["gpt_plus_ggpay"]["max_cost_usd"] == 6.50
         assert by_key["gpt_plus_ggpay"]["goods_no"] == "G81569337"
@@ -917,6 +919,14 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         assert by_key["gpt_pro_100"]["max_cost_usd"] == 74.00
         assert by_key["gpt_pro_100"]["goods_no"] == "G43648209"
         assert "10x升级版" in by_key["gpt_pro_100"]["title"]
+        assert by_key["gpt_pro_200"]["max_cost_usd"] == 98.00
+        assert by_key["gpt_pro_200"]["canboso_product_id"] == "6af5b74797bebbcda854bbac"
+        assert "20x进阶旗舰" in by_key["gpt_pro_200"]["title"]
+        assert "1天掉包保" in by_key["gpt_pro_200"]["title"]
+        assert by_key["gpt_pro_500"]["max_cost_usd"] == 158.00
+        assert by_key["gpt_pro_500"]["canboso_product_id"] == "6af5b78c97bebbcda854db3f"
+        assert "50x满血顶配" in by_key["gpt_pro_500"]["title"]
+        assert "1天掉包保" in by_key["gpt_pro_500"]["title"]
         assert by_key["gpt_business_slot_1m"]["max_cost_usd"] == 13.50
         assert by_key["gpt_business_slot_1m"]["goods_no"] == "G53821208"
 
@@ -958,6 +968,8 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
     assert resolve_agiso_guide_key("gpt_plus_apple") == "gpt_plus_direct"
     assert resolve_agiso_guide_key("gpt_plus_ggpay") == "gpt_plus_direct"
     assert resolve_agiso_guide_key("gpt_pro_100") == "gpt_pro_direct"
+    assert resolve_agiso_guide_key("gpt_pro_200") == "gpt_pro_200_direct"
+    assert resolve_agiso_guide_key("gpt_pro_500") == "gpt_pro_500_direct"
     assert resolve_agiso_guide_key("gpt_business_slot_1m") == "gpt_business_slot"
     assert resolve_agiso_guide_key("gpt_business_slot_renewable") == "gpt_business_slot_renewable"
     assert resolve_agiso_guide_key("codex_api_10m") == "codex_api"
@@ -965,6 +977,8 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
     guide_checks = [
         ("gpt_plus_ggpay", "GPTG-1111-2222", GPT_PLUS_DIRECT_DELIVERY_GUIDE, ("Continue with password", "2FA", "Cancel Subscription", "30天全保")),
         ("gpt_pro_100", "GPTP-1111-2222", GPT_PRO_DIRECT_DELIVERY_GUIDE, ("10x", "24 小时内人工现配", "7 天双保", "Ultrafast")),
+        ("gpt_pro_200", "GP2H-1111-2222", GPT_PRO_200_DIRECT_DELIVERY_GUIDE, ("20x", "24 小时内人工现配", "1 天质保", "仅保掉包", "不保账户封禁", "Ultrafast")),
+        ("gpt_pro_500", "GP5H-1111-2222", GPT_PRO_500_DIRECT_DELIVERY_GUIDE, ("50x", "24 小时内人工现配", "1 天质保", "仅保掉包", "不保账户封禁", "Ultrafast")),
         ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("合并个人空间", "API Credits", "30 天全保")),
         ("gpt_business_slot_renewable", "GPTR-1111-2222", GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE, ("按月续费", "合并个人空间", "30 天全保")),
         ("codex_api_100m", "CX1H-1111-2222", CODEX_API_DELIVERY_GUIDE, ("redeem.teamsoclo.site", "gpt.teamsoclo.site/v1", "gpt.teamsoclo.site/check", "docs.teamsoclo.site")),
@@ -1000,7 +1014,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
             assert bad not in combined, f"agiso guide {guide_key} leaked {bad}"
 
     gpt_codex_banned = ("VPN", "翻墙", "梯子", "节点", "海外网络", "接码", "银行卡", "永久", "不过期", "严禁", "上游", "越南")
-    for guide_key in ("gpt_plus_direct", "gpt_pro_direct", "gpt_business_slot", "gpt_business_slot_renewable", "codex_api"):
+    for guide_key in ("gpt_plus_direct", "gpt_pro_direct", "gpt_pro_200_direct", "gpt_pro_500_direct", "gpt_business_slot", "gpt_business_slot_renewable", "codex_api"):
         tpl = AGISO_GUIDE_TEMPLATES[guide_key]
         combined = f"{tpl['link_label']} {tpl['section_title']} {tpl['guide']}"
         for bad in gpt_codex_banned:
@@ -1534,3 +1548,90 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
         assert race_err == "MANUAL_DELIVERY_NOT_ALLOWED"
         assert race_detail["status"] == "waiting_fulfillment"
         assert app.state.ledger.get_code(race_code)["delivery_json"] is None
+
+
+@pytest.mark.parametrize(
+    ("sku_key", "expected_prefix", "expected_default_price_fen", "expected_retail_fen"),
+    [
+        ("gpt_pro_200", "GP2H", 76800, 82800),
+        ("gpt_pro_500", "GP5H", 136800, 148800),
+    ],
+)
+def test_gpt_pro_200_and_500_async_waiting_tg_delivery_and_agent_catalog(
+    components,
+    sku_key,
+    expected_prefix,
+    expected_default_price_fen,
+    expected_retail_fen,
+):
+    app, _, canboso, _, _ = components
+    canboso.balance = 500.0
+
+    class _StubTgBotForwarder:
+        bot_delivery_ready = True
+
+        def __init__(self):
+            self.calls: list[str] = []
+
+        def fetch_order_delivery(self, order_code: str):
+            self.calls.append(order_code)
+            return {
+                "credential_text": f"{sku_key}@example.com | FlagshipPass!2026 | TOTP2FASECRET88",
+                "order_message_id": 201,
+                "delivery_message_id": 202,
+            }
+
+    stub_tg = _StubTgBotForwarder()
+    app.state.service.tg_forwarder = stub_tg
+
+    with TestClient(app) as client:
+        catalog_resp = client.get("/api/v1/admin/agents/pricing", headers=ADMIN)
+        assert catalog_resp.status_code == 200
+        catalog_by_key = {row["sku_key"]: row for row in catalog_resp.json()["items"]}
+        assert sku_key in catalog_by_key
+        assert catalog_by_key[sku_key]["agent_enabled"] is True
+        assert catalog_by_key[sku_key]["is_inverted"] is False
+        assert catalog_by_key[sku_key]["default_price_fen"] == expected_default_price_fen
+        assert catalog_by_key[sku_key]["suggested_retail_fen"] == expected_retail_fen
+        from backend.agent_service import _delivery_summary
+
+        assert "24 小时内人工现配交付" in _delivery_summary(SKUS[sku_key])
+
+        bind_resp = client.patch(
+            f"/api/v1/admin/settings/skus/{sku_key}",
+            headers=ADMIN,
+            json={
+                "max_cost_usd": 98.0 if sku_key == "gpt_pro_200" else 158.0,
+                "goods_no": "G99200001" if sku_key == "gpt_pro_200" else "G99500001",
+            },
+        )
+        assert bind_resp.status_code == 200, bind_resp.text
+
+        code = _issue(client, sku_key, channel="16688")
+        assert code.startswith(f"{expected_prefix}-")
+        assert PLAN2_CODE_RE.fullmatch(code) is not None
+
+        redeem = client.post(f"/api/v1/public/codes/{code}/redeem", json={"preflight_confirmed": True})
+        assert redeem.status_code == 200, redeem.text
+        body = redeem.json()
+        assert body["status"] == "waiting_fulfillment"
+        assert body["delivery"] is None
+        assert "24 小时内人工现配" in body["fulfillment"]["eta_text"]
+        assert "仅保掉包" in body["fulfillment"]["eta_text"]
+
+        order_code = app.state.ledger.get_code(code)["upstream_order_code"]
+        canboso.orders[order_code]["status"] = "completed"
+        canboso.orders[order_code]["deliveredAt"] = now_iso()
+        canboso.orders[order_code]["delivery"] = {}
+
+        polled = client.post(f"/api/v1/admin/codes/{code}/poll", headers=ADMIN)
+        assert polled.status_code == 200, polled.text
+        polled_body = polled.json()
+        assert polled_body["status"] == "completed"
+        assert stub_tg.calls == [order_code]
+        creds = {item["label"]: item["value"] for item in polled_body["delivery"]["credentials"]}
+        assert creds == {
+            "账号邮箱": f"{sku_key}@example.com",
+            "登录密码": "FlagshipPass!2026",
+            "2FA 密钥": "TOTP2FASECRET88",
+        }

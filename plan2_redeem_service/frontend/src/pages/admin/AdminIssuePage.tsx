@@ -45,7 +45,7 @@ type BatchExportFormat = "with_url" | "code_only" | "multiline_16688";
 
 const VALID_CHANNELS = new Set<Channel>(["taobao", "16688", "ldxp", "agent"]);
 const BATCH_QTY_PRESETS = [5, 10, 20, 50] as const;
-const HIGH_TICKET_CONTROL_SKU: SkuKey = "gpt_pro_100";
+const HIGH_TICKET_CONTROL_SKUS = new Set<SkuKey>(["gpt_pro_100", "gpt_pro_200", "gpt_pro_500"]);
 
 function getSkuIssueHint(skuKey: SkuKey): string {
   return getAdminSkuMeta(skuKey).adminIssueHint;
@@ -96,8 +96,8 @@ function SkuIntelStrip({
   const localInStock = getLocalInStockCount(skuStatus);
   const warnings: string[] = [];
 
-  if (skuKey === HIGH_TICKET_CONTROL_SKU) {
-    warnings.push("高客单人工控库规格（gpt_pro_100）：请先核对上游货源与资金余额，谨慎批量出码防超卖。");
+  if (HIGH_TICKET_CONTROL_SKUS.has(skuKey)) {
+    warnings.push(`高客单人工控库规格（${skuKey}）：请先核对上游货源与资金余额，谨慎批量出码防超卖。`);
   }
   if (upstreamAvailable !== null && upstreamAvailable === 0) {
     warnings.push("上游实时库存为 0，买家提货时可能暂时无法自动履约。");
@@ -207,7 +207,7 @@ export function AdminIssuePage({
 
   const defaultSku: SkuKey = allSkuOptions[0]?.value ?? "gpt_plus_apple";
 
-  // Filter controls for 29 SKUs
+  // Filter controls for 31 SKUs
   const [skuKeyword, setSkuKeyword] = useState("");
   const [showMaintenanceSkus, setShowMaintenanceSkus] = useState(false);
   const [focusedMode, setFocusedMode] = useState<"single" | "batch" | null>(null);
@@ -515,7 +515,7 @@ export function AdminIssuePage({
             id={skuSearchId}
             type="search"
             className="input"
-            placeholder="关键词快筛 29 款 SKU（如：GPT、Codex、Ultra、Gmail、Claude、Adobe...）"
+            placeholder="关键词快筛 31 款 SKU（如：GPT、Codex、Ultra、Gmail、Claude、Adobe...）"
             value={skuKeyword}
             onChange={(event) => setSkuKeyword(event.target.value)}
           />

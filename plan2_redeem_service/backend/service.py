@@ -271,6 +271,34 @@ SKUS = {
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_pro_direct",
     },
+    "gpt_pro_200": {
+        "title": "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保）",
+        "code_prefix": "GP2H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6af5b74797bebbcda854bbac",
+        "reference_price_usd": 87.39,
+        "max_cost_usd": 98.00,
+        "goods_no": None,
+        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），请收藏本页查收账密",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_pro_200_direct",
+    },
+    "gpt_pro_500": {
+        "title": "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保）",
+        "code_prefix": "GP5H",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6af5b78c97bebbcda854db3f",
+        "reference_price_usd": 141.71,
+        "max_cost_usd": 158.00,
+        "goods_no": None,
+        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），请收藏本页查收账密",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_pro_500_direct",
+    },
     "gmail_ytb_trial": {
         "title": "Gmail 稳定号（含YTB试用·24h首登保）",
         "code_prefix": "GMLY",
@@ -5089,7 +5117,7 @@ class Service:
             eta_text = self.settings.exclusive_sla_eta_text
         elif sku_meta.get("eta_text"):
             eta_text = str(sku_meta["eta_text"])
-        elif row["sku_key"] == "gpt_pro_100":
+        elif row["sku_key"] in {"gpt_pro_100", "gpt_pro_200", "gpt_pro_500"}:
             eta_text = "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密"
         else:
             eta_text = "现货秒发，一般数秒内自动显示账号密码"

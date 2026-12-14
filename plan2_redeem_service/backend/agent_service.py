@@ -64,6 +64,20 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "max_qty_per_order": 2,
         "min_upstream_reserve": 2,
     },
+    "gpt_pro_200": {
+        "default_price_fen": 76800,
+        "suggested_retail_fen": 82800,
+        "agent_enabled": 1,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 3,
+    },
+    "gpt_pro_500": {
+        "default_price_fen": 136800,
+        "suggested_retail_fen": 148800,
+        "agent_enabled": 1,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 3,
+    },
     "gpt_business_slot_1m": {
         "default_price_fen": 9590,
         "suggested_retail_fen": 10690,
@@ -161,10 +175,13 @@ def _sku_category(sku_key: str) -> str:
 def _delivery_summary(sku: dict[str, Any]) -> str:
     product_type = sku.get("product_type")
     flow = sku.get("fulfillment_flow")
+    eta_text = str(sku.get("eta_text") or "")
     if flow == "api_relay":
         return "提货后自动发放 API Key 与中转地址，即提即用"
     if product_type == "slot":
         return "买家在提货页提交自己邮箱，系统自动发起邀请"
+    if "人工现配" in eta_text:
+        return "买家提交后 24 小时内人工现配交付，请提前告知排单不可取消"
     return "买家打开提货页一键领号，系统自动发货"
 
 

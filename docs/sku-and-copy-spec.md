@@ -2,11 +2,11 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md)
 
-本文档是 `plan2_redeem_service` 全部 **29 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
+本文档是 `plan2_redeem_service` 全部 **31 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
 
-## 1. Plan 2 在售 29 SKU 矩阵
+## 1. Plan 2 在售 31 SKU 矩阵
 
-以下 29 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
+以下 31 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 
 | `sku_key` | 兑换码前缀 | 展示名称 | 履约链路 (`fulfillment_flow`) | 交付格式 (`delivery_format`) | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 (`eta_text`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
@@ -17,6 +17,8 @@
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.75` | `$7.00` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码） |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `direct_account` | `email_pass` | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码） |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `direct_account` | `email_pass` | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密 |
+| `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保） | `direct_account` | `email_pass` | `account` | `6af5b74797bebbcda854bbac` | 后台配置 | `$87.39` | `$98.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），请收藏本页查收账密 |
+| `gpt_pro_500` | `GP5H` | ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保） | `direct_account` | `email_pass` | `account` | `6af5b78c97bebbcda854db3f` | 后台配置 | `$141.71` | `$158.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），请收藏本页查收账密 |
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示邮箱与密码（手工精养 7-15 天·全设备可登·24h 首登保） |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | 现货秒发，一般数秒内自动显示账号密码 |
@@ -52,10 +54,12 @@
   - **新机制（前置建组 + 前置邀请店铺邮箱 + 直连提交管理员 Gmail）**：提货页展示配置的店铺会员邮箱（`exclusive_invite_email`，由 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email` 驱动，文档与本地演练示例为 `store-ultra@example.com`，`delivery_on_hold` 时隐藏）。买家按 **4 步流程**提货：① 关闭常用管理员 Gmail 的 Google 付款资料（**只关闭付款资料，不要删卡**）；② 确认近 12 个月未换过家庭组并创建 Google 家庭组；③ 复制店铺会员邮箱并在家庭组内发送成员邀请；④ 勾选 4 项提货前确认（首条保持为「我已经建好家庭组了」，其余 3 项为已关闭付款资料且不删卡、已向店铺会员邮箱发送邀请、已知晓使用与售后规则）后，提交自己的常用管理员 Gmail（后端强制校验不能等于店铺邀请邮箱，否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。
   - **默认直传邮箱与即时完成回退**：后端下单默认直接传 `customer_email`（即使 Canboso `/products` 仍返回 `productType: "account"` 与空 `purchaseRequirements`），仅在实时商品显式声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`；受理后进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独店铺凭据且无需再手工登记保修）；若直传下单 0 秒即时返回 `completed` 且带店铺凭据，则自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直接进入 `completed`（0 秒无凭据则落 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。
   - **历史旧单兼容与发货文案同步**：存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记生效）及存量 `delivered_pending_warranty` 旧单（支持继续提交保修登记）保持向后兼容，质保统一按 30 天周期计算；管理端订单抽屉 `retry` 在 `force_new_order=true` 时支持修改 `new_buyer_email`。阿奇索默认发货模板（`agiso_guide_key="ultra_exclusive"`，`EXCLUSIVE_DELIVERY_GUIDE`）同步为 4 步开通与 30 天质保（自成功开通日起算）指引，`link_label` 更新为「`点链接查店铺邮箱并填管理员 Gmail 提货：`」。
-- **`direct_account`（直发成品/链接/API/兑换券，22 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` 进入 `waiting_fulfillment` 轮询；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
+- **`direct_account`（直发成品/链接/API/兑换券，24 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
   - `email_pass`：ChatGPT（第 3 字段统一标注为「2FA 密钥」，前端内置纯本地 WebCrypto TOTP 实时 6 位动态码生成器并保留 `2fa.live` 备用）、Gmail（含辅助邮箱/2FA）、CapCut（限 1 台手机 + 1 台电脑）账号密码逐行标注；
     - **ChatGPT Plus 成品号（`gpt_plus_ggpay` VIP标准版 / `gpt_plus_apple` VIP PRO精选版）**：现货秒发 + 30 天全保；统一引导使用「Continue with password」（勿点 Google / Apple），遇 `Device Limit Reached` 换设备重登勿点 `Cancel Subscription`，独立使用不含原邮箱收信（勿改密/改 2FA/多人共享/接入第三方中转或 9Router），Codex 如遇短信验证可自行解决或联系客服包过（5元）；彻底弃用历史 `iOS直充`/`GGPay直充` 命名。
     - **ChatGPT Pro 100 成品号（`gpt_pro_100` / `GPTP`）**：升级为 **10x 升级版**（Work/Codex 无 5 小时窗口限额、GPT-6.3 Astra & GPT-6 Pro，实际额度以官方实时动态政策为准）；24 小时内人工现配交付（排单处理中不支持中途取消、缺货自动全额退）、交付起 7 天双保、不含 Ultrafast 与 API Credits，Codex 如遇短信验证可自行解决或联系客服包过（5元）；使用独立 `agiso_guide_key="gpt_pro_direct"`。
+    - **ChatGPT Pro 200 成品号（`gpt_pro_200` / `GP2H`）**：**20x 进阶旗舰**（Work/Codex 无 5 小时窗口限额，部分模型支持 Ultrafast 极速模式，不含 API Credits，实际额度以官方实时动态政策为准）；24 小时内人工现配交付（排单处理中不支持中途取消、缺货自动全额退）；**交付起 1 天质保：仅保掉包/掉订阅，不保账户封禁或死亡**；使用独立 `agiso_guide_key="gpt_pro_200_direct"`。
+    - **ChatGPT Pro 500 成品号（`gpt_pro_500` / `GP5H`）**：**50x 满血顶配**（Work/Codex 个人顶级周配额且无 5 小时窗口限额，原生全量支持 Ultrafast 极速模式，不含 API Credits，实际额度以官方实时动态政策为准）；24 小时内人工现配交付（排单处理中不支持中途取消、缺货自动全额退）；**交付起 1 天质保：仅保掉包/掉订阅，不保账户封禁或死亡**；使用独立 `agiso_guide_key="gpt_pro_500_direct"`。
   - `invite_link`（Canva Pro）：识别 URL 标注为「邀请链接」，多段信息保底保留不丢字段；
   - `adobe_3field`（Adobe 成品号）：3 段及以上按「账号邮箱 / 邮箱密码 / Adobe 登录密码」标注（多余段保留为「附加信息」），2 段退化为「账号邮箱 / 登录密码」；
   - `api_relay`（Claude API VIP2 / VIP3 与 Codex API VIP2 5 档）：自动识别 `http(s)` 网址为「接口/兑换地址」、`sk-` 或长串为「API Key / 兑换码」，带键值格式清晰标注且保底保留原文；其中 **Codex API VIP2（10M/50M/100M/200M/500M，前缀 `CX10`/`CX50`/`CX1H`/`CX2H`/`CX5H`）** 统一通过 `redeem.teamsoclo.site/` 将 CDK 兑换成 API Key，Base URL 为 `https://gpt.teamsoclo.site/v1`，余量查询 `https://gpt.teamsoclo.site/check`，接入文档 `https://docs.teamsoclo.site/`，支持 `gpt-6.1-sol / gpt-6-sol / gpt-6-luna / gpt-5.6-sol`，30 天质保期内异常按未用额度比例保障。

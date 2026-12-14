@@ -249,21 +249,55 @@ function makeGmailDirectConfig(opts: {
   };
 }
 
-function makeChatGptDirectConfig(isPro100: boolean): DirectAccountUiConfig {
-  return {
-    unusedTitle: isPro100 ? "确认提货 · 进入 24h 配号" : "确认提货获取成品账号",
-    unusedSubtitle: isPro100
-      ? "Pro 100 10x 升级版（额度大幅提升 · Work/Codex 无 5h 限额 · GPT-6.3 Astra & GPT-6 Pro），下单确认后 24 小时内人工现配交付，请收藏本页查收账密。"
-      : "现货秒发，点击确认后数秒内自动展示完整账号密码与 2FA 密钥，并支持在本页直接实时生成 6 位动态验证码。",
-    noticeItems: isPro100
+type ChatGptDirectTier = "plus" | "pro_100" | "pro_200" | "pro_500";
+
+function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig {
+  const isPro = tier !== "plus";
+  const isPro100 = tier === "pro_100";
+  const isPro200 = tier === "pro_200";
+  const isPro500 = tier === "pro_500";
+
+  const unusedSubtitle = isPro100
+    ? "Pro 100 10x 升级版（额度大幅提升 · Work/Codex 无 5h 限额 · GPT-6.3 Astra & GPT-6 Pro），下单确认后 24 小时内人工现配交付，请收藏本页查收账密。"
+    : isPro200
+      ? "Pro 200 20x 进阶旗舰（Work/Codex 无 5h 限额 · 部分模型支持 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 1 天仅保掉包规则再提交。"
+      : isPro500
+        ? "Pro 500 50x 满血顶配（个人最高周配额 · 原生全量 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 1 天仅保掉包规则再提交。"
+        : "现货秒发，点击确认后数秒内自动展示完整账号密码与 2FA 密钥，并支持在本页直接实时生成 6 位动态验证码。";
+
+  const noticeItems = isPro100
+    ? [
+        {
+          lead: "10x 升级版规格说明：",
+          text: "支持 GPT-6.3 Astra & GPT-6 Pro，Work / Codex 无 5 小时窗口限额（具体限额以官方实时动态政策为准）；不含 Ultrafast 及 API Credits。",
+        },
+        {
+          lead: "24 小时人工现配 · 排单规则：",
+          text: "提交后进入 24 小时人工现配队列，排单处理中不支持中途取消，如遇缺货系统会自动全额退；交付起享 7 天双保（掉订阅或账号不可用可带截图核实）。",
+        },
+        {
+          lead: "登录方式与本页内置 2FA：",
+          text: "请使用邮箱+密码登录（Continue with password），切勿点击 Continue with Google / Apple；本页内置 2FA 6 位动态码（同时保留原始密钥与 ",
+          linkLabel: "2fa.live",
+          linkUrl: "https://2fa.live",
+          tail: " 备用）。",
+        },
+        {
+          lead: "独立使用与设备提醒：",
+          text: "账号仅限单人独立使用（不含原邮箱收信权限，请勿修改密码/2FA、多人共享或接入第三方中转/自动化工具）；遇 Device Limit Reached 换设备重登即可，请勿点 Cancel Subscription；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
+        },
+      ]
+    : isPro200 || isPro500
       ? [
           {
-            lead: "10x 升级版规格说明：",
-            text: "支持 GPT-6.3 Astra & GPT-6 Pro，Work / Codex 无 5 小时窗口限额（具体限额以官方实时动态政策为准）；不含 Ultrafast 及 API Credits。",
+            lead: isPro500 ? "50x 满血顶配规格说明：" : "20x 进阶旗舰规格说明：",
+            text: isPro500
+              ? "个人顶配超高额度（Work / Codex 无 5 小时窗口限额，原生全量支持 Ultrafast 极速响应模式，不含 API Credits；具体限额与模型权益以官方实时动态政策为准）。"
+              : "20x 高频进阶额度（Work / Codex 无 5 小时窗口限额，部分模型支持 Ultrafast 极速模式，不含 API Credits；具体限额与可用模型以官方实时动态政策为准）。",
           },
           {
-            lead: "24 小时人工现配 · 排单规则：",
-            text: "提交后进入 24 小时人工现配队列，排单处理中不支持中途取消，如遇缺货系统会自动全额退；交付起享 7 天双保（掉订阅或账号不可用可带截图核实）。",
+            lead: "24 小时现配 · 1 天质保边界（必看）：",
+            text: "提交后进入 24 小时人工现配队列，排单处理中不支持中途取消，如遇缺货系统会自动全额退；交付起享 1 天质保，仅保掉包/掉订阅，不保风控封号或账号死亡。",
           },
           {
             lead: "登录方式与本页内置 2FA：",
@@ -273,8 +307,8 @@ function makeChatGptDirectConfig(isPro100: boolean): DirectAccountUiConfig {
             tail: " 备用）。",
           },
           {
-            lead: "独立使用与设备提醒：",
-            text: "账号仅限单人独立使用（不含原邮箱收信权限，请勿修改密码/2FA、多人共享或接入第三方中转/自动化工具）；遇 Device Limit Reached 换设备重登即可，请勿点 Cancel Subscription；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
+            lead: "高客单防风控稳用提醒：",
+            text: "强烈建议固定干净网络环境单人独用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方中转/9Router/自动化工具）；遇 Device Limit Reached 换设备重登即可，请勿点 Cancel Subscription；Codex 短信验证可自行解决或联系客服包过（5元）。",
           },
         ]
       : [
@@ -293,18 +327,46 @@ function makeChatGptDirectConfig(isPro100: boolean): DirectAccountUiConfig {
             lead: "独立使用与账号保护：",
             text: "账号为独立使用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方中转/自动化工具）；如遇 Device Limit Reached，切换设备重新登录即可，请勿点击 Cancel Subscription；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
           },
-        ],
-    checkboxText: isPro100
-      ? "我已了解 10x 升级版规则、24 小时现配（排单中不可取消）与 7 天双保说明，确认提交配号"
-      : "我已了解密码登录方式、独立使用提醒与 30 天全保规则，确认立即提货（一经出号不支持无理由退换）",
-    submitLabel: isPro100 ? "确认提交 · 进入 24h 配号" : "确认提货 · 立即获取账号",
-    submittingLabel: isPro100 ? "正在提交配号，请稍等…" : "正在秒发出号，请稍等…",
+        ];
+
+  const checkboxText = isPro100
+    ? "我已了解 10x 升级版规则、24 小时现配（排单中不可取消）与 7 天双保说明，确认提交配号"
+    : isPro200
+      ? "我已了解 Pro 200（20x进阶旗舰）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉包、不保封号），确认提交配号"
+      : isPro500
+        ? "我已了解 Pro 500（50x满血顶配）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉包、不保封号），确认提交配号"
+        : "我已了解密码登录方式、独立使用提醒与 30 天全保规则，确认立即提货（一经出号不支持无理由退换）";
+
+  const warrantyStep = isPro100
+    ? {
+        lead: "7 天双保与规格边界：",
+        text: "交付起 7 天内如遇掉订阅或账号异常，请截图联系客服核实处理；不含 Ultrafast 与 API Credits，实际额度以官方实时动态政策为准。",
+      }
+    : isPro200 || isPro500
+      ? {
+          lead: "1 天掉包质保与防风控说明：",
+          text: "交付起 1 天内如遇掉包/掉订阅，请带兑换码与完整截图联系客服核实；本款不保风控封号或死号，请务必固定干净网络单人使用，不含 API Credits。",
+        }
+      : {
+          lead: "30 天全保：",
+          text: "30 天内如遇掉订阅或账号异常，请截图并复制下方信息联系客服核实处理。",
+        };
+
+  return {
+    unusedTitle: isPro ? "确认提货 · 进入 24h 配号" : "确认提货获取成品账号",
+    unusedSubtitle,
+    noticeItems,
+    checkboxText,
+    submitLabel: isPro ? "确认提交 · 进入 24h 配号" : "确认提货 · 立即获取账号",
+    submittingLabel: isPro ? "正在提交配号，请稍等…" : "正在秒发出号，请稍等…",
     submitCompletedToast: "提货成功，完整账号密码已在页面显示！",
     submitWaitingToast: "配号申请已提交，预计 24 小时内人工现配交付，请收藏本页链接。",
-    waitingTitle: isPro100 ? "正在 24 小时人工配号中" : "正在等待账号出货",
+    waitingTitle: isPro ? "正在 24 小时人工配号中" : "正在等待账号出货",
     waitingFallbackEta: isPro100
       ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），配好后本页自动展示账密与 2FA 密钥。"
-      : "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）。",
+      : isPro
+        ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），配好后本页自动展示账密与 2FA 密钥。"
+        : "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）。",
     waitingNote: "关掉页面也不会掉队，随时回到本页都能查到最新状态。",
     completedBannerTitle: "已出号，请按下方指引登录",
     credentialsHeading: "你的专属账号信息",
@@ -335,12 +397,7 @@ function makeChatGptDirectConfig(isPro100: boolean): DirectAccountUiConfig {
         lead: "设备与账号保护：",
         text: "如遇 Device Limit Reached，切换设备重新登录即可，请勿点击 Cancel Subscription；账号为独立使用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方中转/自动化工具）；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
       },
-      {
-        lead: isPro100 ? "7 天双保与规格边界：" : "30 天全保：",
-        text: isPro100
-          ? "交付起 7 天内如遇掉订阅或账号异常，请截图联系客服核实处理；不含 Ultrafast 与 API Credits，实际额度以官方实时动态政策为准。"
-          : "30 天内如遇掉订阅或账号异常，请截图并复制下方信息联系客服核实处理。",
-      },
+      warrantyStep,
     ],
   };
 }
@@ -1033,7 +1090,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     bloomTitle: "账号已就绪！",
     bloomSub: "已出号，正在为你展开完整登录信息…",
     manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
-    directConfig: makeChatGptDirectConfig(false),
+    directConfig: makeChatGptDirectConfig("plus"),
   },
 
   gpt_plus_ggpay: {
@@ -1065,7 +1122,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     bloomTitle: "账号已就绪！",
     bloomSub: "已出号，正在为你展开完整登录信息…",
     manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
-    directConfig: makeChatGptDirectConfig(false),
+    directConfig: makeChatGptDirectConfig("plus"),
   },
 
   gpt_pro_100: {
@@ -1097,7 +1154,71 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     bloomTitle: "账号已就绪！",
     bloomSub: "已配号完成，正在为你展开完整登录信息…",
     manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
-    directConfig: makeChatGptDirectConfig(true),
+    directConfig: makeChatGptDirectConfig("pro_100"),
+  },
+
+  gpt_pro_200: {
+    skuKey: "gpt_pro_200",
+    title: "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保）",
+    shortLabel: "GPT Pro 200（20x进阶旗舰）",
+    category: "chatgpt",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "email_pass",
+    buyerProcessingStatusLabel: "正在提交配号",
+    buyerWaitingStatusLabel: "24h 人工配号中",
+    buyerCompletedStatusLabel: "已出号，直接登录",
+    stepperSteps: ["确认须知", "24h 人工配号", "登录使用"],
+    chibiUnusedBubble: "ChatGPT Pro 200（20x进阶旗舰）24 小时内人工现配，请先看 1 天掉包保说明哦",
+    chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账密",
+    chibiCompletedBubble: "Pro 200 账号配好啦，固定干净网络按下方步骤登录就行！",
+    courierNodes: ["核对兑换码", "24h人工配号", "提取账密"],
+    courierValidatingCaption: "正在核对兑换码，马上提交配号…",
+    courierPurchasingCaption: "正在提交配号订单，请稍候片刻…",
+    courierWaitingCaption: "已进入 24 小时人工配号队列，配好后本页自动显示完整账密，关掉页面也不掉队",
+    courierWaitingPill: "24h 配号中",
+    waitingTips: [
+      "已进入 24 小时人工配号队列，配好后本页自动刷新展示账密",
+      "关掉页面也不会掉队，随时重新打开本链接就能查看",
+      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码（1 天仅保掉包，请固定干净环境独用）",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "账号已就绪！",
+    bloomSub: "已配号完成，正在为你展开完整登录信息…",
+    manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
+    directConfig: makeChatGptDirectConfig("pro_200"),
+  },
+
+  gpt_pro_500: {
+    skuKey: "gpt_pro_500",
+    title: "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保）",
+    shortLabel: "GPT Pro 500（50x满血顶配）",
+    category: "chatgpt",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "email_pass",
+    buyerProcessingStatusLabel: "正在提交配号",
+    buyerWaitingStatusLabel: "24h 人工配号中",
+    buyerCompletedStatusLabel: "已出号，直接登录",
+    stepperSteps: ["确认须知", "24h 人工配号", "登录使用"],
+    chibiUnusedBubble: "ChatGPT Pro 500（50x满血顶配）24 小时内人工现配，请先看 1 天掉包保说明哦",
+    chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账密",
+    chibiCompletedBubble: "Pro 500 顶配账号配好啦，固定干净网络按下方步骤登录就行！",
+    courierNodes: ["核对兑换码", "24h人工配号", "提取账密"],
+    courierValidatingCaption: "正在核对兑换码，马上提交配号…",
+    courierPurchasingCaption: "正在提交配号订单，请稍候片刻…",
+    courierWaitingCaption: "已进入 24 小时人工配号队列，配好后本页自动显示完整账密，关掉页面也不掉队",
+    courierWaitingPill: "24h 配号中",
+    waitingTips: [
+      "已进入 24 小时人工配号队列，配好后本页自动刷新展示账密",
+      "关掉页面也不会掉队，随时重新打开本链接就能查看",
+      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码（1 天仅保掉包，请固定干净环境独用）",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "账号已就绪！",
+    bloomSub: "已配号完成，正在为你展开完整登录信息…",
+    manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
+    directConfig: makeChatGptDirectConfig("pro_500"),
   },
 
   gmail_ytb_trial: {
@@ -1668,6 +1789,8 @@ export const ALL_SKU_KEYS: SkuKey[] = [
   "gpt_plus_apple",
   "gpt_plus_ggpay",
   "gpt_pro_100",
+  "gpt_pro_200",
+  "gpt_pro_500",
   "gpt_business_slot_1m",
   "gpt_business_slot_renewable",
   "codex_api_10m",

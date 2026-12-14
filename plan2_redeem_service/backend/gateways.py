@@ -674,6 +674,8 @@ class DryRunCanboso:
             "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus VIP PRO 30d", "productType": "account", "price": {"amount": 5.75, "currency": "USD"}, "availability": {"available": 10}},
             "6ae0c5f5c0080f9e151d5c21": {"productId": "6ae0c5f5c0080f9e151d5c21", "name": "ChatGPT Plus VIP Standard 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},
             "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 10x 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
+            "6af5b74797bebbcda854bbac": {"productId": "6af5b74797bebbcda854bbac", "name": "ChatGPT Pro 200 20x 24h", "productType": "account", "price": {"amount": 87.39, "currency": "USD"}, "availability": {"available": 10}},
+            "6af5b78c97bebbcda854db3f": {"productId": "6af5b78c97bebbcda854db3f", "name": "ChatGPT Pro 500 50x 24h", "productType": "account", "price": {"amount": 141.71, "currency": "USD"}, "availability": {"available": 10}},
             "6b105c82466cf27600359526": {"productId": "6b105c82466cf27600359526", "name": "Gmail Stable YTB Trial", "productType": "account", "price": {"amount": 0.96, "currency": "USD"}, "availability": {"available": 126}},
             "6b05b9119363e03673ecb940": {"productId": "6b05b9119363e03673ecb940", "name": "Gmail Multi Trial", "productType": "account", "price": {"amount": 1.22, "currency": "USD"}, "availability": {"available": 50}},
             "6b17111e3c147a05e8ec655d": {"productId": "6b17111e3c147a05e8ec655d", "name": "Gmail Old 201X-202X YTB Trial", "productType": "account", "price": {"amount": 1.82, "currency": "USD"}, "availability": {"available": 50}},
@@ -719,7 +721,7 @@ class DryRunCanboso:
         order_code = "DRY-" + secrets.token_hex(6).upper()
         product_id = payload["product_id"]
         if product["productType"] == "account":
-            if product_id == "6ae9c726ed6738dee170886e":
+            if product_id in {"6ae9c726ed6738dee170886e", "6af5b74797bebbcda854bbac", "6af5b78c97bebbcda854db3f"}:
                 response = {"order": {"orderCode": order_code, "status": "paid", "fulfillmentStatus": "waiting_seller", "productId": product_id}, "payment": {"amount": amount, "currency": "USD"}}
                 self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
                 self.idempotent[key] = response

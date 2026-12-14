@@ -34,6 +34,8 @@ ACTIVE_CODE_PREFIXES = frozenset(
         "CNVA",
         "GPTB",
         "GPTR",
+        "GP2H",
+        "GP5H",
         "ADBA",
         "ADBS",
         "CL10",
@@ -191,6 +193,28 @@ GPT_PRO_DIRECT_DELIVERY_GUIDE = (
     "4. 请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
 )
 
+GPT_PRO_200_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可提交配号并自助查看 ChatGPT Pro 200（20x进阶旗舰）交付进度。\n"
+    "\n"
+    "【交付与使用说明】\n"
+    "1. 本款为 20x 进阶旗舰（Work / Codex 无 5 小时窗口限额，部分模型支持 Ultrafast 极速模式，不含 API Credits，实际额度与可用模型以官方实时动态政策为准）；点开链接确认须知后点“立即提货”，下单后 24 小时内人工现配交付，请收藏本页随时查看账密。\n"
+    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 1 天质保：仅保掉包/掉订阅，不保账户封禁或死亡，下单即代表知晓并认可该质保规则。\n"
+    "3. 交付后请使用邮箱+密码登录（选 Continue with password，勿点 Continue with Google / Apple），提货页内置 2FA 6 位动态验证码（也提供原始密钥与 2fa.live 备用）。\n"
+    "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
+)
+
+GPT_PRO_500_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可提交配号并自助查看 ChatGPT Pro 500（50x满血顶配）交付进度。\n"
+    "\n"
+    "【交付与使用说明】\n"
+    "1. 本款为 50x 满血顶配（Work / Codex 顶级个人周配额且无 5 小时窗口限额，原生全量支持 Ultrafast 极速模式，不含 API Credits，实际额度以官方实时动态政策为准）；点开链接确认须知后点“立即提货”，下单后 24 小时内人工现配交付，请收藏本页随时查看账密。\n"
+    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 1 天质保：仅保掉包/掉订阅，不保账户封禁或死亡，下单即代表知晓并认可该质保规则。\n"
+    "3. 交付后请使用邮箱+密码登录（选 Continue with password，勿点 Continue with Google / Apple），提货页内置 2FA 6 位动态验证码（也提供原始密钥与 2fa.live 备用）。\n"
+    "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
+)
+
 GPT_DIRECT_DELIVERY_GUIDE = GPT_PLUS_DIRECT_DELIVERY_GUIDE
 
 GMAIL_DIRECT_DELIVERY_GUIDE = (
@@ -341,6 +365,16 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【ChatGPT Pro 100（10x升级版）·交付与使用须知】",
         "guide": GPT_PRO_DIRECT_DELIVERY_GUIDE,
     },
+    "gpt_pro_200_direct": {
+        "link_label": "点链接自助提交配号与查收账密：",
+        "section_title": "【ChatGPT Pro 200（20x进阶旗舰）·交付与使用须知】",
+        "guide": GPT_PRO_200_DIRECT_DELIVERY_GUIDE,
+    },
+    "gpt_pro_500_direct": {
+        "link_label": "点链接自助提交配号与查收账密：",
+        "section_title": "【ChatGPT Pro 500（50x满血顶配）·交付与使用须知】",
+        "guide": GPT_PRO_500_DIRECT_DELIVERY_GUIDE,
+    },
     "gmail_direct": {
         "link_label": "点链接自助提取账号信息：",
         "section_title": "【Gmail 成品号·自助提货与使用须知】",
@@ -411,6 +445,8 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "gpt_plus_apple": "gpt_plus_direct",
     "gpt_plus_ggpay": "gpt_plus_direct",
     "gpt_pro_100": "gpt_pro_direct",
+    "gpt_pro_200": "gpt_pro_200_direct",
+    "gpt_pro_500": "gpt_pro_500_direct",
     "gmail_ytb_trial": "gmail_direct",
     "gmail_new_recovery": "gmail_direct",
     "gmail_multi_trial": "gmail_direct",
