@@ -1,13 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type FormEvent,
   type MouseEvent,
 } from "react";
-import { Image as ImageIcon } from "lucide-react";
+import { CalendarPlus, Download, Image as ImageIcon, QrCode } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
@@ -25,6 +26,10 @@ import {
 } from "../components/CastoriceWaitingStage";
 import { ChibiSticker } from "../components/ChibiSticker";
 import { CopyButton } from "../components/CopyButton";
+import {
+  DeveloperApiSnippets,
+  isDeveloperApiSku,
+} from "../components/DeveloperApiSnippets";
 import { GmailDoubleInput } from "../components/GmailDoubleInput";
 import { ToneBadge } from "../components/StatusBadge";
 import { useToast } from "../components/ToastProvider";
@@ -35,12 +40,21 @@ import type {
   WarrantyStatus,
 } from "../types/api";
 import {
+  AGENT_WHITELABEL_NAME,
+  resolveBuyerBrand,
+  sanitizeBuyerSupportWechat,
+} from "../utils/brand";
+import { downloadRenewalIcs, inferSkuValidityDays } from "../utils/calendar";
+import {
+  downloadTextFile,
   formatDateTime,
   formatElapsedMinutes,
   getChannelLabel,
   getSkuShortLabel,
   type Tone,
 } from "../utils/format";
+import { buildOtpAuthUri, generateQrSvgData, resolveTotpIssuer } from "../utils/qrSvg";
+import { saveRecentCode } from "../utils/recentCodes";
 import {
   getSkuProfile,
   isHttpUrl,
@@ -890,24 +904,53 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   const is16688 = record?.channel === "16688";
   const sharedRecipientLabel = is16688 ? "收邀请的邮箱（部分隐藏）" : "收邀请的邮箱";
-  const supportWechat = (record?.support_wechat || "").trim();
+  const isConfirmedSelfBrand = Boolean(record && record.channel !== "agent");
+  const isWhiteLabel = !isConfirmedSelfBrand;
+  const buyerBrand = resolveBuyerBrand(record?.channel);
+  const supportWechat = sanitizeBuyerSupportWechat(record?.channel, record?.support_wechat);
   const buyerStatusMeta = record
     ? getBuyerStatusMeta(record, exclusiveAwaiting, exclusivePhase)
     : null;
+
+  useEffect(() => {
+    if (!record) {
+      document.title = AGENT_WHITELABEL_NAME;
+      return;
+    }
+    const statusPrefix = buyerStatusMeta ? buyerStatusMeta.label : record.status;
+    document.title = `${statusPrefix} · ${getSkuShortLabel(record.sku_key)} — ${buyerBrand.brandName}`;
+  }, [record, buyerStatusMeta, buyerBrand.brandName]);
+
+  useEffect(() => {
+    if (record && record.channel !== "agent") {
+      saveRecentCode(record.code);
+    }
+  }, [record?.code, record?.channel]);
+
   const supportTicketText = record
     ? [
-        "【提货排查凭证】",
+        "【提货排查凭证（已自动脱敏）】",
         `兑换码：${record.code}`,
         `渠道：${getChannelLabel(record.channel)}`,
         `商品：${record.sku_title}`,
         `当前状态：${buyerStatusMeta ? buyerStatusMeta.label : record.status} (${record.status})`,
         ...(isDirectAccount
-          ? [`已交付内容：${record.delivery?.account_text || "尚未出货"}`]
+          ? [
+              `交付状态：${
+                record.delivery ? "已出货（密码与密钥已自动脱敏隐藏）" : "尚未出货"
+              }`,
+            ]
           : [
-              `邮箱：${
+              `脱敏邮箱：${
                 record.buyer_email_masked || record.warranty?.admin_email_masked || "未填写"
               }`,
             ]),
+        ...(record.fulfillment.progress_stage
+          ? [`进度阶段：${record.fulfillment.progress_stage}`]
+          : []),
+        ...(record.fulfillment.action_reason
+          ? [`异常提示码：${record.fulfillment.action_reason}`]
+          : []),
         ...(isExclusive && exclusiveAwaitingRaw
           ? [`独享已等待：${formatElapsedMinutes(exclusiveElapsedMin)}`]
           : []),
@@ -1027,7 +1070,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       });
       setRecord(updated);
       if (updated.status === "needs_manual_review") {
-        const nextWechat = (updated.support_wechat || "").trim();
+        const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
           nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
@@ -1075,7 +1118,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setGenericSlotConfirmOpen(false);
       setRecord(updated);
       if (updated.status === "needs_manual_review") {
-        const nextWechat = (updated.support_wechat || "").trim();
+        const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
           nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
@@ -1151,13 +1194,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setPaymentConfirmOpen(false);
       setRecord(updated);
       if (updated.status === "needs_manual_review") {
-        const nextWechat = (updated.support_wechat || "").trim();
+        const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
           nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
         );
       } else if (updated.status === "waiting_fulfillment") {
-        pushToast("管理员 Gmail 已提交，正在排队进组（一般 3-7 小时，最晚 24 小时）", "info");
+        pushToast("管理员 Gmail 已接入极速直连优先通道，正在自动安排进组", "info");
       } else if (updated.status === "completed") {
         if (!updated.warranty && !updated.delivery) {
           pushToast("独享家庭组已进组生效，现在可以拉家人一起用", "success");
@@ -1238,7 +1281,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         updated.delivery_format
       );
       if (updated.status === "needs_manual_review") {
-        const nextWechat = (updated.support_wechat || "").trim();
+        const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
           nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
@@ -1537,6 +1580,65 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         ) ?? null
       : null;
   const directTotpRawValue = directTotpEntry ? directTotpEntry.value : null;
+  const directTotpSecret = directTotpRawValue ? extractTotpSecret(directTotpRawValue) : null;
+  const directAccountLabel =
+    directCredentials.find((cred) => /邮箱|账号|email|account/i.test(cred.label))?.value ||
+    record?.code ||
+    "account";
+  const totpSkuKey = record?.sku_key ?? null;
+  const totpPeriodSeconds = totpSnapshot?.periodSeconds ?? 30;
+  const totpDigits = totpSnapshot?.code.length ?? 6;
+  const totpOtpAuthUri = useMemo(() => {
+    if (!directTotpSecret || !totpSkuKey) return null;
+    return buildOtpAuthUri({
+      secret: directTotpSecret,
+      accountName: directAccountLabel,
+      issuer: resolveTotpIssuer(totpSkuKey),
+      periodSeconds: totpPeriodSeconds,
+      digits: totpDigits,
+    });
+  }, [directTotpSecret, directAccountLabel, totpSkuKey, totpPeriodSeconds, totpDigits]);
+  const totpQrData = useMemo(
+    () => (totpOtpAuthUri ? generateQrSvgData(totpOtpAuthUri) : null),
+    [totpOtpAuthUri]
+  );
+  const canDownloadRenewalIcs = Boolean(record && inferSkuValidityDays(record.sku_key));
+
+  const handleDownloadCredentialBackup = () => {
+    if (!record || !directRawText) return;
+    const backupLines = [
+      `【${buyerBrand.brandName} · 提货凭据备份】`,
+      `兑换码：${record.code}`,
+      `商品：${record.sku_title}`,
+      `出货时间：${formatDateTime(record.delivery?.delivered_at || record.updated_at)}`,
+      "",
+      "--- 账号 / 密钥明细 ---",
+      directRawText,
+      "",
+      "安全提示：请妥善保管本文件，切勿发送给无关人员。",
+    ].join("\n");
+    downloadTextFile(`redeem-${record.code}-credentials.txt`, backupLines);
+    pushToast("已导出 .txt 凭据备份文件，请妥善保存", "success");
+  };
+
+  const handleDownloadRenewalReminder = () => {
+    if (!record) return;
+    const ok = downloadRenewalIcs({
+      code: record.code,
+      skuKey: record.sku_key,
+      skuTitle: record.sku_title,
+      deliveredAt:
+        record.fulfillment.exclusive_activated_at ||
+        record.delivery?.delivered_at ||
+        record.fulfillment.completed_at ||
+        record.updated_at,
+      brandName: buyerBrand.brandName,
+      redeemUrl: typeof window !== "undefined" ? window.location.href : undefined,
+    });
+    if (ok) {
+      pushToast("已生成 .ics 到期续费提醒日历（提前 3 天提醒）", "success");
+    }
+  };
 
   useEffect(() => {
     if (!directTotpRawValue || !isWebCryptoTotpSupported()) {
@@ -1640,22 +1742,33 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   return (
     <div className={`buyer-page ${hasMobileGmailDock ? "buyer-page--has-sticky-cta" : ""}`}>
-      <BuyerWallpaper variant="detail" />
+      {!isWhiteLabel ? <BuyerWallpaper variant="detail" /> : null}
       <div className="buyer-container">
         <header className="buyer-topbar">
-          <Link to="/" className="brand-lockup" onClick={handleBackHome}>
-            <span className="brand-mark" aria-hidden="true">
-              <CastoriceIcon name="emblem" size={30} />
-            </span>
-            <span className="brand-lockup-title">小猫 AI 自助提货</span>
-          </Link>
-          <div className="buyer-topbar-actions">
-            <WallpaperMotionToggle surface="light" />
-            <Link to="/" className="btn btn-ghost btn-sm buyer-back-btn" onClick={handleBackHome}>
-              <CastoriceIcon name="arrow-left" size={15} />
-              <span>换个兑换码</span>
-            </Link>
-          </div>
+          {isWhiteLabel ? (
+            <div className="brand-lockup">
+              <span className="brand-mark" aria-hidden="true">
+                <CastoriceIcon name="shield" size={24} />
+              </span>
+              <span className="brand-lockup-title">{buyerBrand.brandName}</span>
+            </div>
+          ) : (
+            <>
+              <Link to="/" className="brand-lockup" onClick={handleBackHome}>
+                <span className="brand-mark" aria-hidden="true">
+                  <CastoriceIcon name="emblem" size={30} />
+                </span>
+                <span className="brand-lockup-title">{buyerBrand.brandName}</span>
+              </Link>
+              <div className="buyer-topbar-actions">
+                <WallpaperMotionToggle surface="light" />
+                <Link to="/" className="btn btn-ghost btn-sm buyer-back-btn" onClick={handleBackHome}>
+                  <CastoriceIcon name="arrow-left" size={15} />
+                  <span>换个兑换码</span>
+                </Link>
+              </div>
+            </>
+          )}
         </header>
 
         {loading ? (
@@ -1678,12 +1791,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               <h1 className="card-title">未找到该兑换码</h1>
               <p className="card-subtitle">{notFoundMessage}</p>
             </div>
-            <div className="row" style={{ justifyContent: "center" }}>
-              <Link to="/" className="btn btn-primary" onClick={handleBackHome}>
-                <CastoriceIcon name="arrow-left" size={16} />
-                返回重新输入
-              </Link>
-            </div>
+            {!isWhiteLabel ? (
+              <div className="row" style={{ justifyContent: "center" }}>
+                <Link to="/" className="btn btn-primary" onClick={handleBackHome}>
+                  <CastoriceIcon name="arrow-left" size={16} />
+                  返回重新输入
+                </Link>
+              </div>
+            ) : null}
           </section>
         ) : loadError ? (
           <section
@@ -1700,9 +1815,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 <CastoriceIcon name="refresh" size={15} />
                 <span>重新加载</span>
               </button>
-              <Link to="/" className="btn btn-secondary" onClick={handleBackHome}>
-                返回首页
-              </Link>
+              {!isWhiteLabel ? (
+                <Link to="/" className="btn btn-secondary" onClick={handleBackHome}>
+                  返回首页
+                </Link>
+              ) : null}
             </div>
           </section>
         ) : record ? (
@@ -1713,9 +1830,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                 variant="mail"
                 springEntrance
                 bubbleText={chibiBubbleText}
+                whiteLabel={isWhiteLabel}
               />
 
-              <div className="voucher-head voucher-head--with-sticker redeem-stagger-block" style={staggerStyle(0)}>
+              <div
+                className={`voucher-head ${isWhiteLabel ? "" : "voucher-head--with-sticker"} redeem-stagger-block`}
+                style={staggerStyle(0)}
+              >
                 <div className="row-between">
                   <div className="row" style={{ gap: 8 }}>
                     <span
@@ -1762,7 +1883,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   {steps.map((label, idx) => {
                     const isDone = idx < activeStep || (isFullyCompleted && idx <= activeStep);
                     const isCurrent = !isDone && idx === activeStep;
-                    const showSprite = idx === activeStep;
+                    const showSprite = !isWhiteLabel && idx === activeStep;
                     return (
                       <li
                         key={label}
@@ -1798,6 +1919,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
               countdownSeconds={autoPollCountdown}
               refreshing={refreshing}
               exclusiveDismissed={exclusiveWaitDismissed}
+              whiteLabel={isWhiteLabel}
             />
 
             {/* Revoked */}
@@ -2269,25 +2391,15 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <div className="check-card-body">
                       {isAntigravityExclusiveSlot ? (
                         <>
-                          <strong>已知晓 Antigravity 专用规则、换绑费用与退换说明</strong>：
-                          本席位 <strong>100% 独享完整 Family x20 Ultra 额度（不与其他买家共享额度）</strong>，但
-                          <strong>仅限 Antigravity（反重力）使用，严禁使用 VEO3 / Google Flow</strong>
-                          （一旦系统检测到违规使用将直接移除席位且不予质保或退款）；提交后一般 3-7 小时发邀请（最晚 24 小时），个人 Gmail 自身异常可换绑其他符合条件的 Gmail 时收取换绑服务费{" "}
-                          <strong>38 元/次</strong>，若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于自身账号原因不予质保或退款。
+                          <strong>已阅读并同意下方「购买和使用须知」</strong>（含 Antigravity 专用边界、24h 内发邀请排期与换绑服务费说明）。
                         </>
                       ) : isRandomCreditSlot ? (
                         <>
-                          <strong>已知晓随机积分规则、排队时间与退换说明</strong>：
-                          <strong>积分整组共用、随机 0–25,000，仅保 30 天 Ultra 会员，不保修积分</strong>
-                          （积分耗尽或 Google 停止 Veo 3 低优先模式不退款）；提交就占名额（3-7 小时发邀请，最晚 24 小时，履约时间内不退），非商品问题换邮箱需补{" "}
-                          <strong>49.9 元</strong>，或扣 <strong>49.9 元</strong>退余款。
+                          <strong>已阅读并同意下方「购买和使用须知」</strong>（含随机积分规则、24h 内发邀请排期与退换说明）。
                         </>
                       ) : (
                         <>
-                          <strong>已知晓 0 积分规则、排队时间与退换说明</strong>：
-                          <strong>0 积分车位禁点 Veo / Flow 等耗积分功能</strong>
-                          ；提交就占名额（3-7 小时发邀请，最晚 24 小时，履约时间内不退），非商品问题换邮箱需补{" "}
-                          <strong>49.9 元</strong>，或扣 <strong>49.9 元</strong>退余款。
+                          <strong>已阅读并同意下方「购买和使用须知」</strong>（含 0 积分车位规则、24h 内发邀请排期与退换说明）。
                         </>
                       )}
                     </div>
@@ -2563,6 +2675,18 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     </a>
                   </div>
                 ) : null}
+                {canDownloadRenewalIcs ? (
+                  <div className="buyer-selfserve-bar">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleDownloadRenewalReminder}
+                    >
+                      <CalendarPlus size={15} aria-hidden="true" />
+                      <span>下载到期提醒 (.ics)</span>
+                    </button>
+                  </div>
+                ) : null}
               </section>
             ) : null}
 
@@ -2814,7 +2938,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
                       >
                         <CastoriceIcon
-                          name={cta.variant === "primary" ? "check" : "emblem"}
+                          name={cta.variant === "primary" ? "check" : isWhiteLabel ? "shield" : "emblem"}
                           size={16}
                         />
                         <span>{cta.label}</span>
@@ -2832,6 +2956,16 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         <span>打开 Gmail 查收邀请</span>
                         <CastoriceIcon name="external" size={14} />
                       </a>
+                    ) : null}
+                    {canDownloadRenewalIcs ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={handleDownloadRenewalReminder}
+                      >
+                        <CalendarPlus size={16} aria-hidden="true" />
+                        <span>下载到期提醒 (.ics)</span>
+                      </button>
                     ) : null}
                   </div>
                 ) : null}
@@ -3296,7 +3430,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     rel="noreferrer"
                     className="btn btn-secondary"
                   >
-                    <CastoriceIcon name="emblem" size={16} />
+                    <CastoriceIcon name={isWhiteLabel ? "shield" : "emblem"} size={16} />
                     <span>去 Gemini 看会员状态</span>
                     <CastoriceIcon name="external" size={14} />
                   </a>
@@ -3395,10 +3529,20 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     rel="noreferrer"
                     className="btn btn-secondary"
                   >
-                    <CastoriceIcon name="emblem" size={16} />
+                    <CastoriceIcon name={isWhiteLabel ? "shield" : "emblem"} size={16} />
                     <span>去打开 Gemini</span>
                     <CastoriceIcon name="external" size={14} />
                   </a>
+                  {canDownloadRenewalIcs ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={handleDownloadRenewalReminder}
+                    >
+                      <CalendarPlus size={16} aria-hidden="true" />
+                      <span>添加续费日历 (.ics)</span>
+                    </button>
+                  ) : null}
                 </div>
               </section>
             ) : null}
@@ -3457,30 +3601,34 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                       ))}
                     </div>
                   ) : null}
+                </section>
 
-                  <div className="exclusive-steps-card">
-                    <strong style={{ fontSize: 13.5 }}>第 2 步：用常用邮箱建组并邀请它</strong>
-                    <ol className="guide-steps">
-                      <li>
-                        用你的<strong>常用邮箱</strong>打开{" "}
-                        <a href="https://g.co/yourfamily" target="_blank" rel="noreferrer">
-                          g.co/yourfamily <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
-                        </a>{" "}
-                        建家庭组。
-                      </li>
-                      <li>
-                        点「发送邀请」，把上面<strong>会员邮箱</strong>粘进去；对方同意后生效，<strong>还能再拉 4 个人</strong>。
-                      </li>
-                      <li>
-                        发完邀请在下面提交<strong>你的常用主邮箱</strong>，系统登记后自动排入独享套餐交付队列（免截图；一般{" "}
-                        <strong>3-7 小时，最晚 24 小时</strong>进组）。
-                      </li>
-                    </ol>
+                <section className="card stack redeem-stagger-block" style={staggerStyle(4)}>
+                  <div>
+                    <h2 className="card-title">第 2 步：用常用邮箱建组并邀请它</h2>
+                    <p className="card-subtitle">
+                      先在自己的常用 Google 账号下建家庭组，再把第 1 步复制的会员邮箱拉进家庭组。
+                    </p>
                   </div>
+                  <ol className="guide-steps">
+                    <li>
+                      用你的<strong>常用邮箱</strong>打开{" "}
+                      <a href="https://g.co/yourfamily" target="_blank" rel="noreferrer">
+                        g.co/yourfamily <CastoriceIcon name="external" size={13} className="inline-ext-icon" />
+                      </a>{" "}
+                      创建 Google 家庭组。
+                    </li>
+                    <li>
+                      点「发送邀请」，把第 1 步的<strong>会员邮箱</strong>粘进去；对方同意后生效，<strong>还能再拉 4 个人</strong>。
+                    </li>
+                    <li>
+                      发完邀请后完成下方第 3 步提交<strong>你的常用主邮箱</strong>，系统登记后自动接入极速直连优先通道进组。
+                    </li>
+                  </ol>
                 </section>
 
                 {/* Delivery Queue Registration Section */}
-                <section className="card stack redeem-stagger-block" style={staggerStyle(4)}>
+                <section className="card stack redeem-stagger-block" style={staggerStyle(5)}>
                   <div className="row-between">
                     <div style={{ flex: "1 1 240px", minWidth: 0 }}>
                       <h2 className="card-title">第 3 步：提交主邮箱，登记交付排队</h2>
@@ -4080,18 +4228,102 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                           size="sm"
                         />
                       </div>
-                      <div className="totp-live-code mono" aria-live="polite">
-                        {totpSnapshot.code.length === 6
-                          ? `${totpSnapshot.code.slice(0, 3)} ${totpSnapshot.code.slice(3)}`
-                          : totpSnapshot.code}
+                      <div className="totp-progress-track" aria-hidden="true">
+                        <div
+                          className={`totp-progress-fill ${
+                            totpSnapshot.remainingSeconds <= 5 ? "is-expiring" : ""
+                          }`}
+                          style={{
+                            width: `${Math.max(
+                              4,
+                              Math.min(
+                                100,
+                                Math.round(
+                                  (totpSnapshot.remainingSeconds /
+                                    Math.max(1, totpSnapshot.periodSeconds)) *
+                                    100
+                                )
+                              )
+                            )}%`,
+                          }}
+                        />
                       </div>
-                      <div className="totp-live-note">
-                        由当前浏览器纯本地实时计算，密钥不会发往任何第三方服务；每 {totpSnapshot.periodSeconds} 秒自动更新。
+                      <div className="totp-live-body">
+                        <div className="stack-sm" style={{ flex: "1 1 200px", minWidth: 0 }}>
+                          <div className="totp-live-code mono" aria-live="polite">
+                            {totpSnapshot.code.length === 6
+                              ? `${totpSnapshot.code.slice(0, 3)} ${totpSnapshot.code.slice(3)}`
+                              : totpSnapshot.code}
+                          </div>
+                          <div className="totp-live-note">
+                            纯浏览器本地计算，密钥不上传任何第三方；每 {totpSnapshot.periodSeconds} 秒自动刷新
+                            {totpQrData
+                              ? "，也可扫描右侧二维码导入 Google / Microsoft Authenticator。"
+                              : "。"}
+                          </div>
+                        </div>
+                        {totpQrData ? (
+                          <div className="totp-qr-panel" title="使用身份验证器 App 扫描绑定">
+                            <svg
+                              width="116"
+                              height="116"
+                              viewBox={`0 0 ${totpQrData.viewBoxSize} ${totpQrData.viewBoxSize}`}
+                              shapeRendering="crispEdges"
+                              role="img"
+                              aria-label="2FA 身份验证器绑定二维码"
+                            >
+                              <rect
+                                width={totpQrData.viewBoxSize}
+                                height={totpQrData.viewBoxSize}
+                                fill="#FFFFFF"
+                              />
+                              <path d={totpQrData.pathData} fill="#1E182B" />
+                            </svg>
+                            <span className="totp-qr-caption">
+                              <QrCode
+                                size={12}
+                                aria-hidden="true"
+                                style={{ verticalAlign: "-2px", marginRight: 4 }}
+                              />
+                              扫码导入验证器
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ) : null}
 
                   <div className="field-hint">{directConfig.credentialHint}</div>
+
+                  <div className="buyer-selfserve-bar">
+                    {directRawText ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={handleDownloadCredentialBackup}
+                      >
+                        <Download size={15} aria-hidden="true" />
+                        <span>导出凭据备份 (.txt)</span>
+                      </button>
+                    ) : null}
+                    {canDownloadRenewalIcs ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={handleDownloadRenewalReminder}
+                      >
+                        <CalendarPlus size={15} aria-hidden="true" />
+                        <span>下载续费提醒 (.ics)</span>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {isDeveloperApiSku(record.sku_key) ? (
+                    <DeveloperApiSnippets
+                      skuKey={record.sku_key}
+                      rawCredentialText={directRawText}
+                    />
+                  ) : null}
                 </div>
 
                 {directConfig.primaryCtas.length > 0 ? (
@@ -4105,7 +4337,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                         className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
                       >
                         <CastoriceIcon
-                          name={cta.variant === "primary" ? "check" : "emblem"}
+                          name={cta.variant === "primary" ? "check" : isWhiteLabel ? "shield" : "emblem"}
                           size={16}
                         />
                         <span>{cta.label}</span>
@@ -4143,11 +4375,15 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         ) : null}
 
         <footer className="footer-links">
-          <span>小猫 AI 自助提货</span>
-          <span aria-hidden="true">·</span>
-          <Link to="/" onClick={handleBackHome}>
-            返回首页
-          </Link>
+          <span>{buyerBrand.brandName}</span>
+          {!isWhiteLabel ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <Link to="/" onClick={handleBackHome}>
+                返回首页
+              </Link>
+            </>
+          ) : null}
         </footer>
       </div>
 

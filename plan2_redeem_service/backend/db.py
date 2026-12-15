@@ -76,6 +76,7 @@ LIST_CODES_ORDER_BY: dict[str, str] = {
         "CASE WHEN submitted_at IS NOT NULL AND TRIM(submitted_at) <> '' THEN 0 ELSE 1 END ASC, "
         "submitted_at DESC, updated_at DESC, created_at DESC, code DESC"
     ),
+    "poll_oldest_first": "COALESCE(last_polled_at, submitted_at, created_at) ASC, code ASC",
 }
 
 
@@ -83,11 +84,28 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+class _AutoCloseConnection(sqlite3.Connection):
+    """sqlite3.Connection subclass that always closes on context-manager exit."""
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 class Ledger:
     RUNTIME_SETTING_KEYS = frozenset(
         {
             "exclusive_admin_invite_email",
             "exclusive_admin_fulfillment_provider",
+            "exclusive_admin_tier_strategy",
+            "exclusive_admin_standard_product_id",
+            "exclusive_admin_standard_max_cost_usd",
+            "exclusive_admin_vip_product_id",
+            "exclusive_admin_vip_max_cost_usd",
+            "exclusive_admin_vip_pro_product_id",
+            "exclusive_admin_vip_pro_max_cost_usd",
             "dot_trigger_email",
             "dot_reply_allowed_senders",
             "dot_imap_enabled",
@@ -118,12 +136,26 @@ class Ledger:
         self.init_schema()
 
     def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
+        conn = sqlite3.connect(
+            self.path,
+            timeout=30,
+            isolation_level=None,
+            check_same_thread=False,
+            factory=_AutoCloseConnection,
+        )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=30000")
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self.connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
 
     @contextmanager
     def transaction(self, immediate: bool = False) -> Iterator[sqlite3.Connection]:
@@ -323,6 +355,11 @@ class Ledger:
             CREATE INDEX IF NOT EXISTS idx_codes_submitted_at ON codes(submitted_at DESC);
             CREATE INDEX IF NOT EXISTS idx_codes_external_order ON codes(external_order_id);
             CREATE INDEX IF NOT EXISTS idx_codes_batch_id ON codes(batch_id);
+            CREATE INDEX IF NOT EXISTS idx_codes_status_sku ON codes(status, sku_key);
+            CREATE INDEX IF NOT EXISTS idx_codes_channel_status_created ON codes(channel, status, created_at);
+            CREATE INDEX IF NOT EXISTS idx_codes_sku_created ON codes(sku_key, created_at);
+            CREATE INDEX IF NOT EXISTS idx_codes_status_updated ON codes(status, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_codes_status_last_polled ON codes(status, last_polled_at);
             CREATE INDEX IF NOT EXISTS idx_audit_events_code_reason ON audit_events(code, reason);
             CREATE INDEX IF NOT EXISTS idx_agiso_deliveries_tid ON agiso_deliveries(tid);
             CREATE INDEX IF NOT EXISTS idx_agiso_deliveries_oid ON agiso_deliveries(oid);
@@ -348,6 +385,9 @@ class Ledger:
             delivery_columns = {r["name"] for r in c.execute("PRAGMA table_info(agiso_deliveries)")}
             if "result_created" not in delivery_columns:
                 c.execute("ALTER TABLE agiso_deliveries ADD COLUMN result_created INTEGER NOT NULL DEFAULT 0")
+            sku_columns = {r["name"] for r in c.execute("PRAGMA table_info(sku_settings)")}
+            if "product_id_locked" not in sku_columns:
+                c.execute("ALTER TABLE sku_settings ADD COLUMN product_id_locked INTEGER NOT NULL DEFAULT 0")
         finally:
             conn.close()
 
@@ -356,13 +396,47 @@ class Ledger:
             for sku_key, s in skus.items():
                 c.execute("""INSERT INTO sku_settings(sku_key,title,product_type,product_id,reference_price_usd,max_cost_usd,goods_no)
                     VALUES(?,?,?,?,?,?,?) ON CONFLICT(sku_key) DO UPDATE SET title=excluded.title,product_type=excluded.product_type,
-                    product_id=excluded.product_id,reference_price_usd=excluded.reference_price_usd,
+                    product_id=CASE
+                        WHEN COALESCE(sku_settings.product_id_locked, 0) = 1 THEN sku_settings.product_id
+                        ELSE excluded.product_id
+                    END,
+                    reference_price_usd=excluded.reference_price_usd,
                     goods_no=CASE
                         WHEN COALESCE(TRIM(sku_settings.goods_no), '') = '' AND COALESCE(TRIM(excluded.goods_no), '') <> ''
                         THEN excluded.goods_no
                         ELSE sku_settings.goods_no
                     END""",
                     (sku_key, s["title"], s["product_type"], s["product_id"], s["reference_price_usd"], s["max_cost_usd"], s.get("goods_no")))
+
+    def rebind_sku(
+        self,
+        sku_key: str,
+        product_id: str,
+        max_cost_usd: Optional[float] = None,
+        reason: str = "admin_upstream_rebind",
+    ) -> Optional[dict[str, Any]]:
+        clean_pid = str(product_id or "").strip()
+        with self.transaction(immediate=True) as c:
+            existing = c.execute("SELECT * FROM sku_settings WHERE sku_key=?", (sku_key,)).fetchone()
+            if not existing:
+                return None
+            old_pid = str(existing["product_id"] or "")
+            new_max = float(max_cost_usd) if max_cost_usd is not None else float(existing["max_cost_usd"])
+            c.execute(
+                "UPDATE sku_settings SET product_id=?, max_cost_usd=?, product_id_locked=1 WHERE sku_key=?",
+                (clean_pid, new_max, sku_key),
+            )
+            c.execute(
+                "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
+                (f"SKU:{sku_key}", old_pid, clean_pid, f"{reason}:max_cost={new_max}", now_iso()),
+            )
+            updated = c.execute("SELECT * FROM sku_settings WHERE sku_key=?", (sku_key,)).fetchone()
+            return {
+                "sku_key": sku_key,
+                "old_product_id": old_pid,
+                "new_product_id": clean_pid,
+                "max_cost_usd": float(updated["max_cost_usd"]),
+            }
 
     def seed_agent_catalog(
         self,
@@ -390,7 +464,7 @@ class Ledger:
                 )
 
     def get_sku(self, sku_key: str) -> Optional[dict[str, Any]]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             row = c.execute("SELECT * FROM sku_settings WHERE sku_key=?", (sku_key,)).fetchone()
             return dict(row) if row else None
 
@@ -400,7 +474,7 @@ class Ledger:
             return {r["sku_key"]: dict(r) for r in rows}
 
     def get_code(self, code: str) -> Optional[dict[str, Any]]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             row = c.execute("SELECT * FROM codes WHERE code=?", (code,)).fetchone()
             return dict(row) if row else None
 
@@ -696,6 +770,21 @@ class Ledger:
         return bool(open_refunds)
 
     @staticmethod
+    def _is_switched_from_dot_tombstone(row: dict[str, Any]) -> bool:
+        raw_dot = (row.get("dot_fulfillment_json") or "").strip()
+        if not raw_dot:
+            return False
+        try:
+            state = json.loads(raw_dot)
+        except (TypeError, ValueError):
+            return False
+        return (
+            isinstance(state, dict)
+            and state.get("provider") == "canboso"
+            and bool(state.get("switched_from_dot"))
+        )
+
+    @staticmethod
     def _is_dot_zero_cost_reset_candidate(row: dict[str, Any]) -> bool:
         raw_dot = (row.get("dot_fulfillment_json") or "").strip()
         if not raw_dot:
@@ -743,7 +832,7 @@ class Ledger:
             and not row.get("delivery_json")
             and not row.get("warranty_json")
             and not row.get("completed_at")
-            and not row.get("dot_fulfillment_json")
+            and (not row.get("dot_fulfillment_json") or cls._is_switched_from_dot_tombstone(row))
             and (row.get("last_error_code") or "") in allowed_error_codes
         )
 
@@ -787,7 +876,39 @@ class Ledger:
             return "RESET_NOT_AVAILABLE"
         if self._has_active_agiso_refund(conn, row):
             return "RESET_NOT_AVAILABLE"
-        if self._has_purchase_attempt(conn, code):
+        if self._is_switched_from_dot_tombstone(row):
+            if self._is_disputed_16688(conn, code, row.get("last_error_code")):
+                return "RESET_NOT_AVAILABLE"
+            irreversible_marks = ",".join("?" for _ in DOT_IRREVERSIBLE_AUDIT_REASONS)
+            has_irreversible = conn.execute(
+                f"""SELECT 1 FROM audit_events WHERE code=? AND (
+                    to_status IN ('delivered_pending_warranty', 'completed')
+                    OR reason IN ({irreversible_marks})
+                ) LIMIT 1""",
+                (code, *DOT_IRREVERSIBLE_AUDIT_REASONS),
+            ).fetchone()
+            if has_irreversible is not None:
+                return "RESET_NOT_AVAILABLE"
+            switch_event = conn.execute(
+                """SELECT event_id FROM audit_events
+                   WHERE code=? AND reason LIKE 'admin_switch_dot_to_canboso%'
+                   ORDER BY event_id DESC LIMIT 1""",
+                (code,),
+            ).fetchone()
+            if not switch_event:
+                return "RESET_NOT_AVAILABLE"
+            blocked_marks = ",".join("?" for _ in PURCHASE_ATTEMPT_AUDIT_REASONS)
+            has_post_switch_attempt = conn.execute(
+                f"""SELECT 1 FROM audit_events WHERE code=? AND event_id > ? AND (
+                    to_status IN ('waiting_fulfillment', 'delivered_pending_warranty', 'completed')
+                    OR (from_status='needs_manual_review' AND to_status='purchasing')
+                    OR reason IN ({blocked_marks})
+                ) LIMIT 1""",
+                (code, int(switch_event["event_id"]), *PURCHASE_ATTEMPT_AUDIT_REASONS),
+            ).fetchone()
+            if has_post_switch_attempt is not None:
+                return "RESET_NOT_AVAILABLE"
+        elif self._has_purchase_attempt(conn, code):
             return "RESET_NOT_AVAILABLE"
         latest_review = conn.execute(
             """SELECT reason FROM audit_events
@@ -906,12 +1027,14 @@ class Ledger:
             timestamp = now_iso()
             clean_note = note.strip()[:200]
             audit_reason = f"{audit_prefix}:{clean_note}" if clean_note else audit_prefix
+            preserve_tombstone = self._is_switched_from_dot_tombstone(row)
             conn.execute(
                 """UPDATE codes SET status='unused', buyer_email=NULL, buyer_email_masked=NULL,
                    idempotency_key=NULL, request_payload_json=NULL,
-                   dot_fulfillment_json=NULL, last_error_code=NULL, last_error_message=NULL, last_polled_at=NULL,
+                   dot_fulfillment_json=CASE WHEN ? THEN dot_fulfillment_json ELSE NULL END,
+                   last_error_code=NULL, last_error_message=NULL, last_polled_at=NULL,
                    submitted_at=NULL, updated_at=? WHERE code=?""",
-                (timestamp, code),
+                (1 if preserve_tombstone else 0, timestamp, code),
             )
             conn.execute(
                 "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
@@ -995,7 +1118,7 @@ class Ledger:
             return True
 
     def audit(self, code: str) -> list[dict[str, Any]]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             return [dict(r) for r in c.execute("SELECT * FROM audit_events WHERE code=? ORDER BY event_id", (code,))]
 
     def claim_purchase_retry(
@@ -1007,6 +1130,7 @@ class Ledger:
         new_buyer_email: Optional[str] = None,
         new_buyer_email_masked: Optional[str] = None,
         cancelled_statuses: tuple[str, ...] = ("cancelled", "canceled", "refunded"),
+        allow_switch_from_dot: bool = False,
     ) -> str:
         with self.transaction(immediate=True) as c:
             row = c.execute(
@@ -1014,10 +1138,31 @@ class Ledger:
                    external_order_id, last_error_code, dot_fulfillment_json FROM codes WHERE code=?""",
                 (code,),
             ).fetchone()
-            if not row or row["status"] != "needs_manual_review":
+            allowed_statuses = ("needs_manual_review", "waiting_fulfillment") if allow_switch_from_dot else ("needs_manual_review",)
+            if not row or row["status"] not in allowed_statuses:
                 return "RETRY_NOT_AVAILABLE"
-            if (row["dot_fulfillment_json"] or "").strip():
+            raw_dot = (row["dot_fulfillment_json"] or "").strip()
+            dot_state: dict[str, Any] = {}
+            if raw_dot:
+                try:
+                    loaded_dot = json.loads(raw_dot)
+                    if isinstance(loaded_dot, dict):
+                        dot_state = loaded_dot
+                except (TypeError, ValueError):
+                    dot_state = {}
+            is_dot_provider = dot_state.get("provider") == "dot_email"
+            if is_dot_provider and not allow_switch_from_dot:
                 return "RETRY_NOT_AVAILABLE"
+            if allow_switch_from_dot:
+                if not is_dot_provider:
+                    return "RETRY_NOT_AVAILABLE"
+                dot_stage = str(dot_state.get("stage") or "").strip().lower()
+                if (
+                    str(row["upstream_order_code"] or "").strip()
+                    or bool(dot_state.get("ordered_seen"))
+                    or dot_stage in DOT_PAID_OR_ORDERED_STAGES
+                ):
+                    return "UPSTREAM_ORDER_ACTIVE"
             if force_new_order:
                 if self._is_disputed_16688(c, code, row["last_error_code"]):
                     return "RETRY_NOT_AVAILABLE"
@@ -1042,12 +1187,31 @@ class Ledger:
                 return "ORDER_NOT_ELIGIBLE"
             t = now_iso()
             if force_new_order:
+                tombstone_json: Optional[str] = None
+                if allow_switch_from_dot:
+                    tombstone_payload: dict[str, Any] = {
+                        "provider": "canboso",
+                        "switched_from_dot": True,
+                        "switched_to_canboso_at": t,
+                        "stage": "switched_to_canboso",
+                        "timeout_alerted_at": None,
+                        "processed_event_ids": [
+                            str(item) for item in (dot_state.get("processed_event_ids") or []) if item
+                        ],
+                        "previous_dot_stage": dot_state.get("stage"),
+                        "previous_dot_email_sent_at": dot_state.get("email_sent_at") or dot_state.get("dispatched_at"),
+                        "previous_dot_dispatched_at": dot_state.get("last_dispatched_at") or dot_state.get("dispatched_at"),
+                        "dispatch_message_id": dot_state.get("dispatch_message_id"),
+                        "dispatch_message_ids": dot_state.get("dispatch_message_ids"),
+                    }
+                    tombstone_json = json.dumps(tombstone_payload, ensure_ascii=False)
                 c.execute(
                     """UPDATE codes SET status='purchasing', external_order_id=?,
                        idempotency_key=?, request_payload_json=?,
                        buyer_email=?, buyer_email_masked=?,
                        upstream_order_code=NULL, upstream_status=NULL, cost_usd=NULL,
                        delivery_json=NULL, upstream_refund_usd=NULL, upstream_refund_note=NULL,
+                       dot_fulfillment_json=CASE WHEN ? THEN ? ELSE dot_fulfillment_json END,
                        last_error_code=NULL, last_error_message=NULL,
                        submitted_at=?, updated_at=? WHERE code=?""",
                     (
@@ -1056,6 +1220,8 @@ class Ledger:
                         new_payload_json,
                         new_buyer_email,
                         new_buyer_email_masked,
+                        1 if allow_switch_from_dot else 0,
+                        tombstone_json,
                         t,
                         t,
                         code,
@@ -1069,7 +1235,7 @@ class Ledger:
                 )
             c.execute(
                 "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
-                (code, "needs_manual_review", "purchasing", reason, t),
+                (code, str(row["status"] or "needs_manual_review"), "purchasing", reason, t),
             )
             if live_verified:
                 c.execute(
@@ -1104,7 +1270,7 @@ class Ledger:
             return dict(row)
 
     def latest_revoke_audit(self, code: str) -> Optional[dict[str, Any]]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             row = c.execute(
                 "SELECT * FROM audit_events WHERE code=? AND to_status='revoked' ORDER BY event_id DESC LIMIT 1",
                 (code,),
@@ -1167,7 +1333,7 @@ class Ledger:
         order_sql = LIST_CODES_ORDER_BY.get(order_by)
         if not order_sql:
             raise ValueError(f"Unsupported order_by: {order_by}")
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             total = c.execute("SELECT COUNT(*) FROM codes" + (" WHERE " + where if where else ""), params).fetchone()[0]
             rows = c.execute(
                 "SELECT * FROM codes" + (" WHERE " + where if where else "") + f" ORDER BY {order_sql} LIMIT ? OFFSET ?",
@@ -1180,7 +1346,7 @@ class Ledger:
         if enabled_only:
             sql += " WHERE enabled=1"
         sql += " ORDER BY mapping_id ASC"
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             return [dict(r) for r in c.execute(sql).fetchall()]
 
     def create_agiso_sku_mapping(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -1263,7 +1429,7 @@ class Ledger:
             return True, dict(row)
 
     def list_agiso_deliveries_by_tid(self, tid: str) -> list[dict[str, Any]]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             rows = c.execute(
                 "SELECT * FROM agiso_deliveries WHERE tid=? ORDER BY oid ASC, seq ASC",
                 (tid,),
@@ -1271,7 +1437,7 @@ class Ledger:
             return [dict(r) for r in rows]
 
     def list_agiso_deliveries_for_refund(self, tid: str, oid: str = "") -> list[dict[str, Any]]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             if oid:
                 rows = c.execute(
                     "SELECT * FROM agiso_deliveries WHERE oid=? ORDER BY seq ASC",
@@ -1292,7 +1458,7 @@ class Ledger:
     def find_codes_by_external_order(self, tid: str) -> list[dict[str, Any]]:
         if not tid:
             return []
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             rows = c.execute(
                 "SELECT * FROM codes WHERE external_order_id=? ORDER BY created_at ASC",
                 (tid,),
@@ -1473,7 +1639,7 @@ class Ledger:
     def find_pending_unmatched_refund(self, tid: str, oid: str = "") -> list[dict[str, Any]]:
         if not tid:
             return []
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             rows = [
                 dict(r)
                 for r in c.execute(
@@ -1516,7 +1682,7 @@ class Ledger:
     def has_agiso_refund_success(self, tid: str, oid: str = "") -> bool:
         if not tid:
             return False
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             if oid:
                 row = c.execute(
                     "SELECT 1 FROM agiso_events WHERE tid=? AND aopic=65536 AND (oid=? OR oid='' OR oid=tid) LIMIT 1",
@@ -1572,7 +1738,7 @@ class Ledger:
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             total = c.execute("SELECT COUNT(*) FROM agiso_events" + (" WHERE " + where if where else ""), params).fetchone()[0]
             rows = c.execute(
                 "SELECT * FROM agiso_events" + (" WHERE " + where if where else "") + " ORDER BY event_id DESC LIMIT ? OFFSET ?",
@@ -1581,7 +1747,7 @@ class Ledger:
             return [dict(r) for r in rows], total
 
     def agiso_delivery_counts(self) -> dict[str, int]:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             rows = c.execute("SELECT delivery_status, COUNT(*) AS cnt FROM agiso_deliveries GROUP BY delivery_status").fetchall()
             counts = {r["delivery_status"]: int(r["cnt"]) for r in rows}
             total = sum(counts.values())
@@ -1596,7 +1762,7 @@ class Ledger:
             }
 
     def agiso_event_count(self) -> int:
-        with self.connect() as c:
+        with closing(self.connect()) as c:
             return int(c.execute("SELECT COUNT(*) FROM agiso_events").fetchone()[0])
 
     def list_reconciliation_rows(
@@ -1842,7 +2008,10 @@ class Ledger:
         with closing(self.connect()) as conn:
             if include_recent_manual_review_days is None:
                 rows = conn.execute(
-                    "SELECT * FROM codes WHERE status='waiting_fulfillment' AND dot_fulfillment_json IS NOT NULL ORDER BY updated_at ASC"
+                    "SELECT * FROM codes WHERE status='waiting_fulfillment' "
+                    "AND dot_fulfillment_json IS NOT NULL AND json_valid(dot_fulfillment_json)=1 "
+                    "AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email' "
+                    "ORDER BY updated_at ASC"
                 ).fetchall()
             else:
                 cutoff_iso = (
@@ -1852,6 +2021,8 @@ class Ledger:
                 rows = conn.execute(
                     """SELECT * FROM codes
                        WHERE dot_fulfillment_json IS NOT NULL
+                         AND json_valid(dot_fulfillment_json)=1
+                         AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email'
                          AND (
                            status='waiting_fulfillment'
                            OR (status='needs_manual_review' AND julianday(updated_at) >= julianday(?))
@@ -1871,7 +2042,11 @@ class Ledger:
             return None
         with closing(self.connect()) as conn:
             rows = conn.execute(
-                "SELECT * FROM codes WHERE dot_fulfillment_json IS NOT NULL ORDER BY updated_at DESC"
+                "SELECT * FROM codes "
+                "WHERE dot_fulfillment_json IS NOT NULL "
+                "AND json_valid(dot_fulfillment_json) = 1 "
+                "AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email' "
+                "ORDER BY updated_at DESC"
             ).fetchall()
         for row in rows:
             try:
@@ -1879,6 +2054,8 @@ class Ledger:
             except Exception:
                 continue
             if not isinstance(state, dict):
+                continue
+            if state.get("provider") != "dot_email" or state.get("switched_from_dot"):
                 continue
             candidates: list[str] = []
             primary = state.get("dispatch_message_id")

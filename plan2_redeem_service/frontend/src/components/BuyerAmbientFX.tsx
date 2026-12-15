@@ -697,14 +697,23 @@ export function BuyerAmbientFX({
     let rafId = 0;
     let lastTs = performance.now();
     const startTs = lastTs;
+    let lastUploadedVideoTime = -1;
+    let lastTextureUploadTs = 0;
+
+    const scheduleNextFrame = () => {
+      if (!disposed && !document.hidden && rafId === 0) {
+        rafId = window.requestAnimationFrame(renderFrame);
+      }
+    };
 
     const renderFrame = (now: number) => {
+      rafId = 0;
       if (disposed) return;
-      rafId = window.requestAnimationFrame(renderFrame);
       if (document.hidden) {
         lastTs = now;
         return;
       }
+      scheduleNextFrame();
 
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
@@ -724,15 +733,21 @@ export function BuyerAmbientFX({
           videoEl.videoHeight > 0;
 
         if (hasVideoFrame) {
-          gl.bindTexture(gl.TEXTURE_2D, glResources.texture);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
-          mediaWidth = videoEl.videoWidth;
-          mediaHeight = videoEl.videoHeight;
-          mediaKind = mediaWidth / mediaHeight > 1.3 ? 0.0 : 1.0;
-          if (!textureLoaded) {
-            syncObjectPosition();
-            textureLoaded = true;
-            setWebglReady(true);
+          const videoTimeChanged = videoEl.currentTime !== lastUploadedVideoTime;
+          const uploadBudgetReady = now - lastTextureUploadTs >= 32;
+          if (!textureLoaded || (videoTimeChanged && uploadBudgetReady)) {
+            gl.bindTexture(gl.TEXTURE_2D, glResources.texture);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
+            lastUploadedVideoTime = videoEl.currentTime;
+            lastTextureUploadTs = now;
+            mediaWidth = videoEl.videoWidth;
+            mediaHeight = videoEl.videoHeight;
+            mediaKind = mediaWidth / mediaHeight > 1.3 ? 0.0 : 1.0;
+            if (!textureLoaded) {
+              syncObjectPosition();
+              textureLoaded = true;
+              setWebglReady(true);
+            }
           }
         } else if (
           !posterUploaded &&
@@ -844,11 +859,27 @@ export function BuyerAmbientFX({
       }
     };
 
-    rafId = window.requestAnimationFrame(renderFrame);
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        lastTs = performance.now();
+        scheduleNextFrame();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    scheduleNextFrame();
 
     return () => {
       disposed = true;
-      window.cancelAnimationFrame(rafId);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (glCanvas) {
         glCanvas.removeEventListener("webglcontextlost", handleContextLost);
         glCanvas.removeEventListener("webglcontextrestored", handleContextRestored);

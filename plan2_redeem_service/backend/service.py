@@ -78,6 +78,24 @@ CHANNEL16688_OPENAPI_PAUSED_RE = re.compile(
 )
 CHANNEL16688_TRADE_NO_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 CANBOSO_CANCELLED_STATUSES = {"cancelled", "canceled", "refunded"}
+EXCLUSIVE_ADMIN_TIERS = ("standard", "vip", "vip_pro")
+EXCLUSIVE_ADMIN_TIER_STRATEGIES = ("vip_first", "standard_only", "standard_then_vip", "vip_pro_first")
+EXCLUSIVE_ADMIN_STRATEGY_ORDERS: dict[str, tuple[str, ...]] = {
+    "vip_first": ("vip", "standard"),
+    "standard_only": ("standard",),
+    "standard_then_vip": ("standard", "vip"),
+    "vip_pro_first": ("vip_pro", "vip", "standard"),
+}
+_INTERNAL_PAYLOAD_KEYS = ("selected_tier", "selected_product_id", "routing_reason")
+_DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08"})
+_DISALLOWED_EXCLUSIVE_DURATION_RE = re.compile(
+    r"(?:\b2\s*m(?:onths?)?\b|2\s*months?|2\s*个月|两\s*个月)",
+    re.IGNORECASE,
+)
+CLAUDE_API_NGHIMMO_BASE_URL = "https://api.nghimmo.com"
+CLAUDE_API_NGHIMMO_REDEEM_URL = "https://api.nghimmo.com/redeem"
+CLAUDE_API_NGHIMMO_CHECK_URL = "https://api.nghimmo.com/check"
+CLAUDE_API_VIP2_SKUS = frozenset({"claude_api_10m", "claude_api_50m"})
 
 EMAIL_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9._%+-]{0,62}[A-Za-z0-9])?@"
@@ -196,7 +214,7 @@ SKUS = {
         "product_type": "slot",
         "fulfillment_flow": "google_ultra_slot",
         "delivery_format": "slot_invite",
-        "product_id": "6aa13981fcf511ee841365b2",
+        "product_id": "6b20106bc3fc8a99a255b9e7",
         "reference_price_usd": 17.02,
         "max_cost_usd": 20.0,
         "eta_text": "一般 3-7 小时内发家庭组邀请，最晚 24 小时",
@@ -223,8 +241,9 @@ SKUS = {
         "fulfillment_flow": "exclusive_admin",
         "delivery_format": "store_email",
         "product_id": "6b1698e604feb2c14e743f59",
-        "reference_price_usd": 68.24,
-        "max_cost_usd": 72.0,
+        "reference_price_usd": 68.60,
+        "max_cost_usd": 74.0,
+        "goods_no": "G80111131",
         "eta_text": "按步骤关闭付款资料并邀请店铺会员邮箱后，提交常用管理员 Gmail 排队进组；一般 3-7 小时内完成交付，最晚 24 小时",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "ultra_exclusive",
@@ -272,7 +291,7 @@ SKUS = {
         "agiso_guide_key": "gpt_pro_direct",
     },
     "gpt_pro_200": {
-        "title": "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保）",
+        "title": "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保）",
         "code_prefix": "GP2H",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
@@ -280,13 +299,13 @@ SKUS = {
         "product_id": "6af5b74797bebbcda854bbac",
         "reference_price_usd": 87.39,
         "max_cost_usd": 98.00,
-        "goods_no": None,
-        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），请收藏本页查收账密",
+        "goods_no": "G31635133",
+        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉订阅、不保封号），请收藏本页查收账密",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_pro_200_direct",
     },
     "gpt_pro_500": {
-        "title": "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保）",
+        "title": "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·24h套餐首登保）",
         "code_prefix": "GP5H",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
@@ -294,8 +313,8 @@ SKUS = {
         "product_id": "6af5b78c97bebbcda854db3f",
         "reference_price_usd": 141.71,
         "max_cost_usd": 158.00,
-        "goods_no": None,
-        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），请收藏本页查收账密",
+        "goods_no": "G51169465",
+        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉订阅、不保封号），请收藏本页查收账密",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_pro_500_direct",
     },
@@ -333,7 +352,7 @@ SKUS = {
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
-        "product_id": "6b05b9119363e03673ecb940",
+        "product_id": "6b1711233c147a05e8ec67b3",
         "reference_price_usd": 1.22,
         "max_cost_usd": 1.60,
         "goods_no": "G77693778",
@@ -361,7 +380,7 @@ SKUS = {
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
-        "product_id": "6b09c6c75141b688825cf975",
+        "product_id": "6b202306c3fc8a99a25ed103",
         "reference_price_usd": 1.33,
         "max_cost_usd": 1.80,
         "goods_no": "G14859982",
@@ -445,7 +464,7 @@ SKUS = {
         "product_id": "6b170a7c3c147a05e8ea96f8",
         "reference_price_usd": 1.48,
         "max_cost_usd": 1.90,
-        "eta_text": "现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com）",
+        "eta_text": "现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（Base URL: https://api.nghimmo.com ，兑换 https://api.nghimmo.com/redeem ，查余额 https://api.nghimmo.com/check ）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "claude_api_vip2",
     },
@@ -458,7 +477,7 @@ SKUS = {
         "product_id": "6b170ac03c147a05e8eaa86e",
         "reference_price_usd": 3.22,
         "max_cost_usd": 3.80,
-        "eta_text": "现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（api.nghimmo.com）",
+        "eta_text": "现货秒发，一般数秒内自动显示 API 兑换码 / 密钥（Base URL: https://api.nghimmo.com ，兑换 https://api.nghimmo.com/redeem ，查余额 https://api.nghimmo.com/check ）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "claude_api_vip2",
     },
@@ -559,41 +578,41 @@ SKUS = {
         "agiso_guide_key": "codex_api",
     },
     "elevenlabs_131k": {
-        "title": "ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期）",
+        "title": "ElevenLabs 语音 131K 积分（Vibi.Pro兑换·长期有效）",
         "code_prefix": "EL13",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "voucher",
-        "product_id": "6b170f473c147a05e8ebc886",
+        "product_id": "6b1cbe27160111bfb64cde78",
         "reference_price_usd": 2.66,
         "max_cost_usd": 2.90,
-        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）",
+        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "vibi_elevenlabs",
     },
     "elevenlabs_300k": {
-        "title": "ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期）",
+        "title": "ElevenLabs 语音 300K 积分（Vibi.Pro兑换·长期有效）",
         "code_prefix": "EL30",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "voucher",
-        "product_id": "6b170f513c147a05e8ebcbda",
+        "product_id": "6b1cbde0160111bfb64cc517",
         "reference_price_usd": 5.65,
         "max_cost_usd": 6.30,
-        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）",
+        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "vibi_elevenlabs",
     },
     "elevenlabs_1m": {
-        "title": "ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期）",
+        "title": "ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效）",
         "code_prefix": "EL1M",
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "voucher",
-        "product_id": "6ab51740675d4138eb8764a5",
+        "product_id": "6b1cbf7d160111bfb64d4a64",
         "reference_price_usd": 10.25,
         "max_cost_usd": 12.20,
-        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）",
+        "eta_text": "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "vibi_elevenlabs",
     },
@@ -630,7 +649,14 @@ def normalize_display_email(value: Optional[str]) -> Optional[str]:
 
 
 def mask_email(value: Optional[str]) -> Optional[str]:
-    return normalize_display_email(value)
+    cleaned = normalize_display_email(value)
+    if not cleaned:
+        return None
+    if "***@" in cleaned:
+        return cleaned
+    local, domain = cleaned.rsplit("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
 
 
 def _mask_email_address(value: Optional[str]) -> str:
@@ -777,7 +803,7 @@ class Service:
             )
         if dot_status_client is not None:
             self.dot_status_client = dot_status_client
-        elif validate_status_api_url(settings.dot_status_api_url):
+        elif validate_status_api_url(settings.dot_status_api_url, fail_closed_on_dns_error=True):
             self.dot_status_client = DotOrderStatusClient(
                 settings.dot_status_api_url,
                 settings.dot_status_api_token,
@@ -802,7 +828,73 @@ class Service:
         self._tg_bot_delivery_cooldown_seconds: float = 180.0
         self._tg_bot_delivery_max_attempts: int = 3
         self._tg_bot_delivery_grace_seconds: float = 600.0
+        self._product_locks_guard = threading.Lock()
+        self._product_locks: dict[str, threading.RLock] = {}
+        self._agiso_err16_lock = threading.Lock()
+        self._agiso_err16_cooldown_until: float = 0.0
+        self._agiso_err16_cooldown_seconds: float = 900.0
+        self._upstream_health_cache_lock = threading.Lock()
+        self._upstream_health_cache: Optional[tuple[float, dict[str, Any]]] = None
+        self._upstream_health_cache_ttl_seconds: float = 60.0
         ledger.seed_skus(SKUS)
+
+    def _product_lock(self, product_id: Optional[str]) -> threading.RLock:
+        key = str(product_id or "__default__").strip() or "__default__"
+        with self._product_locks_guard:
+            lock = self._product_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._product_locks[key] = lock
+            return lock
+
+    @staticmethod
+    def _is_agiso_error_16(exc: Exception) -> bool:
+        code = getattr(exc, "error_code", None)
+        if code is not None and str(code).strip() == "16":
+            return True
+        text = str(exc or "").lower()
+        return ("error_code=16" in text or "error 16" in text or "code=16" in text or "预存余额不足" in text)
+
+    def agiso_error16_cooldown_remaining(self) -> float:
+        with self._agiso_err16_lock:
+            return max(0.0, self._agiso_err16_cooldown_until - time.monotonic())
+
+    def _record_agiso_error_event(
+        self,
+        *,
+        exc: Exception,
+        source: str,
+        from_platform: str = "TbAlds",
+        aopic: Optional[int] = None,
+        tid: str = "",
+        oid: str = "",
+        status: str,
+        detail: str = "",
+        payload_summary: str = "",
+        event_key: Optional[str] = None,
+    ) -> bool:
+        is_err16 = self._is_agiso_error_16(exc)
+        if is_err16:
+            now_mono = time.monotonic()
+            with self._agiso_err16_lock:
+                if now_mono < self._agiso_err16_cooldown_until:
+                    return False
+                self._agiso_err16_cooldown_until = now_mono + self._agiso_err16_cooldown_seconds
+        full_detail = detail or getattr(exc, "message", "") or str(exc)
+        if is_err16 and "cooldown=" not in full_detail:
+            full_detail = f"{full_detail} [error16 cooldown={int(self._agiso_err16_cooldown_seconds)}s]"
+        self.ledger.record_agiso_event(
+            source=source,
+            from_platform=from_platform,
+            aopic=aopic,
+            tid=tid,
+            oid=oid,
+            status=status,
+            detail=full_detail,
+            payload_summary=payload_summary,
+            event_key=event_key,
+        )
+        return True
 
     def is_tg_bot_delivery_ready(self) -> bool:
         return bool(self.tg_forwarder and getattr(self.tg_forwarder, "bot_delivery_ready", False))
@@ -998,47 +1090,48 @@ class Service:
         resolved_goods = trimmed_goods or (sku_goods if channel == "16688" else None)
         if channel == "16688" and not resolved_goods:
             raise ValueError("GOODS_NO_REQUIRED")
-        codes = self._generate_unique_codes(sku_key, count)
-        if channel == "16688" and resolved_goods:
-            if skip_channel_push:
-                self._persist_batch(
-                    batch_id, sku_key, channel, resolved_goods, label, codes,
-                    remark=f"16688 浏览器导入待确认(batch={batch_id})",
-                    audit_reason="issued_16688_import_uncertain",
-                )
-            else:
-                self._persist_batch(
-                    batch_id, sku_key, channel, resolved_goods, label, codes,
-                    remark=f"16688 导入待核对库存(batch={batch_id})",
-                    audit_reason="issued_16688_import_uncertain",
-                )
-                content = "\n\n".join(
-                    f"提货链接：{build_redeem_url(self.settings.public_base_url, code)}\n兑换码：{code}"
-                    for code in codes
-                )
-                try:
-                    imported = self.channel.stock_secret_add(resolved_goods, content)
-                    if (
-                        not isinstance(imported, dict)
-                        or imported.get("goods_no") != resolved_goods
-                        or self._parse_16688_int(imported.get("import_count")) != count
-                        or self._parse_16688_int(imported.get("stock_dup_count")) != 0
-                    ):
-                        raise UpstreamError(502, "16688 未确认完整导入，须核对本批次库存", rejected=False)
-                except UpstreamTimeout:
-                    self._mark_channel16688_batch_import(batch_id, "16688 导入超时待核对库存")
-                    raise
-                except UpstreamError as exc:
-                    self._mark_channel16688_batch_import(
-                        batch_id, "16688 导入结果待核对库存", rejected=exc.rejected and (
-                            "仅卡密商品支持导入库存" in exc.message
-                            or exc.status_code == 400 and "goods_no invalid" in exc.message
-                        ),
+        with self._product_lock(sku.get("product_id")):
+            codes = self._generate_unique_codes(sku_key, count)
+            if channel == "16688" and resolved_goods:
+                if skip_channel_push:
+                    self._persist_batch(
+                        batch_id, sku_key, channel, resolved_goods, label, codes,
+                        remark=f"16688 浏览器导入待确认(batch={batch_id})",
+                        audit_reason="issued_16688_import_uncertain",
                     )
-                    raise
-                self._mark_channel16688_batch_import(batch_id, "")
-        else:
-            self._persist_batch(batch_id, sku_key, channel, resolved_goods, label, codes)
+                else:
+                    self._persist_batch(
+                        batch_id, sku_key, channel, resolved_goods, label, codes,
+                        remark=f"16688 导入待核对库存(batch={batch_id})",
+                        audit_reason="issued_16688_import_uncertain",
+                    )
+                    content = "\n\n".join(
+                        f"提货链接：{build_redeem_url(self.settings.public_base_url, code)}\n兑换码：{code}"
+                        for code in codes
+                    )
+                    try:
+                        imported = self.channel.stock_secret_add(resolved_goods, content)
+                        if (
+                            not isinstance(imported, dict)
+                            or imported.get("goods_no") != resolved_goods
+                            or self._parse_16688_int(imported.get("import_count")) != count
+                            or self._parse_16688_int(imported.get("stock_dup_count")) != 0
+                        ):
+                            raise UpstreamError(502, "16688 未确认完整导入，须核对本批次库存", rejected=False)
+                    except UpstreamTimeout:
+                        self._mark_channel16688_batch_import(batch_id, "16688 导入超时待核对库存")
+                        raise
+                    except UpstreamError as exc:
+                        self._mark_channel16688_batch_import(
+                            batch_id, "16688 导入结果待核对库存", rejected=exc.rejected and (
+                                "仅卡密商品支持导入库存" in exc.message
+                                or exc.status_code == 400 and "goods_no invalid" in exc.message
+                            ),
+                        )
+                        raise
+                    self._mark_channel16688_batch_import(batch_id, "")
+            else:
+                self._persist_batch(batch_id, sku_key, channel, resolved_goods, label, codes)
         # Live 16688 batches pushed via OpenAPI are delivered exclusively by the platform;
         # explicit browser-import batches return multiline export lines and stay unconfirmed until verified.
         export_codes = [] if (channel == "16688" and self.settings.execution_mode == "live" and not skip_channel_push) else codes
@@ -1213,9 +1306,22 @@ class Service:
             dispatched_row, _ = self._dispatch_dot_order(code, claimed, sku, actor="system", dispatch_seq=1)
             return self.public_row(dispatched_row), None
         live_item: Optional[dict[str, Any]] = None
+        effective_sku = sku
+        routing_meta: Optional[dict[str, Any]] = None
         try:
-            preflight_ok, reason, cost, live_item = self._upstream_preflight_with_item(sku)
-            error_message = self._preflight_error_message(reason, sku, cost)
+            if is_exclusive:
+                preflight_ok, reason, cost, live_item, routing_meta = self._exclusive_admin_preflight(sku)
+                effective_sku = {
+                    **sku,
+                    "product_id": routing_meta["selected_product_id"],
+                    "max_cost_usd": routing_meta["selected_max_cost_usd"],
+                }
+                error_message = self._preflight_error_message(reason, effective_sku, cost)
+                if not preflight_ok and routing_meta.get("routing_reason"):
+                    error_message = f"{error_message}（路由：{routing_meta['routing_reason']}）"
+            else:
+                preflight_ok, reason, cost, live_item = self._upstream_preflight_with_item(sku)
+                error_message = self._preflight_error_message(reason, sku, cost)
         except (UpstreamTimeout, UpstreamError, ValueError, TypeError) as exc:
             logger.warning("upstream preflight failed code=%s sku=%s error_type=%s detail=%s", code, sku["sku_key"], type(exc).__name__, exc)
             preflight_ok, reason, cost = False, "UPSTREAM_ERROR", 0
@@ -1225,11 +1331,21 @@ class Service:
             self.alert(code, reason)
             return self.public_row(self.ledger.get_code(code)), None
         if is_exclusive:
-            resolved_payload = self._build_purchase_payload(sku, live_item, normalized)
+            resolved_payload = self._build_purchase_payload(effective_sku, live_item, normalized)
+            if routing_meta:
+                resolved_payload["selected_tier"] = routing_meta["selected_tier"]
+                resolved_payload["selected_product_id"] = routing_meta["selected_product_id"]
+                resolved_payload["routing_reason"] = routing_meta["routing_reason"]
             if resolved_payload != payload:
                 self.ledger.update_request_payload(code, resolved_payload)
                 claimed = {**claimed, "request_payload_json": json.dumps(resolved_payload, ensure_ascii=False)}
-        return self._purchase(code, claimed, sku, cost), None
+            if routing_meta:
+                self.ledger.record_audit_event(
+                    code,
+                    "purchasing",
+                    f"exclusive_tier_routed:tier={routing_meta['selected_tier']}:product_id={routing_meta['selected_product_id']}:reason={routing_meta['routing_reason']}"[:240],
+                )
+        return self._purchase(code, claimed, effective_sku, cost), None
 
     def _is_confirmed_16688_replacement(self, row: dict[str, Any]) -> bool:
         return bool(row.get("external_order_id")) and self.ledger.has_16688_purchase_evidence(
@@ -1280,6 +1396,172 @@ class Service:
             or "canboso"
         ).strip().lower()
         return raw if raw in DOT_PROVIDERS else "canboso"
+
+    def _exclusive_tier_strategy(self, overrides: Optional[dict[str, str]] = None) -> str:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        raw = (
+            effective_overrides.get("exclusive_admin_tier_strategy")
+            or self.settings.exclusive_admin_tier_strategy
+            or "vip_first"
+        ).strip().lower()
+        return raw if raw in EXCLUSIVE_ADMIN_TIER_STRATEGIES else "vip_first"
+
+    def _exclusive_tier_config(
+        self,
+        sku: Optional[dict[str, Any]] = None,
+        overrides: Optional[dict[str, str]] = None,
+    ) -> dict[str, dict[str, Any]]:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        default_std_meta = SKUS["ultra_exclusive_admin"]
+        sku_pid = str((sku or {}).get("product_id") or "").strip()
+        sku_cap_raw = (sku or {}).get("max_cost_usd")
+        sku_cap = float(sku_cap_raw) if sku_cap_raw is not None else None
+
+        std_pid = str(effective_overrides.get("exclusive_admin_standard_product_id") or "").strip()
+        if not std_pid:
+            if sku_pid and sku_pid != default_std_meta["product_id"]:
+                std_pid = sku_pid
+            else:
+                std_pid = str(self.settings.exclusive_admin_standard_product_id or sku_pid or default_std_meta["product_id"]).strip()
+
+        std_cap_override = effective_overrides.get("exclusive_admin_standard_max_cost_usd")
+        if std_cap_override not in (None, ""):
+            std_cap = float(std_cap_override)
+        elif sku_cap is not None and abs(sku_cap - float(default_std_meta["max_cost_usd"])) > 1e-9:
+            std_cap = sku_cap
+        else:
+            std_cap = float(self.settings.exclusive_admin_standard_max_cost_usd)
+
+        vip_pid = str(
+            effective_overrides.get("exclusive_admin_vip_product_id")
+            or self.settings.exclusive_admin_vip_product_id
+            or "6b1b706772c369a98dd224b9"
+        ).strip()
+        vip_cap_raw = effective_overrides.get("exclusive_admin_vip_max_cost_usd")
+        vip_cap = float(vip_cap_raw) if vip_cap_raw not in (None, "") else float(self.settings.exclusive_admin_vip_max_cost_usd)
+
+        vip_pro_pid = str(
+            effective_overrides.get("exclusive_admin_vip_pro_product_id")
+            or self.settings.exclusive_admin_vip_pro_product_id
+            or "6b1d4081160111bfb675e511"
+        ).strip()
+        vip_pro_cap_raw = effective_overrides.get("exclusive_admin_vip_pro_max_cost_usd")
+        vip_pro_cap = float(vip_pro_cap_raw) if vip_pro_cap_raw not in (None, "") else float(self.settings.exclusive_admin_vip_pro_max_cost_usd)
+
+        return {
+            "standard": {"product_id": std_pid, "max_cost_usd": std_cap},
+            "vip": {"product_id": vip_pid, "max_cost_usd": vip_cap},
+            "vip_pro": {"product_id": vip_pro_pid, "max_cost_usd": vip_pro_cap},
+        }
+
+    @staticmethod
+    def _is_disallowed_exclusive_item(item: dict[str, Any]) -> bool:
+        pid = str(item.get("productId") or item.get("product_id") or "").strip()
+        if pid and pid in _DISALLOWED_EXCLUSIVE_PRODUCT_IDS:
+            return True
+        name = str(item.get("name") or item.get("title") or "").strip()
+        if name and _DISALLOWED_EXCLUSIVE_DURATION_RE.search(name):
+            return True
+        return False
+
+    def _exclusive_admin_preflight(
+        self,
+        sku: dict[str, Any],
+        *,
+        override: bool = False,
+        tier_override: Optional[str] = None,
+        overrides: Optional[dict[str, str]] = None,
+    ) -> tuple[bool, str, float, Optional[dict[str, Any]], dict[str, Any]]:
+        effective_overrides = overrides if overrides is not None else self._runtime_settings()
+        strategy = self._exclusive_tier_strategy(effective_overrides)
+        tier_configs = self._exclusive_tier_config(sku, effective_overrides)
+        if tier_override:
+            tier_order: tuple[str, ...] = (tier_override,)
+        else:
+            tier_order = EXCLUSIVE_ADMIN_STRATEGY_ORDERS.get(strategy, ("vip", "standard"))
+
+        catalog = self.canboso.list_products()
+        products_by_id = {
+            str(prod.get("productId") or "").strip(): prod
+            for prod in (catalog.get("products") or [])
+            if isinstance(prod, dict) and str(prod.get("productId") or "").strip()
+        }
+
+        skipped: list[str] = []
+        balance: Optional[float] = None
+        saw_oos = False
+        saw_price_limit = False
+        saw_low_balance = False
+        last_over_cap_price = 0.0
+        last_over_cap_cap = tier_configs["standard"]["max_cost_usd"]
+        last_low_balance_price = 0.0
+
+        for tier in tier_order:
+            cfg = tier_configs[tier]
+            pid = cfg["product_id"]
+            cap = float(cfg["max_cost_usd"])
+            item = products_by_id.get(pid)
+            if not item:
+                skipped.append(f"{tier}:missing")
+                continue
+            if not (override and tier_override) and self._is_disallowed_exclusive_item(item):
+                skipped.append(f"{tier}:disallowed_duration")
+                saw_price_limit = True
+                last_over_cap_price = float((item.get("price") or {}).get("amount", 0) or 0)
+                last_over_cap_cap = cap
+                continue
+            available = (item.get("availability") or {}).get("available")
+            if available == 0:
+                skipped.append(f"{tier}:out_of_stock")
+                saw_oos = True
+                continue
+            price = float((item.get("price") or {}).get("amount", 0))
+            if price <= 0 or (not override and self._is_price_limit_exceeded(price, cap)):
+                skipped.append(f"{tier}:price_limit({price:.2f}>{cap:.2f})")
+                saw_price_limit = True
+                last_over_cap_price = price
+                last_over_cap_cap = cap
+                continue
+            if balance is None:
+                balance_data = self.canboso.get_balance()
+                balance = float(balance_data.get("balanceUsd", balance_data.get("balance", 0)))
+            if balance < price:
+                skipped.append(f"{tier}:low_balance({balance:.2f}<{price:.2f})")
+                saw_low_balance = True
+                last_low_balance_price = price
+                continue
+            if tier_override:
+                routing_reason = f"tier_override:{tier}"
+            elif skipped:
+                routing_reason = f"strategy:{strategy}:fallback:{tier}({','.join(skipped)})"
+            else:
+                routing_reason = f"strategy:{strategy}:primary:{tier}"
+            return True, "OK", price, item, {
+                "selected_tier": tier,
+                "selected_product_id": pid,
+                "selected_max_cost_usd": cap,
+                "routing_reason": routing_reason,
+                "strategy": strategy,
+            }
+
+        if saw_low_balance:
+            fail_reason, fail_cost = "LOW_BALANCE", last_low_balance_price
+        elif saw_price_limit and not saw_oos:
+            fail_reason, fail_cost = "PRICE_LIMIT_EXCEEDED", last_over_cap_price
+        elif saw_oos and not saw_price_limit:
+            fail_reason, fail_cost = "UPSTREAM_OUT_OF_STOCK", 0.0
+        elif saw_price_limit:
+            fail_reason, fail_cost = "PRICE_LIMIT_EXCEEDED", last_over_cap_price
+        else:
+            fail_reason, fail_cost = "UPSTREAM_ERROR", 0.0
+        routing_reason = f"strategy:{strategy}:exhausted({','.join(skipped)})"
+        return False, fail_reason, fail_cost, None, {
+            "selected_tier": None,
+            "selected_product_id": tier_configs["standard"]["product_id"],
+            "selected_max_cost_usd": last_over_cap_cap,
+            "routing_reason": routing_reason,
+            "strategy": strategy,
+        }
 
     def _dot_trigger_email(self, overrides: Optional[dict[str, str]] = None) -> str:
         effective_overrides = overrides if overrides is not None else self._runtime_settings()
@@ -1350,7 +1632,7 @@ class Service:
 
     @staticmethod
     def _serialize_admin_dot_fulfillment(dot_state: dict[str, Any]) -> Optional[dict[str, Any]]:
-        if not dot_state:
+        if not dot_state or dot_state.get("provider") != "dot_email":
             return None
         return {
             "provider": str(dot_state.get("provider") or "dot_email"),
@@ -1387,6 +1669,9 @@ class Service:
         overrides = self._runtime_settings()
         invite_email = self._exclusive_invite_email(overrides)
         provider = self._exclusive_fulfillment_provider(overrides)
+        tier_strategy = self._exclusive_tier_strategy(overrides)
+        sku_row = self.ledger.get_sku("ultra_exclusive_admin")
+        tier_cfg = self._exclusive_tier_config(sku_row, overrides)
         trigger_email = self._dot_trigger_email(overrides)
         allowed_senders_raw = self._dot_reply_allowed_senders_raw(overrides)
         imap_enabled = self._dot_imap_enabled(overrides)
@@ -1410,6 +1695,13 @@ class Service:
         return {
             "exclusive_admin_invite_email": invite_email,
             "exclusive_admin_fulfillment_provider": provider,
+            "exclusive_admin_tier_strategy": tier_strategy,
+            "exclusive_admin_standard_product_id": tier_cfg["standard"]["product_id"],
+            "exclusive_admin_standard_max_cost_usd": tier_cfg["standard"]["max_cost_usd"],
+            "exclusive_admin_vip_product_id": tier_cfg["vip"]["product_id"],
+            "exclusive_admin_vip_max_cost_usd": tier_cfg["vip"]["max_cost_usd"],
+            "exclusive_admin_vip_pro_product_id": tier_cfg["vip_pro"]["product_id"],
+            "exclusive_admin_vip_pro_max_cost_usd": tier_cfg["vip_pro"]["max_cost_usd"],
             "dot_trigger_email": trigger_email,
             "dot_reply_allowed_senders": allowed_senders_raw,
             "dot_imap_enabled": imap_enabled,
@@ -1437,6 +1729,43 @@ class Service:
                     if val not in DOT_PROVIDERS:
                         return {}, "DOT_INVALID_PAYLOAD"
                     normalized[key] = val
+            elif key == "exclusive_admin_tier_strategy":
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    val = str(raw_val).strip().lower()
+                    if val not in EXCLUSIVE_ADMIN_TIER_STRATEGIES:
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    normalized[key] = val
+            elif key in {
+                "exclusive_admin_standard_product_id",
+                "exclusive_admin_vip_product_id",
+                "exclusive_admin_vip_pro_product_id",
+            }:
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    pid_val = str(raw_val).strip()
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", pid_val):
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    normalized[key] = pid_val
+            elif key in {
+                "exclusive_admin_standard_max_cost_usd",
+                "exclusive_admin_vip_max_cost_usd",
+                "exclusive_admin_vip_pro_max_cost_usd",
+            }:
+                if raw_val is None or str(raw_val).strip() == "":
+                    normalized[key] = None
+                else:
+                    if isinstance(raw_val, bool):
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    try:
+                        cap_val = float(raw_val)
+                    except (TypeError, ValueError):
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    if not math.isfinite(cap_val) or cap_val < 0 or cap_val > 500.0:
+                        return {}, "DOT_INVALID_PAYLOAD"
+                    normalized[key] = f"{cap_val:.2f}"
             elif key in {"exclusive_admin_invite_email", "dot_trigger_email"}:
                 if raw_val is None or str(raw_val).strip() == "":
                     normalized[key] = None
@@ -1578,8 +1907,13 @@ class Service:
                 recheck_note=recheck_note,
             )
             reply_to = self._dot_reply_to()
+            clean_base_state = {
+                k: v
+                for k, v in base_state.items()
+                if k not in {"switched_from_dot", "switched_to_canboso_at"}
+            }
             dispatching_state = {
-                **base_state,
+                **clean_base_state,
                 "provider": "dot_email",
                 "stage": "dispatching",
                 "dispatch_count": prev_count,
@@ -1748,6 +2082,8 @@ class Service:
             if not is_exclusive_admin_sku(row["sku_key"]):
                 return "not_applicable", None, None, None
             dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+            if dot_state.get("provider") == "canboso" or bool(dot_state.get("switched_from_dot")):
+                return "conflict_existing_upstream", None, None, None
             processed_ids = [str(item) for item in (dot_state.get("processed_event_ids") or []) if item]
             if dedupe_id and dedupe_id in processed_ids:
                 return "duplicate", None, None, None
@@ -2064,6 +2400,9 @@ class Service:
                             logger.warning("dot imap mark_seen failed uid=%s error=%s", mail.uid, type(exc).__name__)
                     else:
                         ignored += 1
+                        mark_unmatched = getattr(self.imap_client, "mark_unmatched", None)
+                        if callable(mark_unmatched):
+                            mark_unmatched(mail.uid)
                         if parsed.ignore_reason == "subject_body_code_mismatch":
                             mismatch_seed = (
                                 parsed.reply_message_id
@@ -2108,6 +2447,9 @@ class Service:
                 target_row = code_row or thread_row
                 if not target_row:
                     ignored += 1
+                    mark_unmatched = getattr(self.imap_client, "mark_unmatched", None)
+                    if callable(mark_unmatched):
+                        mark_unmatched(mail.uid)
                     continue
 
                 res, err = self.apply_dot_update(
@@ -2126,6 +2468,20 @@ class Service:
                     actor="system",
                 )
                 if err:
+                    if err == "DOT_CONFLICT_EXISTING_UPSTREAM":
+                        fresh_row = self.ledger.get_code(target_row["code"]) or target_row
+                        fresh_dot_state = parse_dot_state(fresh_row.get("dot_fulfillment_json"))
+                        if fresh_dot_state.get("switched_from_dot") or fresh_dot_state.get("provider") == "canboso":
+                            try:
+                                self.imap_client.mark_seen(mail.uid)
+                            except Exception as exc:
+                                logger.warning(
+                                    "dot imap mark_seen failed uid=%s error=%s",
+                                    mail.uid,
+                                    type(exc).__name__,
+                                )
+                            ignored += 1
+                            continue
                     errors.append(f"uid={mail.uid}: {err}")
                     ignored += 1
                     continue
@@ -2639,7 +2995,13 @@ class Service:
 
     def _purchase(self, code: str, row: dict[str, Any], sku: dict[str, Any], cost: float) -> dict[str, Any]:
         try:
-            result = self.canboso.purchase(row["idempotency_key"], json.loads(row["request_payload_json"]))
+            raw_payload = json.loads(row["request_payload_json"])
+            upstream_payload = (
+                {k: v for k, v in raw_payload.items() if k not in _INTERNAL_PAYLOAD_KEYS}
+                if isinstance(raw_payload, dict)
+                else raw_payload
+            )
+            result = self.canboso.purchase(row["idempotency_key"], upstream_payload)
         except UpstreamTimeout as exc:
             logger.warning("upstream purchase timeout code=%s sku=%s detail=%s", code, sku["sku_key"], exc)
             self.ledger.transition(code, "needs_manual_review", "upstream_timeout", {"last_error_code": "UPSTREAM_TIMEOUT", "last_error_message": self._format_upstream_exception("上游下单超时", exc)}, ("purchasing",))
@@ -2790,11 +3152,45 @@ class Service:
         merchant_verified_recipient_email: str = "",
         force_new_order: bool = False,
         new_buyer_email: str = "",
+        force_provider: Optional[str] = None,
+        tier_override: Optional[str] = None,
     ) -> tuple[dict[str, Any], Optional[str]]:
         row = self.ledger.get_code(code)
-        if not row or row["status"] != "needs_manual_review":
-            return (self.admin_detail(row) if row else {}), "RETRY_NOT_AVAILABLE"
-        if (row.get("dot_fulfillment_json") or "").strip():
+        if not row:
+            return {}, "RETRY_NOT_AVAILABLE"
+        force_provider_norm = (force_provider or "").strip().lower() or None
+        tier_override_norm = (tier_override or "").strip().lower() or None
+        if force_provider_norm is not None and force_provider_norm not in DOT_PROVIDERS:
+            return self.admin_detail(row), "DOT_INVALID_PAYLOAD"
+        if tier_override_norm is not None and tier_override_norm not in EXCLUSIVE_ADMIN_TIERS:
+            return self.admin_detail(row), "DOT_INVALID_PAYLOAD"
+        dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+        is_dot_provider = dot_state.get("provider") == "dot_email"
+        is_exclusive_row = is_exclusive_admin_sku(row["sku_key"])
+        if force_provider_norm == "dot_email":
+            if not is_exclusive_row:
+                return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
+            return self.admin_dot_dispatch(code, force=True)
+        switching_dot_to_canboso = bool(
+            is_dot_provider and force_provider_norm == "canboso" and is_exclusive_row
+        )
+        if switching_dot_to_canboso:
+            if row["status"] not in {"needs_manual_review", "waiting_fulfillment"}:
+                return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
+            dot_stage = str(dot_state.get("stage") or "").strip().lower()
+            if (
+                str(row.get("upstream_order_code") or "").strip()
+                or bool(dot_state.get("ordered_seen"))
+                or dot_stage in {"ordered", "pm_sent", "completed"}
+            ):
+                return self.admin_detail(row), "UPSTREAM_ORDER_ACTIVE"
+            force_new_order = True
+        else:
+            if row["status"] != "needs_manual_review":
+                return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
+            if is_dot_provider:
+                return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
+        if tier_override_norm is not None and not is_exclusive_row:
             return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
         if force_new_order:
             if self.ledger.is_disputed_16688_code(code, row.get("last_error_code")):
@@ -2806,6 +3202,23 @@ class Service:
         else:
             if row.get("upstream_order_code") or not row.get("idempotency_key") or not row.get("request_payload_json"):
                 return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
+        pre_purchase_only = (
+            (not row.get("upstream_order_code"))
+            and (not self.ledger.has_purchase_attempt(code))
+            and (
+                row.get("last_error_code")
+                in {
+                    "LOW_BALANCE",
+                    "UPSTREAM_OUT_OF_STOCK",
+                    "PRICE_LIMIT_EXCEEDED",
+                    "UPSTREAM_ERROR",
+                    "CHANNEL16688_UNAVAILABLE",
+                    "CHANNEL16688_ORDER_UNVERIFIED",
+                }
+            )
+        )
+        if tier_override_norm is not None and not force_new_order and not pre_purchase_only:
+            return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
         manual_trade_no = merchant_verified_order_no.strip()
         if manual_trade_no and (row["channel"] != "16688" or not CHANNEL16688_TRADE_NO_RE.fullmatch(manual_trade_no)):
             return self.admin_detail(row), "ORDER_NOT_ELIGIBLE"
@@ -2843,31 +3256,35 @@ class Service:
                 if store_invite_email and target_email == store_invite_email:
                     return self.admin_detail(row), "WARRANTY_SAME_AS_STORE_EMAIL"
         live_item: Optional[dict[str, Any]] = None
+        effective_sku = sku
+        routing_meta: Optional[dict[str, Any]] = None
         try:
-            ok, reason, cost, live_item = self._upstream_preflight_with_item(sku, override)
-            error_message = self._preflight_error_message(reason, sku, cost)
+            if is_exclusive:
+                ok, reason, cost, live_item, routing_meta = self._exclusive_admin_preflight(
+                    sku,
+                    override=override,
+                    tier_override=tier_override_norm,
+                )
+                effective_sku = {
+                    **sku,
+                    "product_id": routing_meta["selected_product_id"],
+                    "max_cost_usd": routing_meta["selected_max_cost_usd"],
+                }
+                error_message = self._preflight_error_message(reason, effective_sku, cost)
+                if not ok and routing_meta.get("routing_reason"):
+                    error_message = f"{error_message}（路由：{routing_meta['routing_reason']}）"
+            else:
+                ok, reason, cost, live_item = self._upstream_preflight_with_item(sku, override)
+                error_message = self._preflight_error_message(reason, sku, cost)
         except (UpstreamTimeout, UpstreamError, ValueError, TypeError) as exc:
             logger.warning("admin retry preflight failed code=%s sku=%s error_type=%s detail=%s", code, sku["sku_key"], type(exc).__name__, exc)
             ok, reason, cost = False, "UPSTREAM_ERROR", 0
             error_message = self._format_upstream_exception("重试预检失败", exc)
         if not ok:
-            self.ledger.transition(code, "needs_manual_review", f"admin_retry_failed:{reason}", {"last_error_code": reason, "last_error_message": error_message}, ("needs_manual_review",))
-            self.alert(code, reason)
+            if not switching_dot_to_canboso:
+                self.ledger.transition(code, "needs_manual_review", f"admin_retry_failed:{reason}", {"last_error_code": reason, "last_error_message": error_message}, ("needs_manual_review",))
+                self.alert(code, reason)
             return self.admin_detail(self.ledger.get_code(code)), reason
-        pre_purchase_only = (
-            (not row.get("upstream_order_code"))
-            and (not self.ledger.has_purchase_attempt(code))
-            and (
-                row.get("last_error_code")
-                in {
-                    "LOW_BALANCE",
-                    "UPSTREAM_OUT_OF_STOCK",
-                    "PRICE_LIMIT_EXCEEDED",
-                    "CHANNEL16688_UNAVAILABLE",
-                    "CHANNEL16688_ORDER_UNVERIFIED",
-                }
-            )
-        )
         if (
             (force_new_order or pre_purchase_only)
             and is_exclusive
@@ -2925,7 +3342,10 @@ class Service:
         elif row["channel"] == "16688" and manual_trade_no and manual_trade_no != row["external_order_id"]:
             return self.admin_detail(row), "ORDER_NOT_ELIGIBLE"
         if force_new_order:
-            audit_reason = "admin_reorder_16688_merchant_verified" if manually_verified else "admin_reorder"
+            if switching_dot_to_canboso:
+                audit_reason = "admin_switch_dot_to_canboso"
+            else:
+                audit_reason = "admin_reorder_16688_merchant_verified" if manually_verified else "admin_reorder"
             prev_order = str(row.get("upstream_order_code") or "").strip()
             if prev_order:
                 audit_reason += f"[prev={prev_order}]"
@@ -2937,8 +3357,13 @@ class Service:
         if note.strip():
             audit_reason += f":{note.strip()[:200]}"
         if force_new_order:
-            new_payload = self._build_purchase_payload(sku, live_item, target_email)
-            new_idem_key = f"redeem:{code}:reorder:{uuid.uuid4().hex[:12]}"
+            new_payload = self._build_purchase_payload(effective_sku, live_item, target_email)
+            if is_exclusive and routing_meta:
+                new_payload["selected_tier"] = routing_meta["selected_tier"]
+                new_payload["selected_product_id"] = routing_meta["selected_product_id"]
+                new_payload["routing_reason"] = routing_meta["routing_reason"]
+            idem_tag = "canboso" if switching_dot_to_canboso else "reorder"
+            new_idem_key = f"redeem:{code}:{idem_tag}:{uuid.uuid4().hex[:12]}"
             resolved_buyer_email = target_email if (sku["product_type"] == "slot" or is_exclusive) else row.get("buyer_email")
             resolved_buyer_masked = mask_email(resolved_buyer_email) if resolved_buyer_email else row.get("buyer_email_masked")
             claim_error = self.ledger.claim_purchase_retry(
@@ -2954,6 +3379,7 @@ class Service:
                 new_buyer_email=resolved_buyer_email,
                 new_buyer_email_masked=resolved_buyer_masked,
                 cancelled_statuses=tuple(CANBOSO_CANCELLED_STATUSES),
+                allow_switch_from_dot=switching_dot_to_canboso,
             )
         else:
             claim_error = self.ledger.claim_purchase_retry(
@@ -2968,10 +3394,20 @@ class Service:
             and pre_purchase_only
             and is_valid_email(target_email or "")
         ):
-            resolved_payload = self._build_purchase_payload(sku, live_item, target_email)
+            resolved_payload = self._build_purchase_payload(effective_sku, live_item, target_email)
+            if routing_meta:
+                resolved_payload["selected_tier"] = routing_meta["selected_tier"]
+                resolved_payload["selected_product_id"] = routing_meta["selected_product_id"]
+                resolved_payload["routing_reason"] = routing_meta["routing_reason"]
             if resolved_payload != orig_payload:
                 self.ledger.update_request_payload(code, resolved_payload)
-        self._purchase(code, self.ledger.get_code(code), sku, cost)
+        if is_exclusive and routing_meta:
+            self.ledger.record_audit_event(
+                code,
+                "purchasing",
+                f"exclusive_tier_routed:tier={routing_meta['selected_tier']}:product_id={routing_meta['selected_product_id']}:reason={routing_meta['routing_reason']}"[:240],
+            )
+        self._purchase(code, self.ledger.get_code(code), effective_sku, cost)
         updated = self.ledger.get_code(code)
         if updated["status"] == "needs_manual_review" or not updated["upstream_order_code"]:
             error = {
@@ -3009,7 +3445,7 @@ class Service:
                     "last_error_code": "FULFILLMENT_TIMEOUT",
                     "last_error_message": "上游履约超过 24 小时且缺少上游单号，请人工核对",
                 }
-                if is_dot_order or (row.get("dot_fulfillment_json") or "").strip():
+                if is_dot_order:
                     timeout_dot_state = {
                         **dot_state,
                         "stage": "failed",
@@ -3072,7 +3508,7 @@ class Service:
                     "last_error_message": err_text,
                     "last_polled_at": now_timeout,
                 }
-                if is_dot_order or (row.get("dot_fulfillment_json") or "").strip():
+                if is_dot_order:
                     timeout_dot_state = {
                         **dot_state,
                         "stage": "failed",
@@ -3103,7 +3539,7 @@ class Service:
                     "last_error_message": err_text,
                     "last_polled_at": now_timeout,
                 }
-                if is_dot_order or (row.get("dot_fulfillment_json") or "").strip():
+                if is_dot_order:
                     timeout_dot_state = {
                         **dot_state,
                         "stage": "failed",
@@ -3369,7 +3805,7 @@ class Service:
                     }
                 )
                 updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
-            elif (row.get("dot_fulfillment_json") or "").strip():
+            elif is_dot_order:
                 timeout_dot_state = {
                     **dot_state,
                     "stage": "failed",
@@ -3430,7 +3866,7 @@ class Service:
                     "last_error_message": err_text,
                     "last_polled_at": now_timeout,
                 }
-                if dot_state or (row.get("dot_fulfillment_json") or "").strip():
+                if dot_state.get("provider") == "dot_email":
                     timeout_dot_state = {
                         **dot_state,
                         "stage": "failed",
@@ -3461,7 +3897,7 @@ class Service:
                     "last_error_message": err_text,
                     "last_polled_at": now_timeout,
                 }
-                if dot_state or (row.get("dot_fulfillment_json") or "").strip():
+                if dot_state.get("provider") == "dot_email":
                     timeout_dot_state = {
                         **dot_state,
                         "stage": "failed",
@@ -3686,11 +4122,6 @@ class Service:
             if cost > 0 and limit > 0:
                 return f"上游现价 ${cost:.2f} 超过最高进价上限 ${limit:.2f}"
             return "上游商品价格异常，已暂停下单"
-
-    @staticmethod
-    def _is_price_limit_exceeded(price: float, max_cost_usd: Any) -> bool:
-        limit = float(max_cost_usd or 0.0)
-        return limit > 0 and price > limit
         if reason == "LOW_BALANCE":
             return f"Canboso 账户余额不足（需 ${cost:.2f}）"
         if reason == "UPSTREAM_OUT_OF_STOCK":
@@ -3698,6 +4129,11 @@ class Service:
         if reason == "UPSTREAM_ERROR":
             return "上游商品列表中未找到对应商品"
         return reason
+
+    @staticmethod
+    def _is_price_limit_exceeded(price: float, max_cost_usd: Any) -> bool:
+        limit = float(max_cost_usd or 0.0)
+        return limit > 0 and price > limit
 
     def _warranty_lock(self, code: str) -> threading.Lock:
         with self._warranty_locks_guard:
@@ -4888,6 +5324,14 @@ class Service:
                     if parsed_primary and not primary_account:
                         primary_account = parsed_primary
                     credentials.extend(parsed_creds)
+        if sku_key in CLAUDE_API_VIP2_SKUS and (primary_account or credentials or raw_lines):
+            joined_vals = " ".join(str(item.get("value") or "") for item in credentials).lower()
+            if "api.nghimmo.com" not in joined_vals:
+                credentials.extend([
+                    {"label": "API Base URL", "value": CLAUDE_API_NGHIMMO_BASE_URL},
+                    {"label": "兑换激活入口", "value": CLAUDE_API_NGHIMMO_REDEEM_URL},
+                    {"label": "余额查询入口", "value": CLAUDE_API_NGHIMMO_CHECK_URL},
+                ])
         return {
             "account_text": primary_account,
             "credentials": credentials,
@@ -5072,8 +5516,9 @@ class Service:
             delivery_on_hold=delivery_on_hold,
         )
         if not delivery_on_hold and row["status"] == "needs_manual_review":
+            is_dot_row = dot_state.get("provider") == "dot_email"
             err_code_upper = str(
-                row.get("last_error_code") or dot_state.get("error_code") or ""
+                row.get("last_error_code") or (dot_state.get("error_code") if is_dot_row else "") or ""
             ).strip().upper()
             if progress.get("progress_stage") == "action_required" and progress.get("progress_hint"):
                 hint_text = str(progress["progress_hint"]).strip().rstrip("。")
@@ -5196,7 +5641,7 @@ class Service:
         upstream_status_low = str(row.get("upstream_status") or "").strip().lower()
         last_err = row.get("last_error_code")
         dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
-        is_dot_order = dot_state.get("provider") == "dot_email" or bool((row.get("dot_fulfillment_json") or "").strip())
+        is_dot_order = dot_state.get("provider") == "dot_email"
         can_poll_dot_status = bool(
             self.dot_status_client is not None and getattr(self.dot_status_client, "is_configured", True)
         )
@@ -5237,7 +5682,7 @@ class Service:
             fulfillment_provider = self._exclusive_fulfillment_provider() if row["status"] == "unused" else "canboso"
         else:
             fulfillment_provider = None
-        dot_stage = str(dot_state.get("stage") or "").strip() or None
+        dot_stage = (str(dot_state.get("stage") or "").strip() or None) if is_dot_order else None
         return {
             "code": row["code"],
             "sku_key": row["sku_key"],
@@ -5262,7 +5707,7 @@ class Service:
             "warranty_status": warranty_status,
             "fulfillment_provider": fulfillment_provider,
             "dot_stage": dot_stage,
-            "dot_timeout_alerted_at": dot_state.get("timeout_alerted_at") or None,
+            "dot_timeout_alerted_at": (dot_state.get("timeout_alerted_at") or None) if is_dot_order else None,
             "last_error_code": row.get("last_error_code"),
             "last_error_message": row.get("last_error_message"),
             "is_overdue_24h": bool(elapsed is not None and elapsed > 24 * 60 and row["status"] == "waiting_fulfillment"),
@@ -5310,49 +5755,1157 @@ class Service:
         })
         return result
 
-    def overview(self, force_refresh: bool = False) -> dict[str, Any]:
+    @staticmethod
+    def _parse_iso_dt(value: Optional[str]) -> Optional[datetime]:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    @staticmethod
+    def _percentile(values: list[float], pct: float) -> Optional[float]:
+        if not values:
+            return None
+        ordered = sorted(values)
+        if len(ordered) == 1:
+            return round(ordered[0], 1)
+        idx = (len(ordered) - 1) * pct
+        lo = int(math.floor(idx))
+        hi = int(math.ceil(idx))
+        if lo == hi:
+            return round(ordered[lo], 1)
+        weight = idx - lo
+        return round(ordered[lo] * (1.0 - weight) + ordered[hi] * weight, 1)
+
+    @staticmethod
+    def _sku_keywords(sku_key: str, title: str) -> set[str]:
+        alias_map = {
+            "gpt": {"gpt", "chatgpt", "openai"},
+            "ultra": {"ultra", "google", "gemini", "x20"},
+            "ytb": {"ytb", "youtube"},
+            "el": {"elevenlabs"},
+            "elevenlabs": {"elevenlabs", "vibi"},
+            "capcut": {"capcut"},
+            "canva": {"canva"},
+            "adobe": {"adobe", "creative"},
+            "claude": {"claude", "anthropic", "nghimmo"},
+            "gmail": {"gmail", "google"},
+            "grok": {"grok", "supergrok", "xai"},
+            "supergrok": {"grok", "supergrok", "xai"},
+            "gemini": {"gemini", "google"},
+            "cursor": {"cursor"},
+            "perplexity": {"perplexity"},
+            "midjourney": {"midjourney"},
+            "slot": {"slot", "family", "invite"},
+            "exclusive": {"exclusive", "admin", "owner", "1m"},
+            "admin": {"admin", "owner", "exclusive"},
+            "pro": {"pro"},
+            "plus": {"plus"},
+            "api": {"api"},
+            "trial": {"trial"},
+            "recovery": {"recovery"},
+            "131k": {"131k", "131"},
+            "300k": {"300k", "300"},
+            "1m": {"1m", "1000k"},
+            "10m": {"10m"},
+            "50m": {"50m"},
+            "100m": {"100m"},
+            "200": {"200", "200$"},
+            "500": {"500", "500$"},
+        }
+        stop = {"and", "the", "for", "with", "key", "code", "new", "old", "shared", "random", "multi", "30d", "1y", "12m", "4m"}
+        tokens: set[str] = set()
+        for part in re.split(r"[^a-z0-9]+", sku_key.lower()):
+            if len(part) >= 2 and part not in stop:
+                tokens.add(part)
+                tokens.update(alias_map.get(part, ()))
+        for part in re.findall(r"[a-z0-9]{2,}", title.lower()):
+            if part not in stop:
+                tokens.add(part)
+                tokens.update(alias_map.get(part, ()))
+        return tokens
+
+    @staticmethod
+    def _sku_brand_anchors(sku_key: str) -> set[str]:
+        brand_map = {
+            "gpt": {"gpt", "chatgpt", "openai"},
+            "codex": {"codex", "gpt", "openai"},
+            "ultra": {"ultra", "gemini", "google", "x20"},
+            "gemini": {"gemini", "google"},
+            "gmail": {"gmail", "google"},
+            "claude": {"claude", "anthropic", "nghimmo"},
+            "elevenlabs": {"elevenlabs", "vibi"},
+            "capcut": {"capcut"},
+            "canva": {"canva"},
+            "adobe": {"adobe", "creative"},
+            "grok": {"grok", "supergrok", "xai"},
+            "supergrok": {"grok", "supergrok", "xai"},
+            "cursor": {"cursor"},
+            "perplexity": {"perplexity"},
+            "midjourney": {"midjourney"},
+            "spotify": {"spotify"},
+            "youtube": {"youtube", "ytb"},
+            "netflix": {"netflix"},
+        }
+        first_part = re.split(r"[^a-z0-9]+", sku_key.lower())[0]
+        return set(brand_map.get(first_part, ()))
+
+    def _rank_catalog_candidates(
+        self,
+        sku_key: str,
+        sku_row: dict[str, Any],
+        products: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        sku_tokens = self._sku_keywords(sku_key, str(sku_row.get("title") or ""))
+        brand_anchors = self._sku_brand_anchors(sku_key)
+        configured_pid = str(sku_row.get("product_id") or "").strip()
+        sku_type = str(sku_row.get("product_type") or "").strip().lower()
+        ref_price = float(sku_row.get("reference_price_usd") or sku_row.get("max_cost_usd") or 1.0)
+        scored: list[tuple[float, int, float, str, dict[str, Any]]] = []
+        for prod in products:
+            if not isinstance(prod, dict):
+                continue
+            pid = str(prod.get("productId") or "").strip()
+            if not pid or pid == configured_pid:
+                continue
+            name = str(prod.get("name") or prod.get("title") or "").strip()
+            desc = str(prod.get("description") or "").strip()
+            haystack = f"{name} {desc}".lower()
+            prod_tokens = set(re.findall(r"[a-z0-9]+", haystack))
+            if brand_anchors and not any(
+                t in prod_tokens or (len(t) >= 4 and t in haystack) for t in brand_anchors
+            ):
+                continue
+            overlap = sorted(t for t in sku_tokens if t in prod_tokens or (len(t) >= 4 and t in haystack))
+            kw_ratio = (len(overlap) / max(len(sku_tokens), 1)) if sku_tokens else 0.0
+            prod_type = str(prod.get("productType") or "").strip().lower()
+            type_match = bool(
+                prod_type == sku_type
+                or (is_exclusive_admin_sku(sku_key) and prod_type in {"account", "slot", "upgrade_account"})
+            )
+            prod_price = float((prod.get("price") or {}).get("amount", 0) or 0)
+            price_diff = abs(prod_price - ref_price)
+            price_score = max(0.0, 1.0 - price_diff / max(ref_price, 1.0)) if prod_price > 0 else 0.0
+            avail = (prod.get("availability") or {}).get("available")
+            in_stock = avail != 0
+            score = 0.52 * kw_ratio + (0.20 if type_match else 0.0) + 0.18 * price_score + (0.10 if in_stock else 0.0)
+            if is_exclusive_admin_sku(sku_key) and self._is_disallowed_exclusive_item(prod):
+                score -= 0.50
+            if score < 0.18 or not overlap:
+                continue
+            reasons: list[str] = []
+            if overlap:
+                reasons.append("关键词:" + "/".join(overlap[:3]))
+            if type_match:
+                reasons.append(f"类型:{prod_type or sku_type}")
+            if prod_price > 0:
+                reasons.append(f"价格:${prod_price:.2f}")
+            if in_stock:
+                reasons.append("有货")
+            conf = round(min(max(score, 0.0), 0.99), 2)
+            scored.append((
+                -score,
+                0 if in_stock else 1,
+                price_diff,
+                pid,
+                {
+                    "product_id": pid,
+                    "name": name or pid,
+                    "title": name or pid,
+                    "price_usd": round(prod_price, 2) if prod_price > 0 else None,
+                    "available": avail,
+                    "product_type": prod_type or None,
+                    "confidence": conf,
+                    "score": conf,
+                    "reason": " · ".join(reasons),
+                },
+            ))
+        scored.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        return [item[4] for item in scored[:3]]
+
+    def _build_upstream_catalog_health(
+        self,
+        catalog: Optional[dict[str, Any]],
+        sku_rows: dict[str, dict[str, Any]],
+        *,
+        error: Optional[str] = None,
+    ) -> dict[str, Any]:
+        checked_at = now_iso()
+        products = list((catalog or {}).get("products") or []) if isinstance(catalog, dict) else []
+        products_by_id = {
+            str(prod.get("productId") or "").strip(): prod
+            for prod in products
+            if isinstance(prod, dict) and str(prod.get("productId") or "").strip()
+        }
+        healthy_count = 0
+        out_of_stock_count = 0
+        over_cap_count = 0
+        missing_id_count = 0
+        unavailable_count = 0
+        broken_sku_keys: list[str] = []
+        items: list[dict[str, Any]] = []
+        for sku_key, default_meta in SKUS.items():
+            s = sku_rows.get(sku_key) or {**default_meta, "sku_key": sku_key}
+            pid = str(s.get("product_id") or "").strip()
+            raw_max_cost = s.get("max_cost_usd")
+            max_cost = float(raw_max_cost) if raw_max_cost is not None else float(default_meta["max_cost_usd"])
+            title = str(s.get("title") or default_meta["title"])
+            extra_fields: dict[str, Any] = {}
+            if is_exclusive_admin_sku(sku_key):
+                strategy = self._exclusive_tier_strategy()
+                tier_configs = self._exclusive_tier_config(s)
+                active_tiers = list(EXCLUSIVE_ADMIN_STRATEGY_ORDERS.get(strategy, ("vip", "standard")))
+                inspected_tiers = list(active_tiers)
+                if "vip_pro" not in inspected_tiers and str(tier_configs.get("vip_pro", {}).get("product_id") or "").strip():
+                    inspected_tiers.append("vip_pro")
+                tier_eval_map: dict[str, dict[str, Any]] = {}
+                tier_health_list: list[dict[str, Any]] = []
+                for tier_name in inspected_tiers:
+                    tcfg = tier_configs[tier_name]
+                    t_pid = str(tcfg.get("product_id") or "").strip()
+                    t_cap = float(tcfg["max_cost_usd"])
+                    if error is not None and not products_by_id:
+                        t_health, t_status = "unavailable", "error"
+                        t_price, t_avail, t_name, t_err = None, None, None, error
+                        t_cands: list[dict[str, Any]] = []
+                    else:
+                        t_prod = products_by_id.get(t_pid)
+                        if not t_prod:
+                            t_health, t_status = "missing_id", "missing"
+                            t_price, t_avail, t_name = None, None, None
+                            t_err = f"[{tier_name}] product_id {t_pid} 不在 Canboso 实时目录中"
+                            t_cands = self._rank_catalog_candidates(
+                                sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, products
+                            )
+                        elif self._is_disallowed_exclusive_item(t_prod):
+                            t_price_raw = (t_prod.get("price") or {}).get("amount")
+                            t_price = round(float(t_price_raw), 2) if t_price_raw is not None else None
+                            t_avail = (t_prod.get("availability") or {}).get("available")
+                            t_name = str(t_prod.get("name") or t_prod.get("title") or "").strip() or None
+                            t_health, t_status = "missing_id", "missing"
+                            t_err = f"[{tier_name}] 命中禁用的 2 个月独享商品 ({t_pid})"
+                            t_cands = self._rank_catalog_candidates(
+                                sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, products
+                            )
+                        else:
+                            t_price_raw = (t_prod.get("price") or {}).get("amount")
+                            t_price = round(float(t_price_raw), 2) if t_price_raw is not None else None
+                            t_avail = (t_prod.get("availability") or {}).get("available")
+                            t_name = str(t_prod.get("name") or t_prod.get("title") or "").strip() or None
+                            t_err = None
+                            t_cands = []
+                            if t_avail == 0:
+                                t_health, t_status = "out_of_stock", "out_of_stock"
+                                t_err = f"[{tier_name}] 上游商品当前缺货"
+                                t_cands = self._rank_catalog_candidates(
+                                    sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, products
+                                )
+                            elif t_price is None or t_price <= 0 or self._is_price_limit_exceeded(t_price, t_cap):
+                                t_health, t_status = "over_cap", "price_exceeded"
+                                t_err = (
+                                    f"[{tier_name}] 上游现价 ${t_price:.2f} 超出上限 ${t_cap:.2f}"
+                                    if (t_price is not None and t_cap > 0)
+                                    else f"[{tier_name}] 上游商品价格异常"
+                                )
+                            else:
+                                t_health, t_status = "healthy", "healthy"
+                    t_entry = {
+                        "tier": tier_name,
+                        "product_id": t_pid,
+                        "max_cost_usd": t_cap,
+                        "active_in_strategy": tier_name in active_tiers,
+                        "is_primary": tier_name == active_tiers[0],
+                        "health": t_health,
+                        "status": t_status,
+                        "healthy": t_health == "healthy",
+                        "live_price_usd": t_price,
+                        "live_available": t_avail,
+                        "live_name": t_name,
+                        "error": t_err,
+                        "candidates": t_cands,
+                    }
+                    tier_eval_map[tier_name] = t_entry
+                    tier_health_list.append(t_entry)
+                primary_tier = active_tiers[0]
+                primary_eval = tier_eval_map[primary_tier]
+                pid = primary_eval["product_id"]
+                max_cost = primary_eval["max_cost_usd"]
+                live_price = primary_eval["live_price_usd"]
+                live_available = primary_eval["live_available"]
+                live_name = primary_eval["live_name"]
+                candidates = primary_eval["candidates"]
+                health = primary_eval["health"]
+                status_alias = primary_eval["status"]
+                item_error = primary_eval["error"]
+                if health == "healthy":
+                    healthy_count += 1
+                else:
+                    if health == "unavailable":
+                        unavailable_count += 1
+                    elif health == "missing_id":
+                        missing_id_count += 1
+                    elif health == "out_of_stock":
+                        out_of_stock_count += 1
+                    else:
+                        over_cap_count += 1
+                    broken_sku_keys.append(sku_key)
+                    if error is None or products_by_id:
+                        healthy_fallbacks = [
+                            t for t in active_tiers[1:] if tier_eval_map[t]["health"] == "healthy"
+                        ]
+                        if healthy_fallbacks:
+                            item_error = f"{primary_eval['error']}（降级梯队 {','.join(healthy_fallbacks)} 可用）"
+                        elif len(active_tiers) > 1:
+                            item_error = f"全部激活梯队不可用；主梯队 {primary_tier}: {primary_eval['error']}"
+                extra_fields = {
+                    "tier_strategy": strategy,
+                    "primary_tier": primary_tier,
+                    "tier_health": tier_health_list,
+                }
+            elif error is not None and not products_by_id:
+                health = "unavailable"
+                status_alias = "error"
+                live_price = None
+                live_available = None
+                live_name = None
+                item_error = error
+                candidates = []
+                unavailable_count += 1
+                broken_sku_keys.append(sku_key)
+            else:
+                prod = products_by_id.get(pid)
+                if not prod:
+                    health = "missing_id"
+                    status_alias = "missing"
+                    live_price = None
+                    live_available = None
+                    live_name = None
+                    item_error = f"product_id {pid} 不在 Canboso 实时目录中"
+                    candidates = self._rank_catalog_candidates(sku_key, s, products)
+                    missing_id_count += 1
+                    broken_sku_keys.append(sku_key)
+                else:
+                    live_price_raw = (prod.get("price") or {}).get("amount")
+                    live_price = round(float(live_price_raw), 2) if live_price_raw is not None else None
+                    live_available = (prod.get("availability") or {}).get("available")
+                    live_name = str(prod.get("name") or prod.get("title") or "").strip() or None
+                    item_error = None
+                    candidates = []
+                    if live_available == 0:
+                        health = "out_of_stock"
+                        status_alias = "out_of_stock"
+                        out_of_stock_count += 1
+                        broken_sku_keys.append(sku_key)
+                        candidates = self._rank_catalog_candidates(sku_key, s, products)
+                    elif live_price is None or live_price <= 0 or self._is_price_limit_exceeded(live_price, max_cost):
+                        health = "over_cap"
+                        status_alias = "price_exceeded"
+                        over_cap_count += 1
+                        broken_sku_keys.append(sku_key)
+                    else:
+                        health = "healthy"
+                        status_alias = "healthy"
+                        healthy_count += 1
+            suggested_pid = candidates[0]["product_id"] if candidates else None
+            items.append({
+                "sku_key": sku_key,
+                "title": title,
+                "sku_title": title,
+                "configured_product_id": pid,
+                "canboso_product_id": pid,
+                "max_cost_usd": max_cost,
+                "health": health,
+                "status": status_alias,
+                "healthy": health == "healthy",
+                "live_price_usd": live_price,
+                "current_price_usd": live_price,
+                "live_available": live_available,
+                "available": live_available,
+                "live_name": live_name,
+                "upstream_name": live_name,
+                "error": item_error,
+                "suggested_product_id": suggested_pid,
+                "candidates": candidates,
+                **extra_fields,
+            })
+        total_skus = len(items)
+        broken_count = total_skus - healthy_count
+        catalog_items: list[dict[str, Any]] = []
+        for pid_str, prod in sorted(
+            products_by_id.items(),
+            key=lambda kv: (
+                0 if ((kv[1].get("availability") or {}).get("available") or 0) > 0 else 1,
+                str(kv[1].get("name") or kv[1].get("title") or kv[0]).lower(),
+            ),
+        ):
+            prod_name = str(prod.get("name") or prod.get("title") or "").strip() or pid_str
+            raw_amount = (prod.get("price") or {}).get("amount")
+            try:
+                prod_price = round(float(raw_amount), 2) if raw_amount is not None else None
+            except (TypeError, ValueError):
+                prod_price = None
+            catalog_items.append({
+                "product_id": pid_str,
+                "name": prod_name,
+                "title": prod_name,
+                "price_usd": prod_price,
+                "available": (prod.get("availability") or {}).get("available"),
+                "product_type": str(prod.get("productType") or "").strip() or None,
+            })
+        report = {
+            "ok": error is None and broken_count == 0,
+            "checked_at": checked_at,
+            "total_skus": total_skus,
+            "total": total_skus,
+            "healthy_count": healthy_count,
+            "broken_count": broken_count,
+            "out_of_stock_count": out_of_stock_count,
+            "over_cap_count": over_cap_count,
+            "missing_id_count": missing_id_count,
+            "unavailable_count": unavailable_count,
+            "error": error,
+            "items": items,
+            "catalog_items": catalog_items,
+            "summary": {
+                "total_skus": total_skus,
+                "healthy_skus": healthy_count,
+                "broken_skus": broken_count,
+                "missing_product_ids": missing_id_count,
+                "out_of_stock_skus": out_of_stock_count,
+                "price_exceeded_skus": over_cap_count,
+                "checked_at": checked_at,
+                "broken_sku_keys": broken_sku_keys,
+                "healthy_count": healthy_count,
+                "missing_id_count": missing_id_count,
+                "out_of_stock_count": out_of_stock_count,
+                "over_cap_count": over_cap_count,
+            },
+        }
+        with self._upstream_health_cache_lock:
+            self._upstream_health_cache = (time.monotonic(), report)
+        return report
+
+    def upstream_catalog_health(self, force_refresh: bool = False) -> dict[str, Any]:
+        if not force_refresh:
+            with self._upstream_health_cache_lock:
+                cached = self._upstream_health_cache
+                if cached and (time.monotonic() - cached[0]) < self._upstream_health_cache_ttl_seconds:
+                    return cached[1]
         if force_refresh and hasattr(self.canboso, "invalidate_products_cache"):
             self.canboso.invalidate_products_cache()
-        catalog = self.canboso.list_products()
-        balance = self.canboso.get_balance()
-        balance_usd = float(balance.get("balanceUsd", balance.get("balance", 0)))
-        if math.isfinite(balance_usd) and balance_usd >= self.settings.canboso_low_balance_threshold_usd:
-            self.ledger.clear_notification("low-balance")
-        recovered_codes: list[str] = []
-        if self.settings.low_balance_auto_recovery_enabled:
+        sku_rows = self.ledger.get_all_skus()
+        catalog: Optional[dict[str, Any]] = None
+        error_msg: Optional[str] = None
+        try:
+            catalog = self.canboso.list_products()
+        except Exception as exc:
+            error_msg = str(exc) or type(exc).__name__
+            logger.warning("upstream catalog health check failed error=%s detail=%s", type(exc).__name__, error_msg)
+        return self._build_upstream_catalog_health(catalog, sku_rows, error=error_msg)
+
+    def rebind_sku(
+        self,
+        sku_key: str,
+        product_id: str,
+        max_cost_usd: Optional[float] = None,
+    ) -> tuple[dict[str, Any], Optional[str]]:
+        clean_key = str(sku_key or "").strip()
+        if not clean_key or not self.ledger.get_sku(clean_key):
+            return {}, "UNKNOWN_SKU"
+        clean_pid = str(product_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", clean_pid):
+            return {}, "INVALID_PRODUCT_ID"
+        if max_cost_usd is not None:
             try:
-                recovery = self.recover_low_balance_codes(balance_usd=balance_usd, catalog=catalog)
-                recovered_codes = list(recovery.get("recovered_codes") or [])
-            except Exception as exc:
-                logger.warning("overview low-balance recovery failed error=%s", type(exc).__name__)
-        skus = []
-        for key in SKUS:
-            skus.append(self.sku_status(key, catalog))
-        counts = {
-            status: self._count("status=?", (status,))
-            for status in ("unused", "waiting_fulfillment", "delivered_pending_warranty", "needs_manual_review", "revoked")
+                cap_val = float(max_cost_usd)
+            except (TypeError, ValueError):
+                return {}, "INVALID_MAX_COST"
+            if not math.isfinite(cap_val) or cap_val < 0 or cap_val > 500.0:
+                return {}, "INVALID_MAX_COST"
+        else:
+            cap_val = None
+        res = self.ledger.rebind_sku(clean_key, clean_pid, max_cost_usd=cap_val)
+        if not res:
+            return {}, "UNKNOWN_SKU"
+        if is_exclusive_admin_sku(clean_key):
+            runtime_sync: dict[str, Optional[str]] = {
+                "exclusive_admin_standard_product_id": clean_pid,
+            }
+            if cap_val is not None:
+                runtime_sync["exclusive_admin_standard_max_cost_usd"] = f"{cap_val:.2f}"
+            self.ledger.set_runtime_settings(runtime_sync)
+        with self._upstream_health_cache_lock:
+            self._upstream_health_cache = None
+        if hasattr(self.canboso, "invalidate_products_cache"):
+            self.canboso.invalidate_products_cache()
+        updated_sku = self.ledger.get_sku(clean_key)
+        return {
+            "ok": True,
+            "sku_key": clean_key,
+            "old_product_id": res["old_product_id"],
+            "new_product_id": res["new_product_id"],
+            "product_id": res["new_product_id"],
+            "canboso_product_id": res["new_product_id"],
+            "max_cost_usd": res["max_cost_usd"],
+            "sku": updated_sku,
+        }, None
+
+    @staticmethod
+    def build_quick_filter_clause(quick_filter: Optional[str]) -> tuple[Optional[str], tuple[Any, ...], Optional[str]]:
+        key = str(quick_filter or "").strip().lower()
+        if not key:
+            return None, (), None
+        now_local = datetime.now(timezone.utc).astimezone()
+        if key == "overdue_24h":
+            cutoff = (now_local - timedelta(hours=24)).isoformat()
+            return "status='waiting_fulfillment' AND submitted_at IS NOT NULL AND julianday(submitted_at) < julianday(?)", (cutoff,), None
+        if key == "dot_timeout":
+            return (
+                "status IN ('waiting_fulfillment', 'needs_manual_review') "
+                "AND dot_fulfillment_json IS NOT NULL AND json_valid(dot_fulfillment_json)=1 "
+                "AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email' "
+                "AND (json_extract(dot_fulfillment_json, '$.timeout_alerted_at') IS NOT NULL "
+                "OR lower(COALESCE(last_error_code, '')) LIKE '%timeout%')",
+                (),
+                None,
+            )
+        if key == "buyer_action":
+            return (
+                "status IN ('waiting_fulfillment', 'needs_manual_review') "
+                "AND dot_fulfillment_json IS NOT NULL AND json_valid(dot_fulfillment_json)=1 "
+                "AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email' "
+                "AND json_extract(dot_fulfillment_json, '$.stage') IN ('action_required', 'buyer_action_required')",
+                (),
+                None,
+            )
+        if key == "stuck_purchasing":
+            cutoff = (now_local - timedelta(seconds=300)).isoformat()
+            return "status='purchasing' AND updated_at IS NOT NULL AND julianday(updated_at) < julianday(?)", (cutoff,), None
+        if key == "needs_review":
+            return "status='needs_manual_review'", (), None
+        if key == "exclusive_vip":
+            return (
+                "sku_key='ultra_exclusive_admin' "
+                "AND request_payload_json IS NOT NULL AND json_valid(request_payload_json)=1 "
+                "AND json_extract(request_payload_json, '$.selected_tier') IN ('vip', 'vip_pro')",
+                (),
+                None,
+            )
+        return None, (), "INVALID_QUICK_FILTER"
+
+    def admin_batch_code_action(
+        self,
+        codes: list[str],
+        action: str,
+        *,
+        tier_override: Optional[str] = None,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        clean_action = str(action or "").strip().lower()
+        deduped_codes: list[str] = []
+        seen: set[str] = set()
+        for raw_code in codes:
+            norm = normalize_public_code(str(raw_code or ""))
+            if norm and norm not in seen:
+                seen.add(norm)
+                deduped_codes.append(norm)
+        results: list[dict[str, Any]] = []
+        succeeded = 0
+        failed = 0
+
+        def _fail(item_code: str, item_status: Optional[str], err_code: str, err_msg: Optional[str] = None) -> None:
+            nonlocal failed
+            failed += 1
+            msg = str(err_msg or err_code)
+            entry: dict[str, Any] = {
+                "code": item_code,
+                "ok": False,
+                "error_code": err_code,
+                "message": msg,
+                "error": msg,
+            }
+            if item_status is not None:
+                entry["status"] = item_status
+            results.append(entry)
+
+        for code in deduped_codes:
+            row = self.ledger.get_code(code)
+            if not row:
+                _fail(code, None, "CODE_NOT_FOUND", "兑换码不存在")
+                continue
+            if clean_action == "retry":
+                detail, err = self.replay(code, note=reason, tier_override=tier_override)
+                if err:
+                    err_msg = (
+                        str(detail.get("last_error_message") or err)
+                        if detail and detail.get("last_error_code") == err
+                        else err
+                    )
+                    _fail(code, detail.get("status") if detail else row["status"], err, err_msg)
+                else:
+                    succeeded += 1
+                    results.append({"code": code, "ok": True, "status": detail.get("status")})
+            elif clean_action == "switch_to_canboso":
+                detail, err = self.replay(
+                    code,
+                    note=reason or "batch_switch_to_canboso",
+                    force_provider="canboso",
+                    tier_override=tier_override,
+                )
+                if err:
+                    err_msg = (
+                        str(detail.get("last_error_message") or err)
+                        if detail and detail.get("last_error_code") == err
+                        else err
+                    )
+                    _fail(code, detail.get("status") if detail else row["status"], err, err_msg)
+                else:
+                    succeeded += 1
+                    results.append({"code": code, "ok": True, "status": detail.get("status")})
+            elif clean_action == "recheck":
+                if row["status"] not in {"purchasing", "waiting_fulfillment"}:
+                    _fail(code, row["status"], "RECHECK_NOT_APPLICABLE", f"当前状态 {row['status']} 不支持复查")
+                    continue
+                try:
+                    if row["status"] == "purchasing":
+                        self.recover_stuck_purchasing()
+                        refreshed = self.ledger.get_code(code) or row
+                        if refreshed["status"] == "needs_manual_review":
+                            err_code = str(refreshed.get("last_error_code") or "PURCHASING_STUCK_RECOVERY")
+                            err_msg = str(refreshed.get("last_error_message") or err_code)
+                            _fail(code, refreshed["status"], err_code, err_msg)
+                            continue
+                        if refreshed["status"] == "purchasing":
+                            succeeded += 1
+                            results.append({"code": code, "ok": True, "status": refreshed["status"]})
+                            continue
+                        row = refreshed
+                    if row["status"] == "waiting_fulfillment":
+                        self.poll(code, allow_manual_review=False)
+                    refreshed = self.ledger.get_code(code) or row
+                    if refreshed["status"] == "needs_manual_review" or bool(refreshed.get("last_error_code")):
+                        err_code = str(refreshed.get("last_error_code") or "UPSTREAM_ERROR")
+                        err_msg = str(refreshed.get("last_error_message") or err_code)
+                        _fail(code, refreshed["status"], err_code, err_msg)
+                    else:
+                        succeeded += 1
+                        results.append({"code": code, "ok": True, "status": refreshed["status"]})
+                except Exception as exc:
+                    _fail(code, row["status"], "UPSTREAM_ERROR", str(exc) or type(exc).__name__)
+            elif clean_action == "revoke":
+                outcome = self.ledger.revoke_code(
+                    code,
+                    reason or "admin_batch_revoke",
+                    force=False,
+                    cancelled_statuses=CANBOSO_CANCELLED_STATUSES,
+                )
+                if outcome == "OK":
+                    self.ledger.mark_agiso_delivery_revoked(code)
+                    refreshed = self.ledger.get_code(code) or row
+                    succeeded += 1
+                    results.append({"code": code, "ok": True, "status": refreshed["status"]})
+                else:
+                    _fail(code, row["status"], outcome, outcome)
+            else:
+                _fail(code, row["status"], "INVALID_BATCH_ACTION", "不支持的批量动作")
+        return {
+            "ok": failed == 0,
+            "action": clean_action,
+            "total": len(deduped_codes),
+            "succeeded": succeeded,
+            "failed": failed,
+            "results": results,
         }
-        counts.update({
-            "completed": self._count(COMPLETED_ADMIN_SQL),
-            "pending_warranty_ack": self._count(PENDING_WARRANTY_ACK_SQL),
-            "manual_attention": self._count(MANUAL_ATTENTION_SQL),
-            "in_stock": self._count(IN_STOCK_SQL),
-            "dispatched_unused": self._count(DISPATCHED_UNUSED_SQL),
-            "total": self._count(),
-            "overdue_24h": self._count("status='waiting_fulfillment' AND submitted_at < ?", ((datetime.now(timezone.utc).astimezone() - timedelta(hours=24)).isoformat(),)),
-        })
-        if balance_usd < self.settings.canboso_low_balance_threshold_usd and self.ledger.claim_notification("low-balance"):
-            self._safe_send("Canboso 低余额报警", f"Canboso 余额低于配置阈值，请及时处理。当前余额为 ${balance_usd:.2f}。")
+
+    def _format_poller_health(self, raw_poller_health: Optional[dict[str, Any]]) -> dict[str, Any]:
+        interval = int(getattr(self.settings, "poll_interval_seconds", 120) or 120)
+        if not isinstance(raw_poller_health, dict):
+            return {
+                "alive": False,
+                "healthy": False,
+                "status": "unknown",
+                "last_tick_at": None,
+                "last_fast_tick_at": None,
+                "last_heartbeat_at": None,
+                "last_run_at": None,
+                "last_error": None,
+                "consecutive_errors": 0,
+                "interval_seconds": interval,
+                "stale_seconds": None,
+            }
+        alive = bool(raw_poller_health.get("alive"))
+        last_tick = raw_poller_health.get("last_tick_at")
+        last_fast = raw_poller_health.get("last_fast_tick_at")
+        heartbeat = last_fast or last_tick or raw_poller_health.get("last_heartbeat_at")
+        stale_seconds: Optional[float] = None
+        if heartbeat:
+            hb_dt = self._parse_iso_dt(str(heartbeat))
+            if hb_dt is not None:
+                stale_seconds = round(max(0.0, (datetime.now(timezone.utc) - hb_dt).total_seconds()), 1)
+        consecutive_errors = int(raw_poller_health.get("consecutive_errors") or 0)
+        healthy = bool(alive and consecutive_errors < 5 and (stale_seconds is None or stale_seconds < max(interval * 3, 300)))
+        status_label = "healthy" if healthy else ("degraded" if alive else "stopped")
+        return {
+            "alive": alive,
+            "healthy": healthy,
+            "status": status_label,
+            "last_tick_at": last_tick,
+            "last_fast_tick_at": last_fast,
+            "last_heartbeat_at": heartbeat,
+            "last_run_at": last_tick or last_fast,
+            "last_error": raw_poller_health.get("last_error"),
+            "consecutive_errors": consecutive_errors,
+            "interval_seconds": int(raw_poller_health.get("interval_seconds") or interval),
+            "stale_seconds": stale_seconds,
+        }
+
+    def overview(
+        self,
+        force_refresh: bool = False,
+        poller_health: Optional[dict[str, Any]] = None,
+        trigger_recovery: bool = False,
+    ) -> dict[str, Any]:
+        if force_refresh:
+            if hasattr(self.canboso, "invalidate_products_cache"):
+                self.canboso.invalidate_products_cache()
+            with self._upstream_health_cache_lock:
+                self._upstream_health_cache = None
+        catalog: dict[str, Any] = {"products": []}
+        balance_usd: Optional[float] = None
+        canboso_degraded = False
+        canboso_error: Optional[str] = None
+        try:
+            catalog = self.canboso.list_products()
+            balance = self.canboso.get_balance()
+            balance_usd = float(balance.get("balanceUsd", balance.get("balance", 0)))
+        except Exception as exc:
+            canboso_degraded = True
+            canboso_error = str(exc) or type(exc).__name__
+            logger.warning("overview canboso degraded error=%s detail=%s", type(exc).__name__, canboso_error)
+            cached_map = self.get_cached_upstream_catalog(allow_stale=True)
+            if cached_map:
+                catalog = {"products": list(cached_map.values())}
+
+        recovered_codes: list[str] = []
+        if not canboso_degraded and balance_usd is not None:
+            if math.isfinite(balance_usd) and balance_usd >= self.settings.canboso_low_balance_threshold_usd:
+                self.ledger.clear_notification("low-balance")
+            elif balance_usd < self.settings.canboso_low_balance_threshold_usd and self.ledger.claim_notification("low-balance"):
+                self._safe_send("Canboso 低余额报警", f"Canboso 余额低于配置阈值，请及时处理。当前余额为 ${balance_usd:.2f}。")
+            if trigger_recovery and self.settings.low_balance_auto_recovery_enabled:
+                try:
+                    recovery_result = self.recover_low_balance_codes(balance_usd=balance_usd, catalog=catalog)
+                    recovered_codes = list(recovery_result.get("recovered_codes") or [])
+                except Exception as exc:
+                    logger.warning("explicit overview low-balance recovery failed error=%s", type(exc).__name__)
+
+        now_utc = datetime.now(timezone.utc)
+        now_local = now_utc.astimezone()
+        cutoff_24h_dt = now_utc - timedelta(hours=24)
+        cutoff_7d_dt = now_utc - timedelta(days=7)
+        cutoff_30d_dt = now_utc - timedelta(days=30)
+        cutoff_24h_iso = (now_local - timedelta(hours=24)).isoformat()
+        cutoff_7d_iso = (now_local - timedelta(days=7)).isoformat()
+        cutoff_30d_iso = (now_local - timedelta(days=30)).isoformat()
+        cutoff_stuck_iso = (now_local - timedelta(seconds=300)).isoformat()
+        shanghai_day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+        fx_rate_rmb = 7.25
+
+        with closing(self.ledger.connect()) as c:
+            sku_rows = {r["sku_key"]: dict(r) for r in c.execute("SELECT * FROM sku_settings").fetchall()}
+            agg = c.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN status='unused' THEN 1 ELSE 0 END), 0) AS unused,
+                    COALESCE(SUM(CASE WHEN status='waiting_fulfillment' THEN 1 ELSE 0 END), 0) AS waiting_fulfillment,
+                    COALESCE(SUM(CASE WHEN status='delivered_pending_warranty' THEN 1 ELSE 0 END), 0) AS delivered_pending_warranty,
+                    COALESCE(SUM(CASE WHEN status='needs_manual_review' THEN 1 ELSE 0 END), 0) AS needs_manual_review,
+                    COALESCE(SUM(CASE WHEN status='revoked' THEN 1 ELSE 0 END), 0) AS revoked,
+                    COALESCE(SUM(CASE WHEN {COMPLETED_ADMIN_SQL} THEN 1 ELSE 0 END), 0) AS completed,
+                    COALESCE(SUM(CASE WHEN {PENDING_WARRANTY_ACK_SQL} THEN 1 ELSE 0 END), 0) AS pending_warranty_ack,
+                    COALESCE(SUM(CASE WHEN {MANUAL_ATTENTION_SQL} THEN 1 ELSE 0 END), 0) AS manual_attention,
+                    COALESCE(SUM(CASE WHEN {IN_STOCK_SQL} THEN 1 ELSE 0 END), 0) AS in_stock,
+                    COALESCE(SUM(CASE WHEN {DISPATCHED_UNUSED_SQL} THEN 1 ELSE 0 END), 0) AS dispatched_unused,
+                    COALESCE(SUM(CASE WHEN status='waiting_fulfillment' AND submitted_at IS NOT NULL AND julianday(submitted_at) < julianday(?) THEN 1 ELSE 0 END), 0) AS overdue_24h,
+                    COALESCE(SUM(CASE WHEN status='purchasing' AND updated_at IS NOT NULL AND julianday(updated_at) < julianday(?) THEN 1 ELSE 0 END), 0) AS stuck_purchasing,
+                    COALESCE(SUM(CASE WHEN status IN ('waiting_fulfillment', 'needs_manual_review')
+                        AND dot_fulfillment_json IS NOT NULL AND json_valid(dot_fulfillment_json)=1
+                        AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email'
+                        AND (json_extract(dot_fulfillment_json, '$.timeout_alerted_at') IS NOT NULL
+                             OR lower(COALESCE(last_error_code, '')) LIKE '%timeout%')
+                        THEN 1 ELSE 0 END), 0) AS dot_timeout,
+                    COALESCE(SUM(CASE WHEN status IN ('waiting_fulfillment', 'needs_manual_review')
+                        AND dot_fulfillment_json IS NOT NULL AND json_valid(dot_fulfillment_json)=1
+                        AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email'
+                        AND json_extract(dot_fulfillment_json, '$.stage') IN ('action_required', 'buyer_action_required')
+                        THEN 1 ELSE 0 END), 0) AS buyer_action
+                FROM codes
+                """,
+                (cutoff_24h_iso, cutoff_stuck_iso),
+            ).fetchone()
+            sku_channel_rows = c.execute(
+                """
+                SELECT sku_key, channel,
+                       COUNT(*) AS unused_cnt,
+                       COALESCE(SUM(CASE WHEN COALESCE(TRIM(external_order_id), '') = '' THEN 1 ELSE 0 END), 0) AS in_stock_cnt,
+                       COALESCE(SUM(CASE WHEN COALESCE(TRIM(external_order_id), '') <> '' THEN 1 ELSE 0 END), 0) AS dispatched_cnt
+                FROM codes
+                WHERE status='unused'
+                GROUP BY sku_key, channel
+                """
+            ).fetchall()
+            completed_rows = c.execute(
+                """
+                SELECT sku_key, channel, cost_usd, submitted_at, created_at, completed_at
+                FROM codes
+                WHERE status='completed' AND completed_at IS NOT NULL AND julianday(completed_at) >= julianday(?)
+                """,
+                (cutoff_30d_iso,),
+            ).fetchall()
+            outcome_24h_row = c.execute(
+                """
+                SELECT COUNT(*) AS total_24h,
+                       COALESCE(SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END), 0) AS ok_24h
+                FROM codes
+                WHERE status IN ('completed', 'needs_manual_review') AND updated_at IS NOT NULL AND julianday(updated_at) >= julianday(?)
+                """,
+                (cutoff_24h_iso,),
+            ).fetchone()
+            waiting_rows = c.execute(
+                "SELECT submitted_at, created_at FROM codes WHERE status='waiting_fulfillment'"
+            ).fetchall()
+            error_top_rows = c.execute(
+                """
+                SELECT last_error_code, COUNT(*) AS cnt, MAX(updated_at) AS latest_at,
+                       MAX(COALESCE(last_error_message, '')) AS sample_message
+                FROM codes
+                WHERE COALESCE(TRIM(last_error_code), '') <> '' AND updated_at IS NOT NULL AND julianday(updated_at) >= julianday(?)
+                GROUP BY last_error_code
+                ORDER BY cnt DESC, latest_at DESC
+                LIMIT 6
+                """,
+                (cutoff_7d_iso,),
+            ).fetchall()
+            urgent_rows = c.execute(
+                """
+                SELECT code, sku_key, channel, status, buyer_email, buyer_email_masked,
+                       upstream_order_code, dot_fulfillment_json, last_error_code, last_error_message,
+                       submitted_at, created_at, updated_at
+                FROM codes
+                WHERE status IN ('needs_manual_review', 'purchasing')
+                   OR (status='waiting_fulfillment' AND (
+                       (submitted_at IS NOT NULL AND julianday(submitted_at) < julianday(?))
+                       OR (dot_fulfillment_json IS NOT NULL AND json_valid(dot_fulfillment_json)=1
+                           AND json_extract(dot_fulfillment_json, '$.provider') = 'dot_email' AND (
+                           json_extract(dot_fulfillment_json, '$.stage') IN ('action_required', 'buyer_action_required')
+                           OR json_extract(dot_fulfillment_json, '$.timeout_alerted_at') IS NOT NULL
+                       ))
+                   ))
+                ORDER BY
+                    CASE
+                        WHEN status='purchasing' AND updated_at IS NOT NULL AND julianday(updated_at) < julianday(?) THEN 0
+                        WHEN status='needs_manual_review' THEN 1
+                        WHEN status='waiting_fulfillment' AND submitted_at IS NOT NULL AND julianday(submitted_at) < julianday(?) THEN 2
+                        ELSE 3
+                    END ASC,
+                    COALESCE(submitted_at, created_at) ASC
+                LIMIT 8
+                """,
+                (cutoff_24h_iso, cutoff_stuck_iso, cutoff_24h_iso),
+            ).fetchall()
+            today_row = c.execute(
+                """
+                WITH purchases AS (
+                    SELECT c.upstream_order_code, MAX(c.cost_usd) AS gross_usd,
+                           MAX(CASE WHEN lower(c.upstream_status) IN ('cancelled', 'canceled', 'refunded') THEN 1 ELSE 0 END) AS cancelled,
+                           MIN(julianday(a.created_at)) AS accepted_at
+                    FROM audit_events a JOIN codes c ON c.code=a.code
+                    WHERE a.reason IN (
+                        'shared_order_accepted', 'exclusive_order_accepted', 'exclusive_delivered',
+                        'exclusive_fulfillment_completed', 'exclusive_auto_warranty_submitted', 'canboso_purchase_cancelled'
+                    )
+                      AND COALESCE(c.upstream_order_code, '') <> '' AND c.cost_usd IS NOT NULL
+                    GROUP BY c.upstream_order_code
+                )
+                SELECT COUNT(*) AS order_count, ROUND(COALESCE(SUM(gross_usd), 0), 2) AS gross_usd,
+                       COALESCE(SUM(cancelled), 0) AS cancelled_count,
+                       ROUND(COALESCE(SUM(cancelled * gross_usd), 0), 2) AS cancelled_gross_usd
+                FROM purchases WHERE date(accepted_at, '+8 hours')=?
+                """,
+                (shanghai_day,),
+            ).fetchone()
+
+        sku_counts_map: dict[str, dict[str, tuple[int, int, int]]] = {}
+        for row in sku_channel_rows:
+            sku_counts_map.setdefault(row["sku_key"], {})[row["channel"]] = (
+                int(row["unused_cnt"] or 0),
+                int(row["in_stock_cnt"] or 0),
+                int(row["dispatched_cnt"] or 0),
+            )
+        products_by_id = {
+            str(prod.get("productId") or "").strip(): prod
+            for prod in (catalog.get("products") or [])
+            if isinstance(prod, dict) and str(prod.get("productId") or "").strip()
+        }
+        skus: list[dict[str, Any]] = []
+        for key, default_meta in SKUS.items():
+            s = sku_rows.get(key) or {**default_meta, "sku_key": key}
+            p = products_by_id.get(str(s.get("product_id") or "").strip(), {})
+            price = float((p.get("price") or {}).get("amount", 0)) if p else None
+            available = (p.get("availability") or {}).get("available") if p else None
+            ch = sku_counts_map.get(key, {})
+            tb = ch.get("taobao", (0, 0, 0))
+            c16 = ch.get("16688", (0, 0, 0))
+            ld = ch.get("ldxp", (0, 0, 0))
+            ag = ch.get("agent", (0, 0, 0))
+            skus.append({
+                "sku_key": key,
+                "title": s["title"],
+                "product_type": s["product_type"],
+                "canboso_product_id": s["product_id"],
+                "goods_no": s.get("goods_no"),
+                "current_price_usd": price,
+                "max_cost_usd": s["max_cost_usd"],
+                "available": available,
+                "is_available": available != 0,
+                "price_exceeded": price is not None and self._is_price_limit_exceeded(price, s["max_cost_usd"]),
+                "unused_codes_taobao": tb[0],
+                "unused_codes_16688": c16[0],
+                "unused_codes_ldxp": ld[0],
+                "unused_codes_agent": ag[0],
+                "in_stock_codes_taobao": tb[1],
+                "dispatched_unused_codes_taobao": tb[2],
+                "in_stock_codes_16688": c16[1],
+                "dispatched_unused_codes_16688": c16[2],
+                "in_stock_codes_ldxp": ld[1],
+                "dispatched_unused_codes_ldxp": ld[2],
+                "in_stock_codes_agent": ag[1],
+                "dispatched_unused_codes_agent": ag[2],
+            })
+
+        counts = {
+            "unused": int(agg["unused"] or 0),
+            "waiting_fulfillment": int(agg["waiting_fulfillment"] or 0),
+            "delivered_pending_warranty": int(agg["delivered_pending_warranty"] or 0),
+            "needs_manual_review": int(agg["needs_manual_review"] or 0),
+            "revoked": int(agg["revoked"] or 0),
+            "completed": int(agg["completed"] or 0),
+            "pending_warranty_ack": int(agg["pending_warranty_ack"] or 0),
+            "manual_attention": int(agg["manual_attention"] or 0),
+            "in_stock": int(agg["in_stock"] or 0),
+            "dispatched_unused": int(agg["dispatched_unused"] or 0),
+            "total": int(agg["total"] or 0),
+            "overdue_24h": int(agg["overdue_24h"] or 0),
+        }
+
+        completed_24h = 0
+        spend_usd_24h = 0.0
+        completed_7d = 0
+        spend_usd_7d = 0.0
+        completed_30d = 0
+        spend_usd_30d = 0.0
+        durations_24h: list[float] = []
+        durations_7d: list[float] = []
+        durations_by_sku: dict[str, list[float]] = {}
+        by_channel_7d: dict[str, dict[str, Any]] = {}
+        for crow in completed_rows:
+            comp_dt = self._parse_iso_dt(crow["completed_at"])
+            if comp_dt is None:
+                continue
+            ref_dt = self._parse_iso_dt(crow["submitted_at"]) or self._parse_iso_dt(crow["created_at"])
+            dur_min = max(0.0, (comp_dt - ref_dt).total_seconds() / 60.0) if ref_dt is not None else None
+            cost = float(crow["cost_usd"] or 0.0)
+            if comp_dt >= cutoff_30d_dt:
+                completed_30d += 1
+                spend_usd_30d += cost
+            if comp_dt >= cutoff_7d_dt:
+                completed_7d += 1
+                spend_usd_7d += cost
+                if dur_min is not None:
+                    durations_7d.append(dur_min)
+                    durations_by_sku.setdefault(crow["sku_key"], []).append(dur_min)
+                ch_key = str(crow["channel"] or "unknown")
+                ch_entry = by_channel_7d.setdefault(ch_key, {"completed": 0, "spend_usd": 0.0, "spend_rmb": 0.0})
+                ch_entry["completed"] += 1
+                ch_entry["spend_usd"] += cost
+            if comp_dt >= cutoff_24h_dt:
+                completed_24h += 1
+                spend_usd_24h += cost
+                if dur_min is not None:
+                    durations_24h.append(dur_min)
+
+        for ch_entry in by_channel_7d.values():
+            ch_entry["spend_usd"] = round(ch_entry["spend_usd"], 2)
+            ch_entry["spend_rmb"] = round(ch_entry["spend_usd"] * fx_rate_rmb, 2)
+
+        aging_buckets = {"under_30m": 0, "m30_to_2h": 0, "h2_to_24h": 0, "over_24h": 0}
+        for wrow in waiting_rows:
+            ref_dt = self._parse_iso_dt(wrow["submitted_at"]) or self._parse_iso_dt(wrow["created_at"])
+            age_min = max(0.0, (now_utc - ref_dt).total_seconds() / 60.0) if ref_dt is not None else 0.0
+            if age_min < 30.0:
+                aging_buckets["under_30m"] += 1
+            elif age_min < 120.0:
+                aging_buckets["m30_to_2h"] += 1
+            elif age_min < 1440.0:
+                aging_buckets["h2_to_24h"] += 1
+            else:
+                aging_buckets["over_24h"] += 1
+
+        sla_by_sku = {
+            sk: {
+                "completed_7d": len(vals),
+                "median_minutes_7d": self._percentile(vals, 0.50),
+                "p95_minutes_7d": self._percentile(vals, 0.95),
+            }
+            for sk, vals in sorted(durations_by_sku.items())
+        }
+        total_24h_outcomes = int(outcome_24h_row["total_24h"] or 0) if outcome_24h_row else 0
+        ok_24h_outcomes = int(outcome_24h_row["ok_24h"] or 0) if outcome_24h_row else 0
+        success_rate_24h = round((ok_24h_outcomes / total_24h_outcomes) * 100.0, 1) if total_24h_outcomes > 0 else None
+        avg_24h = round(sum(durations_24h) / len(durations_24h), 1) if durations_24h else None
+        p95_24h = self._percentile(durations_24h, 0.95)
+        sla_metrics = {
+            "median_minutes_7d": self._percentile(durations_7d, 0.50),
+            "p95_minutes_7d": self._percentile(durations_7d, 0.95),
+            "overdue_24h_count": counts["overdue_24h"],
+            "aging_buckets": aging_buckets,
+            "by_sku": sla_by_sku,
+            "avg_fulfill_minutes_24h": avg_24h,
+            "p95_fulfill_minutes_24h": p95_24h,
+            "completed_24h": completed_24h,
+            "completed_7d": completed_7d,
+            "dot_timeout_count": int(agg["dot_timeout"] or 0),
+            "stuck_purchasing_count": int(agg["stuck_purchasing"] or 0),
+            "buyer_action_count": int(agg["buyer_action"] or 0),
+            "needs_review_count": counts["needs_manual_review"],
+            "success_rate_24h": success_rate_24h,
+        }
+
+        spend_usd_24h = round(spend_usd_24h, 2)
+        spend_usd_7d = round(spend_usd_7d, 2)
+        spend_usd_30d = round(spend_usd_30d, 2)
+        spend_rmb_24h = round(spend_usd_24h * fx_rate_rmb, 2)
+        spend_rmb_7d = round(spend_usd_7d * fx_rate_rmb, 2)
+        spend_rmb_30d = round(spend_usd_30d * fx_rate_rmb, 2)
+        avg_daily_usd_7d = round(spend_usd_7d / 7.0, 2)
+        runway_days = (
+            round(balance_usd / avg_daily_usd_7d, 1)
+            if (balance_usd is not None and avg_daily_usd_7d > 0)
+            else None
+        )
+        finance_summary = {
+            "fx_rate_rmb": fx_rate_rmb,
+            "fx_rate": fx_rate_rmb,
+            "completed_24h": completed_24h,
+            "orders_24h": completed_24h,
+            "spend_usd_24h": spend_usd_24h,
+            "spend_24h_usd": spend_usd_24h,
+            "spend_rmb_24h": spend_rmb_24h,
+            "spend_24h_rmb": spend_rmb_24h,
+            "completed_7d": completed_7d,
+            "orders_7d": completed_7d,
+            "spend_usd_7d": spend_usd_7d,
+            "spend_7d_usd": spend_usd_7d,
+            "spend_rmb_7d": spend_rmb_7d,
+            "spend_7d_rmb": spend_rmb_7d,
+            "completed_30d": completed_30d,
+            "spend_usd_30d": spend_usd_30d,
+            "spend_rmb_30d": spend_rmb_30d,
+            "avg_daily_usd_7d": avg_daily_usd_7d,
+            "avg_daily_spend_usd": avg_daily_usd_7d,
+            "runway_days": runway_days,
+            "estimated_runway_days": runway_days,
+            "by_channel_7d": by_channel_7d,
+        }
+
+        error_top = [
+            {
+                "error_code": str(erow["last_error_code"]),
+                "count": int(erow["cnt"] or 0),
+                "latest_at": erow["latest_at"],
+                "sample_message": str(erow["sample_message"] or "")[:200],
+            }
+            for erow in error_top_rows
+        ]
+
+        urgent_orders: list[dict[str, Any]] = []
+        for urow in urgent_rows:
+            dot_state = parse_dot_state(urow["dot_fulfillment_json"])
+            is_dot_order = dot_state.get("provider") == "dot_email"
+            provider = "dot_email" if is_dot_order else "canboso"
+            dot_stage = dot_state.get("stage") if is_dot_order else None
+            ref_dt = self._parse_iso_dt(urow["submitted_at"]) or self._parse_iso_dt(urow["created_at"])
+            elapsed_min = round(max(0.0, (now_utc - ref_dt).total_seconds() / 60.0), 1) if ref_dt is not None else 0.0
+            is_overdue = bool(urow["status"] == "waiting_fulfillment" and elapsed_min >= 1440.0)
+            if urow["status"] == "purchasing":
+                urgent_reason = "stuck_purchasing"
+            elif is_dot_order and dot_stage in ("action_required", "buyer_action_required"):
+                urgent_reason = "buyer_action_required"
+            elif is_dot_order and dot_state.get("timeout_alerted_at"):
+                urgent_reason = "dot_timeout"
+            elif is_overdue:
+                urgent_reason = "overdue_24h"
+            else:
+                urgent_reason = str(urow["last_error_code"] or urow["status"])
+            sku_meta = sku_rows.get(urow["sku_key"]) or SKUS.get(urow["sku_key"]) or {}
+            urgent_orders.append({
+                "code": urow["code"],
+                "sku_key": urow["sku_key"],
+                "sku_title": str(sku_meta.get("title") or urow["sku_key"]),
+                "channel": urow["channel"],
+                "status": urow["status"],
+                "buyer_email_masked": mask_email(urow["buyer_email"] or urow["buyer_email_masked"]),
+                "fulfillment_provider": provider,
+                "dot_stage": dot_stage,
+                "upstream_order_code": urow["upstream_order_code"],
+                "dot_ordered_seen": bool(dot_state.get("ordered_seen")) if is_dot_order else False,
+                "last_error_code": urow["last_error_code"],
+                "last_error_message": urow["last_error_message"],
+                "elapsed_minutes": elapsed_min,
+                "is_overdue_24h": is_overdue,
+                "urgent_reason": urgent_reason,
+                "submitted_at": urow["submitted_at"],
+                "updated_at": urow["updated_at"],
+            })
+
+        today_purchases = {
+            "order_count": int(today_row["order_count"] or 0) if today_row else 0,
+            "gross_usd": float(today_row["gross_usd"] or 0.0) if today_row else 0.0,
+            "cancelled_count": int(today_row["cancelled_count"] or 0) if today_row else 0,
+            "cancelled_gross_usd": float(today_row["cancelled_gross_usd"] or 0.0) if today_row else 0.0,
+        }
+        catalog_health_report = self._build_upstream_catalog_health(
+            catalog if not canboso_degraded else None,
+            sku_rows,
+            error=canboso_error,
+        )
+        formatted_poller = self._format_poller_health(poller_health)
         return {
             "execution_mode": self.settings.execution_mode,
             "public_base_url": self.settings.public_base_url,
+            "canboso_degraded": canboso_degraded,
+            "canboso_error": canboso_error,
             "canboso": {
                 "balance_usd": balance_usd,
                 "low_balance_threshold_usd": self.settings.canboso_low_balance_threshold_usd,
-                "is_low_balance": balance_usd < self.settings.canboso_low_balance_threshold_usd,
+                "is_low_balance": (
+                    balance_usd < self.settings.canboso_low_balance_threshold_usd
+                    if balance_usd is not None
+                    else False
+                ),
+                "degraded": canboso_degraded,
                 "checked_at": now_iso(),
-                "error": None,
-                "today_purchases": self.ledger.canboso_purchase_totals(datetime.now(timezone(timedelta(hours=8))).date().isoformat()),
+                "error": canboso_error,
+                "today_purchases": today_purchases,
             },
             "telegram_warranty": {
                 "enabled": bool(self.settings.tg_warranty_enabled),
@@ -5371,6 +6924,12 @@ class Service:
             },
             "skus": skus,
             "counts": counts,
+            "sla_metrics": sla_metrics,
+            "finance_summary": finance_summary,
+            "error_top": error_top,
+            "urgent_orders": urgent_orders,
+            "poller_health": formatted_poller,
+            "upstream_health_summary": catalog_health_report["summary"],
         }
 
     def sku_status(self, sku_key: str, catalog: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -5451,23 +7010,59 @@ class Service:
         sku_row = (sku_map or {}).get(sku_key) or self.ledger.get_sku(sku_key) or SKUS.get(sku_key) or {}
         product_id = str(sku_row.get("product_id") or "")
         catalog = cached_catalog if cached_catalog is not None else self.get_cached_upstream_catalog()
+        raw_max_cost = sku_row.get("max_cost_usd")
         product = catalog.get(product_id) if product_id else None
         available: Optional[int] = None
+        if is_exclusive_admin_sku(sku_key):
+            effective_overrides = self._runtime_settings()
+            strategy = self._exclusive_tier_strategy(effective_overrides)
+            tier_configs = self._exclusive_tier_config(sku_row, effective_overrides)
+            tier_order = EXCLUSIVE_ADMIN_STRATEGY_ORDERS.get(strategy, ("vip", "standard"))
+            primary_tier = tier_order[0]
+            primary_cfg = tier_configs.get(primary_tier) or {}
+            primary_pid = str(primary_cfg.get("product_id") or product_id)
+            if primary_cfg.get("max_cost_usd") is not None:
+                raw_max_cost = primary_cfg.get("max_cost_usd")
+            selected_product = catalog.get(primary_pid) if primary_pid else None
+            if selected_product is None:
+                for fallback_tier in tier_order[1:]:
+                    fb_cfg = tier_configs.get(fallback_tier) or {}
+                    fb_pid = str(fb_cfg.get("product_id") or "")
+                    if fb_pid and fb_pid in catalog:
+                        selected_product = catalog[fb_pid]
+                        if fb_cfg.get("max_cost_usd") is not None:
+                            raw_max_cost = fb_cfg.get("max_cost_usd")
+                        break
+            if selected_product is not None:
+                product = selected_product
+            tier_avails: list[int] = []
+            for tier_name in tier_order:
+                tier_pid = str((tier_configs.get(tier_name) or {}).get("product_id") or "")
+                tier_item = catalog.get(tier_pid) if tier_pid else None
+                if isinstance(tier_item, dict):
+                    raw_tier_avail = (tier_item.get("availability") or {}).get("available")
+                    if raw_tier_avail is not None:
+                        try:
+                            tier_avails.append(int(raw_tier_avail))
+                        except (TypeError, ValueError):
+                            pass
+            if tier_avails:
+                available = max(tier_avails)
         price_usd: Optional[float] = None
         if isinstance(product, dict):
-            raw_avail = (product.get("availability") or {}).get("available")
-            if raw_avail is not None:
-                try:
-                    available = int(raw_avail)
-                except (TypeError, ValueError):
-                    available = None
+            if available is None:
+                raw_avail = (product.get("availability") or {}).get("available")
+                if raw_avail is not None:
+                    try:
+                        available = int(raw_avail)
+                    except (TypeError, ValueError):
+                        available = None
             raw_price = (product.get("price") or {}).get("amount")
             if raw_price is not None:
                 try:
                     price_usd = float(raw_price)
                 except (TypeError, ValueError):
                     price_usd = None
-        raw_max_cost = sku_row.get("max_cost_usd")
         max_cost_usd: Optional[float] = None
         if raw_max_cost is not None:
             try:
@@ -5481,7 +7076,7 @@ class Service:
         }
 
     def _count(self, where: str = "", params: tuple[Any, ...] = ()) -> int:
-        with self.ledger.connect() as c:
+        with closing(self.ledger.connect()) as c:
             return c.execute("SELECT COUNT(*) FROM codes" + (" WHERE " + where if where else ""), params).fetchone()[0]
 
     def agiso_sku_rules(self, enabled_only: bool = False) -> list[dict[str, Any]]:
@@ -5662,7 +7257,8 @@ class Service:
                 try:
                     trade = self.agiso.trade_info(tid)
                 except AgisoError as exc:
-                    self.ledger.record_agiso_event(
+                    self._record_agiso_error_event(
+                        exc=exc,
                         source="webhook",
                         from_platform=from_platform,
                         aopic=aopic,
@@ -5978,6 +7574,7 @@ class Service:
         errors: list[str] = []
         transient_core_failure = False
 
+        err16_exc: Optional[AgisoError] = None
         if self.settings.agiso_auto_create_result and not result_created:
             content = build_create_order_result_content(claimed, SKUS, self.settings.public_base_url)
             try:
@@ -5987,6 +7584,8 @@ class Service:
             except AgisoError as exc:
                 errors.append(f"CreateOrderResult: {exc.message}")
                 transient_core_failure = transient_core_failure or exc.transient
+                if err16_exc is None and self._is_agiso_error_16(exc):
+                    err16_exc = exc
 
         if self.settings.agiso_auto_dummy_send and not dummy_sent and (result_created or not self.settings.agiso_auto_create_result):
             try:
@@ -5996,6 +7595,8 @@ class Service:
             except AgisoError as exc:
                 errors.append(f"LogisticsDummySend: {exc.message}")
                 transient_core_failure = transient_core_failure or exc.transient
+                if err16_exc is None and self._is_agiso_error_16(exc):
+                    err16_exc = exc
 
         if self.settings.agiso_auto_send_tb_card and not card_sent and result_created:
             try:
@@ -6004,6 +7605,8 @@ class Service:
                 self.ledger.update_agiso_trade_deliveries(tid, {"card_sent": 1})
             except AgisoError as exc:
                 errors.append(f"SendTbAppCard: {exc.message}")
+                if err16_exc is None and self._is_agiso_error_16(exc):
+                    err16_exc = exc
 
         if self.settings.agiso_auto_send_ww_msg and not ww_sent:
             msg = format_trade_delivery_message(claimed, SKUS, self.settings.public_base_url)
@@ -6013,6 +7616,8 @@ class Service:
                 self.ledger.update_agiso_trade_deliveries(tid, {"ww_sent": 1})
             except AgisoError as exc:
                 errors.append(f"WwMsg/Send: {exc.message}")
+                if err16_exc is None and self._is_agiso_error_16(exc):
+                    err16_exc = exc
 
         need_result = self.settings.agiso_auto_create_result
         need_dummy = self.settings.agiso_auto_dummy_send
@@ -6047,16 +7652,29 @@ class Service:
                 "last_error": last_error,
             },
         )
-        self.ledger.record_agiso_event(
-            source=source,
-            from_platform=from_platform,
-            aopic=aopic,
-            tid=tid,
-            oid="",
-            status=final_status,
-            detail=last_error or f"自动发货完成（{len(codes)} 份）",
-            payload_summary=payload_summary,
-        )
+        if final_status != "delivered" and err16_exc is not None:
+            self._record_agiso_error_event(
+                exc=err16_exc,
+                source=source,
+                from_platform=from_platform,
+                aopic=aopic,
+                tid=tid,
+                oid="",
+                status=final_status,
+                detail=last_error or err16_exc.message,
+                payload_summary=payload_summary,
+            )
+        else:
+            self.ledger.record_agiso_event(
+                source=source,
+                from_platform=from_platform,
+                aopic=aopic,
+                tid=tid,
+                oid="",
+                status=final_status,
+                detail=last_error or f"自动发货完成（{len(codes)} 份）",
+                payload_summary=payload_summary,
+            )
         if final_status != "delivered":
             self._agiso_alert(
                 f"delivery:{tid}:{final_status}",
@@ -6544,85 +8162,87 @@ class Service:
         batch_id = "AG" + datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(2).upper()
         sku = self.ledger.get_sku(sku_key)
         goods_no = sku.get("goods_no") if sku else None
-        codes = self._generate_unique_codes(sku_key, count)
-        self._persist_batch(
-            batch_id=batch_id,
-            sku_key=sku_key,
-            channel="taobao",
-            goods_no=goods_no,
-            label=batch_label or f"agiso-cpc-{cpc_id}",
-            codes=codes,
-            remark=f"阿奇索卡密库推送(cpcId={cpc_id}, batch={batch_id})",
-            audit_reason="agiso_push_cards_issued",
-        )
-        lines = [f"{build_redeem_url(self.settings.public_base_url, code)},{code}" for code in codes]
-        try:
-            agiso_result = self.agiso.card_pwd_add(
-                cpc_id,
-                lines,
-                is_use_first=is_use_first,
-                allow_replace=allow_replace,
-                summary=batch_label or batch_id,
+        with self._product_lock((sku or {}).get("product_id")):
+            codes = self._generate_unique_codes(sku_key, count)
+            self._persist_batch(
+                batch_id=batch_id,
+                sku_key=sku_key,
+                channel="taobao",
+                goods_no=goods_no,
+                label=batch_label or f"agiso-cpc-{cpc_id}",
+                codes=codes,
+                remark=f"阿奇索卡密库推送(cpcId={cpc_id}, batch={batch_id})",
+                audit_reason="agiso_push_cards_issued",
             )
-        except AgisoError as exc:
-            if not exc.transient and exc.status_code == 200:
+            lines = [f"{build_redeem_url(self.settings.public_base_url, code)},{code}" for code in codes]
+            try:
+                agiso_result = self.agiso.card_pwd_add(
+                    cpc_id,
+                    lines,
+                    is_use_first=is_use_first,
+                    allow_replace=allow_replace,
+                    summary=batch_label or batch_id,
+                )
+            except AgisoError as exc:
+                if not exc.transient and exc.status_code == 200:
+                    for code in codes:
+                        self.ledger.transition(
+                            code,
+                            "revoked",
+                            "agiso_push_cards_failed",
+                            {"last_error_code": "AGISO_PUSH_FAILED", "last_error_message": exc.message},
+                            ("unused",),
+                        )
+                self._record_agiso_error_event(
+                    exc=exc,
+                    source=source,
+                    from_platform="TbAlds",
+                    aopic=None,
+                    tid="",
+                    oid="",
+                    status="push_cards_failed",
+                    detail=f"batch={batch_id}, cpcId={cpc_id}: {exc.message}",
+                )
+                raise
+
+            def _to_int(value: Any) -> int:
+                try:
+                    return int(value or 0)
+                except (TypeError, ValueError):
+                    return 0
+
+            add_success = _to_int(agiso_result.get("AddSuccessCount"))
+            add_fail = _to_int(agiso_result.get("AddFailCount"))
+            replace_success = _to_int(agiso_result.get("ReplaceUnSoldSuccessCount")) + _to_int(
+                agiso_result.get("ReplaceSoldSuccessCount")
+            )
+            replace_fail = _to_int(agiso_result.get("ReplaceFailCount"))
+            total_success = add_success + replace_success
+            total_fail = add_fail + replace_fail
+            result_msg = str(agiso_result.get("ResultMsg") or "").strip()
+
+            if total_success == 0 and (total_fail > 0 or ("AddSuccessCount" in agiso_result and count > 0)):
+                error_detail = (
+                    f"Agiso CardPwd/Add 全部失败 (cpcId={cpc_id}, fail={total_fail}, msg={result_msg or 'AddSuccessCount=0'})"
+                )
                 for code in codes:
                     self.ledger.transition(
                         code,
                         "revoked",
                         "agiso_push_cards_failed",
-                        {"last_error_code": "AGISO_PUSH_FAILED", "last_error_message": exc.message},
+                        {"last_error_code": "AGISO_PUSH_FAILED", "last_error_message": error_detail},
                         ("unused",),
                     )
-            self.ledger.record_agiso_event(
-                source=source,
-                from_platform="TbAlds",
-                aopic=None,
-                tid="",
-                oid="",
-                status="push_cards_failed",
-                detail=f"batch={batch_id}, cpcId={cpc_id}: {exc.message}",
-            )
-            raise
-
-        def _to_int(value: Any) -> int:
-            try:
-                return int(value or 0)
-            except (TypeError, ValueError):
-                return 0
-
-        add_success = _to_int(agiso_result.get("AddSuccessCount"))
-        add_fail = _to_int(agiso_result.get("AddFailCount"))
-        replace_success = _to_int(agiso_result.get("ReplaceUnSoldSuccessCount")) + _to_int(
-            agiso_result.get("ReplaceSoldSuccessCount")
-        )
-        replace_fail = _to_int(agiso_result.get("ReplaceFailCount"))
-        total_success = add_success + replace_success
-        total_fail = add_fail + replace_fail
-        result_msg = str(agiso_result.get("ResultMsg") or "").strip()
-
-        if total_success == 0 and (total_fail > 0 or ("AddSuccessCount" in agiso_result and count > 0)):
-            error_detail = (
-                f"Agiso CardPwd/Add 全部失败 (cpcId={cpc_id}, fail={total_fail}, msg={result_msg or 'AddSuccessCount=0'})"
-            )
-            for code in codes:
-                self.ledger.transition(
-                    code,
-                    "revoked",
-                    "agiso_push_cards_failed",
-                    {"last_error_code": "AGISO_PUSH_FAILED", "last_error_message": error_detail},
-                    ("unused",),
+                self.ledger.record_agiso_event(
+                    source=source,
+                    from_platform="TbAlds",
+                    aopic=None,
+                    tid="",
+                    oid="",
+                    status="push_cards_failed",
+                    detail=f"batch={batch_id}, {error_detail}",
                 )
-            self.ledger.record_agiso_event(
-                source=source,
-                from_platform="TbAlds",
-                aopic=None,
-                tid="",
-                oid="",
-                status="push_cards_failed",
-                detail=f"batch={batch_id}, {error_detail}",
-            )
-            raise AgisoError(error_detail, status_code=200, transient=False, data=agiso_result)
+                raise AgisoError(error_detail, status_code=200, transient=False, data=agiso_result)
 
         if total_fail > 0:
             partial_detail = (
@@ -6757,6 +8377,19 @@ class Service:
         with self._restock_lock:
             if not self.agiso or not getattr(self.agiso, "is_ready", False):
                 raise AgisoError("Agiso API credentials are not configured", status_code=503)
+            cooldown_rem = self.agiso_error16_cooldown_remaining()
+            if trigger != "manual" and cooldown_rem > 0:
+                return {
+                    "trigger": trigger,
+                    "dry_check": dry_check,
+                    "checked": 0,
+                    "restocked": 0,
+                    "total_pushed": 0,
+                    "cooldown_active": True,
+                    "cooldown_remaining_seconds": int(cooldown_rem),
+                    "errors": [],
+                    "items": [],
+                }
             rules = self.agiso_restock_rules(enabled_only=True)
             if sku_keys:
                 wanted = {item.strip() for item in sku_keys if item and item.strip()}
@@ -6783,7 +8416,8 @@ class Service:
                     cpc_ids,
                     exc.message,
                 )
-                self.ledger.record_agiso_event(
+                self._record_agiso_error_event(
+                    exc=exc,
                     source=f"restock:{trigger}",
                     from_platform="TbAlds",
                     aopic=None,
@@ -6802,7 +8436,7 @@ class Service:
             upstream_catalog_loaded = False
             upstream_catalog: Optional[dict[str, Any]] = None
             upstream_catalog_error: Optional[str] = None
-            planned_by_sku: dict[str, int] = {}
+            planned_by_product: dict[str, int] = {}
 
             for rule in rules:
                 sku_key = rule["sku_key"]
@@ -6862,31 +8496,17 @@ class Service:
                 if not upstream_catalog_loaded:
                     upstream_catalog, upstream_catalog_error = self._fetch_restock_upstream_catalog()
                     upstream_catalog_loaded = True
-                cap, block_reason, upstream_meta = self._evaluate_upstream_restock_limit(
-                    sku_key,
-                    upstream_catalog,
-                    planned_for_sku=planned_by_sku.get(sku_key, 0),
-                )
-                if block_reason:
-                    if block_reason == "upstream_catalog_unavailable" and upstream_catalog_error:
-                        errors.append(f"{sku_key}(cpcId={cpc_id}) 上游商品校验失败: {upstream_catalog_error}")
-                    items.append(
-                        {
-                            "sku_key": sku_key,
-                            "cpc_id": cpc_id,
-                            "current_qty": current_qty,
-                            "min_stock": rule["min_stock"],
-                            "target_stock": rule["target_stock"],
-                            "action": "upstream_blocked",
-                            "block_reason": block_reason,
-                            "pushed_count": 0,
-                            **upstream_meta,
-                        }
+                sku_row = self.ledger.get_sku(sku_key)
+                pid_key = str((sku_row or {}).get("product_id") or "").strip() or sku_key
+                with self._product_lock((sku_row or {}).get("product_id")):
+                    cap, block_reason, upstream_meta = self._evaluate_upstream_restock_limit(
+                        sku_key,
+                        upstream_catalog,
+                        planned_for_product=planned_by_product.get(pid_key, 0),
                     )
-                    continue
-                if cap is not None:
-                    needed = min(needed, cap)
-                    if needed <= 0:
+                    if block_reason:
+                        if block_reason == "upstream_catalog_unavailable" and upstream_catalog_error:
+                            errors.append(f"{sku_key}(cpcId={cpc_id}) 上游商品校验失败: {upstream_catalog_error}")
                         items.append(
                             {
                                 "sku_key": sku_key,
@@ -6895,61 +8515,78 @@ class Service:
                                 "min_stock": rule["min_stock"],
                                 "target_stock": rule["target_stock"],
                                 "action": "upstream_blocked",
-                                "block_reason": "upstream_capacity_full",
+                                "block_reason": block_reason,
+                                "pushed_count": 0,
+                                **upstream_meta,
+                            }
+                        )
+                        continue
+                    if cap is not None:
+                        needed = min(needed, cap)
+                        if needed <= 0:
+                            items.append(
+                                {
+                                    "sku_key": sku_key,
+                                    "cpc_id": cpc_id,
+                                    "current_qty": current_qty,
+                                    "min_stock": rule["min_stock"],
+                                    "target_stock": rule["target_stock"],
+                                    "action": "upstream_blocked",
+                                    "block_reason": "upstream_capacity_full",
+                                    "pushed_count": 0,
+                                    **upstream_meta,
+                                }
+                            )
+                            continue
+
+                    if dry_check:
+                        planned_by_product[pid_key] = planned_by_product.get(pid_key, 0) + needed
+                        items.append(
+                            {
+                                "sku_key": sku_key,
+                                "cpc_id": cpc_id,
+                                "current_qty": current_qty,
+                                "min_stock": rule["min_stock"],
+                                "target_stock": rule["target_stock"],
+                                "action": "would_restock",
+                                "planned_push": needed,
                                 "pushed_count": 0,
                                 **upstream_meta,
                             }
                         )
                         continue
 
-                if dry_check:
-                    planned_by_sku[sku_key] = planned_by_sku.get(sku_key, 0) + needed
-                    items.append(
-                        {
-                            "sku_key": sku_key,
-                            "cpc_id": cpc_id,
-                            "current_qty": current_qty,
-                            "min_stock": rule["min_stock"],
-                            "target_stock": rule["target_stock"],
-                            "action": "would_restock",
-                            "planned_push": needed,
-                            "pushed_count": 0,
-                            **upstream_meta,
-                        }
-                    )
-                    continue
-
-                try:
-                    push_res = self.push_agiso_cards(
-                        sku_key=sku_key,
-                        cpc_id=cpc_id,
-                        count=needed,
-                        batch_label=f"auto-restock-{trigger}-{sku_key}",
-                        is_use_first=rule["is_use_first"],
-                        allow_replace=rule["allow_replace"],
-                        source=f"restock:{trigger}",
-                    )
-                except AgisoError as exc:
-                    err_msg = f"{sku_key}(cpcId={cpc_id}): {exc.message}"
-                    errors.append(err_msg)
-                    self._agiso_alert(
-                        f"restock-push:{sku_key}:{hour_bucket}",
-                        "阿奇索自动补卡推送失败（需人工处理）",
-                        f"触发来源 {trigger} 为 {sku_key}（cpcId={cpc_id}，当前库存 {current_qty}）自动补发 {needed} 个卡密失败：{exc.message}",
-                    )
-                    items.append(
-                        {
-                            "sku_key": sku_key,
-                            "cpc_id": cpc_id,
-                            "current_qty": current_qty,
-                            "min_stock": rule["min_stock"],
-                            "target_stock": rule["target_stock"],
-                            "action": "failed",
-                            "pushed_count": 0,
-                            "error": exc.message,
-                        }
-                    )
-                    continue
+                    try:
+                        push_res = self.push_agiso_cards(
+                            sku_key=sku_key,
+                            cpc_id=cpc_id,
+                            count=needed,
+                            batch_label=f"auto-restock-{trigger}-{sku_key}",
+                            is_use_first=rule["is_use_first"],
+                            allow_replace=rule["allow_replace"],
+                            source=f"restock:{trigger}",
+                        )
+                    except AgisoError as exc:
+                        err_msg = f"{sku_key}(cpcId={cpc_id}): {exc.message}"
+                        errors.append(err_msg)
+                        self._agiso_alert(
+                            f"restock-push:{sku_key}:{hour_bucket}",
+                            "阿奇索自动补卡推送失败（需人工处理）",
+                            f"触发来源 {trigger} 为 {sku_key}（cpcId={cpc_id}，当前库存 {current_qty}）自动补发 {needed} 个卡密失败：{exc.message}",
+                        )
+                        items.append(
+                            {
+                                "sku_key": sku_key,
+                                "cpc_id": cpc_id,
+                                "current_qty": current_qty,
+                                "min_stock": rule["min_stock"],
+                                "target_stock": rule["target_stock"],
+                                "action": "failed",
+                                "pushed_count": 0,
+                                "error": exc.message,
+                            }
+                        )
+                        continue
 
                 restocked += 1
                 pushed_ok = int(push_res.get("add_success_count") or 0)
@@ -7037,17 +8674,32 @@ class Service:
         catalog: Optional[dict[str, Any]],
         *,
         planned_for_sku: int = 0,
+        planned_for_product: Optional[int] = None,
     ) -> tuple[Optional[int], Optional[str], dict[str, Any]]:
         sku = self.ledger.get_sku(sku_key)
-        active_unused = self._count(
-            "sku_key=? AND status IN ('unused', 'purchasing')",
-            (sku_key,),
-        ) + max(0, int(planned_for_sku))
+        product_id = str(sku.get("product_id") or "").strip() if sku else ""
+        if product_id:
+            shared_active_unused = self._count(
+                "sku_key IN (SELECT sku_key FROM sku_settings WHERE product_id=?) AND status IN ('unused', 'purchasing')",
+                (product_id,),
+            )
+        else:
+            shared_active_unused = self._count(
+                "sku_key=? AND status IN ('unused', 'purchasing')",
+                (sku_key,),
+            )
+        effective_planned = (
+            max(0, int(planned_for_product))
+            if planned_for_product is not None
+            else max(0, int(planned_for_sku))
+        )
+        active_unused = shared_active_unused + effective_planned
         meta: dict[str, Any] = {
             "upstream_available": None,
             "upstream_price_usd": None,
             "max_cost_usd": float(sku["max_cost_usd"]) if sku else None,
             "active_unused_all_channels": active_unused,
+            "shared_product_id": product_id or None,
         }
         if not sku:
             return 0, "unknown_sku", meta
@@ -7442,7 +9094,7 @@ class Service:
             upstream_catalog_loaded = False
             upstream_catalog: Optional[dict[str, Any]] = None
             upstream_catalog_error: Optional[str] = None
-            planned_by_sku: dict[str, int] = {}
+            planned_by_product: dict[str, int] = {}
 
             for rule in rules:
                 sku_key = rule["sku_key"]
@@ -7581,31 +9233,17 @@ class Service:
                 if not upstream_catalog_loaded:
                     upstream_catalog, upstream_catalog_error = self._fetch_restock_upstream_catalog()
                     upstream_catalog_loaded = True
-                cap, block_reason, upstream_meta = self._evaluate_upstream_restock_limit(
-                    sku_key,
-                    upstream_catalog,
-                    planned_for_sku=planned_by_sku.get(sku_key, 0),
-                )
-                if block_reason:
-                    if block_reason == "upstream_catalog_unavailable" and upstream_catalog_error:
-                        errors.append(f"{sku_key}({goods_no}) 上游商品校验失败: {upstream_catalog_error}")
-                    items.append(
-                        {
-                            "sku_key": sku_key,
-                            "goods_no": goods_no,
-                            "current_qty": current_qty,
-                            "min_stock": rule["min_stock"],
-                            "target_stock": rule["target_stock"],
-                            "action": "upstream_blocked",
-                            "block_reason": block_reason,
-                            "pushed_count": 0,
-                            **upstream_meta,
-                        }
+                sku_row = self.ledger.get_sku(sku_key)
+                pid_key = str((sku_row or {}).get("product_id") or "").strip() or sku_key
+                with self._product_lock((sku_row or {}).get("product_id")):
+                    cap, block_reason, upstream_meta = self._evaluate_upstream_restock_limit(
+                        sku_key,
+                        upstream_catalog,
+                        planned_for_product=planned_by_product.get(pid_key, 0),
                     )
-                    continue
-                if cap is not None:
-                    needed = min(needed, cap)
-                    if needed <= 0:
+                    if block_reason:
+                        if block_reason == "upstream_catalog_unavailable" and upstream_catalog_error:
+                            errors.append(f"{sku_key}({goods_no}) 上游商品校验失败: {upstream_catalog_error}")
                         items.append(
                             {
                                 "sku_key": sku_key,
@@ -7614,60 +9252,77 @@ class Service:
                                 "min_stock": rule["min_stock"],
                                 "target_stock": rule["target_stock"],
                                 "action": "upstream_blocked",
-                                "block_reason": "upstream_capacity_full",
+                                "block_reason": block_reason,
+                                "pushed_count": 0,
+                                **upstream_meta,
+                            }
+                        )
+                        continue
+                    if cap is not None:
+                        needed = min(needed, cap)
+                        if needed <= 0:
+                            items.append(
+                                {
+                                    "sku_key": sku_key,
+                                    "goods_no": goods_no,
+                                    "current_qty": current_qty,
+                                    "min_stock": rule["min_stock"],
+                                    "target_stock": rule["target_stock"],
+                                    "action": "upstream_blocked",
+                                    "block_reason": "upstream_capacity_full",
+                                    "pushed_count": 0,
+                                    **upstream_meta,
+                                }
+                            )
+                            continue
+
+                    if dry_check:
+                        planned_by_product[pid_key] = planned_by_product.get(pid_key, 0) + needed
+                        items.append(
+                            {
+                                "sku_key": sku_key,
+                                "goods_no": goods_no,
+                                "current_qty": current_qty,
+                                "min_stock": rule["min_stock"],
+                                "target_stock": rule["target_stock"],
+                                "action": "would_restock",
+                                "planned_push": needed,
                                 "pushed_count": 0,
                                 **upstream_meta,
                             }
                         )
                         continue
 
-                if dry_check:
-                    planned_by_sku[sku_key] = planned_by_sku.get(sku_key, 0) + needed
-                    items.append(
-                        {
-                            "sku_key": sku_key,
-                            "goods_no": goods_no,
-                            "current_qty": current_qty,
-                            "min_stock": rule["min_stock"],
-                            "target_stock": rule["target_stock"],
-                            "action": "would_restock",
-                            "planned_push": needed,
-                            "pushed_count": 0,
-                            **upstream_meta,
-                        }
-                    )
-                    continue
-
-                try:
-                    batch_res = self.batch(
-                        sku_key,
-                        "16688",
-                        needed,
-                        goods_no,
-                        f"auto-restock-{trigger}-{sku_key}-{goods_no}",
-                    )
-                except (UpstreamTimeout, UpstreamError, ValueError) as exc:
-                    detail = str(exc) or type(exc).__name__
-                    err_msg = f"{sku_key}({goods_no}) 补卡失败: {detail}"
-                    errors.append(err_msg)
-                    self._channel16688_alert(
-                        f"restock-push:{sku_key}:{goods_no}:{hour_bucket}",
-                        "16688 自动补卡导入失败（需人工处理）",
-                        f"触发来源 {trigger} 为 {sku_key}（goods_no={goods_no}，当前库存 {current_qty}）自动补发 {needed} 张卡密失败：{detail}",
-                    )
-                    items.append(
-                        {
-                            "sku_key": sku_key,
-                            "goods_no": goods_no,
-                            "current_qty": current_qty,
-                            "min_stock": rule["min_stock"],
-                            "target_stock": rule["target_stock"],
-                            "action": "failed",
-                            "pushed_count": 0,
-                            "error": detail,
-                        }
-                    )
-                    continue
+                    try:
+                        batch_res = self.batch(
+                            sku_key,
+                            "16688",
+                            needed,
+                            goods_no,
+                            f"auto-restock-{trigger}-{sku_key}-{goods_no}",
+                        )
+                    except (UpstreamTimeout, UpstreamError, ValueError) as exc:
+                        detail = str(exc) or type(exc).__name__
+                        err_msg = f"{sku_key}({goods_no}) 补卡失败: {detail}"
+                        errors.append(err_msg)
+                        self._channel16688_alert(
+                            f"restock-push:{sku_key}:{goods_no}:{hour_bucket}",
+                            "16688 自动补卡导入失败（需人工处理）",
+                            f"触发来源 {trigger} 为 {sku_key}（goods_no={goods_no}，当前库存 {current_qty}）自动补发 {needed} 张卡密失败：{detail}",
+                        )
+                        items.append(
+                            {
+                                "sku_key": sku_key,
+                                "goods_no": goods_no,
+                                "current_qty": current_qty,
+                                "min_stock": rule["min_stock"],
+                                "target_stock": rule["target_stock"],
+                                "action": "failed",
+                                "pushed_count": 0,
+                                "error": detail,
+                            }
+                        )
+                        continue
 
                 pushed_count = int(batch_res.get("count") or needed)
                 restocked += 1

@@ -54,7 +54,7 @@ NEW_SKUS_EXPECTED = {
     "gpt_pro_100": ("GPTP", "6ae9c726ed6738dee170886e", "G43648209", 74.00),
     "gmail_ytb_trial": ("GMLY", "6b105c82466cf27600359526", "G73725925", 1.20),
     "gmail_new_recovery": ("GMLR", "6b105c82466cf27600359526", "G89861239", 1.20),
-    "gmail_multi_trial": ("GMLM", "6b05b9119363e03673ecb940", "G77693778", 1.60),
+    "gmail_multi_trial": ("GMLM", "6b1711233c147a05e8ec67b3", "G77693778", 1.60),
 }
 
 
@@ -413,7 +413,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
 
         expected_expanded = {
             "gmail_old_ytb_trial": ("GMLO", "6b17111e3c147a05e8ec655d", 2.50),
-            "capcut_pro_30d": ("CC30", "6b09c6c75141b688825cf975", 1.80),
+            "capcut_pro_30d": ("CC30", "6b202306c3fc8a99a25ed103", 1.80),
         }
         for sku_key, (prefix, product_id, max_cost) in expected_expanded.items():
             assert sku_key in by_key
@@ -921,12 +921,14 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         assert "10x升级版" in by_key["gpt_pro_100"]["title"]
         assert by_key["gpt_pro_200"]["max_cost_usd"] == 98.00
         assert by_key["gpt_pro_200"]["canboso_product_id"] == "6af5b74797bebbcda854bbac"
+        assert by_key["gpt_pro_200"]["goods_no"] == "G31635133"
         assert "20x进阶旗舰" in by_key["gpt_pro_200"]["title"]
-        assert "1天掉包保" in by_key["gpt_pro_200"]["title"]
+        assert "24h套餐首登保" in by_key["gpt_pro_200"]["title"]
         assert by_key["gpt_pro_500"]["max_cost_usd"] == 158.00
         assert by_key["gpt_pro_500"]["canboso_product_id"] == "6af5b78c97bebbcda854db3f"
+        assert by_key["gpt_pro_500"]["goods_no"] == "G51169465"
         assert "50x满血顶配" in by_key["gpt_pro_500"]["title"]
-        assert "1天掉包保" in by_key["gpt_pro_500"]["title"]
+        assert "24h套餐首登保" in by_key["gpt_pro_500"]["title"]
         assert by_key["gpt_business_slot_1m"]["max_cost_usd"] == 13.50
         assert by_key["gpt_business_slot_1m"]["goods_no"] == "G53821208"
 
@@ -977,8 +979,8 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
     guide_checks = [
         ("gpt_plus_ggpay", "GPTG-1111-2222", GPT_PLUS_DIRECT_DELIVERY_GUIDE, ("Continue with password", "2FA", "Cancel Subscription", "30天全保")),
         ("gpt_pro_100", "GPTP-1111-2222", GPT_PRO_DIRECT_DELIVERY_GUIDE, ("10x", "24 小时内人工现配", "7 天双保", "Ultrafast")),
-        ("gpt_pro_200", "GP2H-1111-2222", GPT_PRO_200_DIRECT_DELIVERY_GUIDE, ("20x", "24 小时内人工现配", "1 天质保", "仅保掉包", "不保账户封禁", "Ultrafast")),
-        ("gpt_pro_500", "GP5H-1111-2222", GPT_PRO_500_DIRECT_DELIVERY_GUIDE, ("50x", "24 小时内人工现配", "1 天质保", "仅保掉包", "不保账户封禁", "Ultrafast")),
+        ("gpt_pro_200", "GP2H-1111-2222", GPT_PRO_200_DIRECT_DELIVERY_GUIDE, ("20x", "24 小时内人工现配", "1 天质保", "仅保掉订阅", "不保账户封禁", "Ultrafast")),
+        ("gpt_pro_500", "GP5H-1111-2222", GPT_PRO_500_DIRECT_DELIVERY_GUIDE, ("50x", "24 小时内人工现配", "1 天质保", "仅保掉订阅", "不保账户封禁", "Ultrafast")),
         ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("合并个人空间", "API Credits", "30 天全保")),
         ("gpt_business_slot_renewable", "GPTR-1111-2222", GPT_BUSINESS_SLOT_RENEWABLE_DELIVERY_GUIDE, ("按月续费", "合并个人空间", "30 天全保")),
         ("codex_api_100m", "CX1H-1111-2222", CODEX_API_DELIVERY_GUIDE, ("redeem.teamsoclo.site", "gpt.teamsoclo.site/v1", "gpt.teamsoclo.site/check", "docs.teamsoclo.site")),
@@ -1617,7 +1619,7 @@ def test_gpt_pro_200_and_500_async_waiting_tg_delivery_and_agent_catalog(
         assert body["status"] == "waiting_fulfillment"
         assert body["delivery"] is None
         assert "24 小时内人工现配" in body["fulfillment"]["eta_text"]
-        assert "仅保掉包" in body["fulfillment"]["eta_text"]
+        assert "仅保掉订阅" in body["fulfillment"]["eta_text"]
 
         order_code = app.state.ledger.get_code(code)["upstream_order_code"]
         canboso.orders[order_code]["status"] = "completed"

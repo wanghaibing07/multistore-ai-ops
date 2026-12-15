@@ -1643,3 +1643,32 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+.cws-stage--whitelabel .cws-ex-grid,
+.cws-stage--whitelabel .cws-tea-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cws-stage--whitelabel .cws-courier-track-area {
+  min-height: 28px;
+  height: auto;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.cws-stage--whitelabel .cws-courier-rail-fill {
+  position: relative;
+}
+
+.cws-courier-neutral-knob {
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  background: var(--accent, #7c3aed);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22);
+}

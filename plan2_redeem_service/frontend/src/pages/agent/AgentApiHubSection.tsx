@@ -39,6 +39,65 @@ interface AgentApiHubSectionProps {
 
 type GuideTab = "agiso" | "ldxp" | "openapi";
 type SandboxMode = "agiso_custom" | "partner_api" | "ldxp";
+type OpenApiLang = "curl" | "python" | "nodejs" | "php" | "go";
+
+const OPENAPI_LANG_LABELS: Record<OpenApiLang, string> = {
+  curl: "cURL",
+  python: "Python",
+  nodejs: "Node.js",
+  php: "PHP",
+  go: "Go",
+};
+
+const API_ERROR_CODE_GUIDE: Array<{
+  status: string;
+  code: string;
+  cause: string;
+  action: string;
+}> = [
+  {
+    status: "401",
+    code: "INVALID_API_KEY",
+    cause: "请求头缺少 X-Api-Key、Key 填错，或轮换凭证后未同步更新。",
+    action: "核对最新 API Key；不要把 Secret 填到 X-Api-Key。不可重试，需先修正配置。",
+  },
+  {
+    status: "401",
+    code: "INVALID_SIGNATURE",
+    cause: "开启了强制 HMAC 签名，但签名原文拼接、Body 字节或 X-Timestamp（±300s）不一致。",
+    action: "校准服务器时钟，严格按 timestamp\\nMETHOD\\npath\\nsha256(raw_body) 计算；阿奇索直连需关闭强制签名。",
+  },
+  {
+    status: "403",
+    code: "IP_NOT_ALLOWED / AGENT_DISABLED",
+    cause: "出口公网 IP 未在白名单中，或代理账户 / API 开关处于停用状态。",
+    action: "把真实服务器出口 IP（非内网地址）加入上方白名单，或联系渠道管理员核实账号状态。",
+  },
+  {
+    status: "400",
+    code: "INSUFFICIENT_BALANCE",
+    cause: "预存钱包可用余额不足以覆盖本次下单实付金额。",
+    action: "前往「工作台与钱包」完成充值入账后，沿用同一个 out_trade_no 重新提交即可。",
+  },
+  {
+    status: "409",
+    code: "OUT_OF_STOCK / SKU_UNAVAILABLE",
+    cause: "目标 SKU 当前暂缺库存，或未对该代理账号开放。",
+    action: "先调用 /api/v1/partner/catalog 检查 can_order 字段，自动切换备用规格或等待补货。",
+  },
+  {
+    status: "422",
+    code: "VALIDATION_ERROR",
+    cause: "sku_key 拼写错误、qty 超过单笔上限，或 JSON 字段类型不合法。",
+    action: "对照下方 SKU 编码速查表核对 sku_key 与 max_qty_per_order，检查请求体 JSON 格式。",
+  },
+  {
+    status: "429 / 5xx",
+    code: "RATE_LIMITED / UPSTREAM_BUSY",
+    cause: "瞬时并发请求过高或网络抖动导致上游响应超时。",
+    action: "保留完全相同的 out_trade_no 执行指数退避重试（1s → 3s → 8s），幂等机制保证不重复扣款。",
+  },
+];
 
 function resolveStockMeta(item: AgentCatalogItem): {
   label: string;
@@ -108,6 +167,7 @@ export function AgentApiHubSection({
   const [savingPassword, setSavingPassword] = useState(false);
 
   const [guideTab, setGuideTab] = useState<GuideTab>("agiso");
+  const [openApiLang, setOpenApiLang] = useState<OpenApiLang>("curl");
 
   const [skuCategoryFilter, setSkuCategoryFilter] = useState<string>("all");
   const [skuKeyword, setSkuKeyword] = useState("");
@@ -361,6 +421,137 @@ result = signed_post("/api/v1/partner/orders", {
     "note": "机器人自动发货",
 })
 print("发给买家话术:", result.get("delivery_message"))`;
+
+  const nodeOpenApiExample = `import crypto from "node:crypto";
+
+const API_BASE = "${apiOrigin}";
+const API_KEY = "${displayApiKeyPlaceholder}";
+const API_SECRET = "${displayApiSecretPlaceholder}"; // 开启「强制 HMAC 签名」时填写
+
+async function signedPost(path, payload) {
+  const rawBody = JSON.stringify(payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const bodySha = crypto.createHash("sha256").update(rawBody, "utf8").digest("hex");
+  const signingStr = \`\${timestamp}\\nPOST\\n\${path}\\n\${bodySha}\`;
+  const signature = crypto
+    .createHmac("sha256", API_SECRET)
+    .update(signingStr, "utf8")
+    .digest("hex");
+
+  const res = await fetch(\`\${API_BASE}\${path}\`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Api-Key": API_KEY,
+      "X-Timestamp": timestamp,
+      "X-Signature": signature,
+    },
+    body: rawBody,
+  });
+  if (!res.ok) throw new Error(\`HTTP \${res.status}: \${await res.text()}\`);
+  return res.json();
+}
+
+const order = await signedPost("/api/v1/partner/orders", {
+  sku_key: "${sampleSku}",
+  qty: 1,
+  out_trade_no: "NODE-20261214-0001",
+  note: "Node.js 自动发货",
+});
+console.log("发给买家话术:", order.delivery_message);`;
+
+  const phpOpenApiExample = `<?php
+$apiBase   = '${apiOrigin}';
+$apiKey    = '${displayApiKeyPlaceholder}';
+$apiSecret = '${displayApiSecretPlaceholder}'; // 开启「强制 HMAC 签名」时填写
+
+$path = '/api/v1/partner/orders';
+$payload = [
+    'sku_key'      => '${sampleSku}',
+    'qty'          => 1,
+    'out_trade_no' => 'PHP-20261214-0001',
+    'note'         => 'PHP 自动发货',
+];
+$rawBody   = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$timestamp = (string) time();
+$bodySha   = hash('sha256', $rawBody);
+$sig       = hash_hmac('sha256', "{$timestamp}\\nPOST\\n{$path}\\n{$bodySha}", $apiSecret);
+
+$ch = curl_init($apiBase . $path);
+curl_setopt_array($ch, [
+    CURLOPT_POST           => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_TIMEOUT        => 20,
+    CURLOPT_POSTFIELDS     => $rawBody,
+    CURLOPT_HTTPHEADER     => [
+        'Content-Type: application/json',
+        "X-Api-Key: {$apiKey}",
+        "X-Timestamp: {$timestamp}",
+        "X-Signature: {$sig}",
+    ],
+]);
+$response = curl_exec($ch);
+curl_close($ch);
+var_dump(json_decode($response, true));`;
+
+  const goOpenApiExample = `package main
+
+import (
+\t"bytes"
+\t"crypto/hmac"
+\t"crypto/sha256"
+\t"encoding/hex"
+\t"encoding/json"
+\t"fmt"
+\t"io"
+\t"net/http"
+\t"strconv"
+\t"time"
+)
+
+func main() {
+\tapiBase := "${apiOrigin}"
+\tapiKey := "${displayApiKeyPlaceholder}"
+\tapiSecret := "${displayApiSecretPlaceholder}" // 开启「强制 HMAC 签名」时填写
+\tpath := "/api/v1/partner/orders"
+
+\trawBody, _ := json.Marshal(map[string]any{
+\t\t"sku_key":      "${sampleSku}",
+\t\t"qty":          1,
+\t\t"out_trade_no": "GO-20261214-0001",
+\t\t"note":         "Go 自动发货",
+\t})
+\tts := strconv.FormatInt(time.Now().Unix(), 10)
+\tbodyHash := sha256.Sum256(rawBody)
+\tsigningStr := fmt.Sprintf("%s\\nPOST\\n%s\\n%s", ts, path, hex.EncodeToString(bodyHash[:]))
+\tmac := hmac.New(sha256.New, []byte(apiSecret))
+\tmac.Write([]byte(signingStr))
+\tsig := hex.EncodeToString(mac.Sum(nil))
+
+\treq, _ := http.NewRequest(http.MethodPost, apiBase+path, bytes.NewReader(rawBody))
+\treq.Header.Set("Content-Type", "application/json")
+\treq.Header.Set("X-Api-Key", apiKey)
+\treq.Header.Set("X-Timestamp", ts)
+\treq.Header.Set("X-Signature", sig)
+
+\tclient := &http.Client{Timeout: 20 * time.Second}
+\tresp, err := client.Do(req)
+\tif err != nil {
+\t\tpanic(err)
+\t}
+\tdefer resp.Body.Close()
+\tbody, _ := io.ReadAll(resp.Body)
+\tfmt.Println(string(body))
+}`;
+
+  const openApiCodeByLang: Record<OpenApiLang, string> = {
+    curl: curlOpenApiExample,
+    python: pythonOpenApiExample,
+    nodejs: nodeOpenApiExample,
+    php: phpOpenApiExample,
+    go: goOpenApiExample,
+  };
+  const activeOpenApiCode = openApiCodeByLang[openApiLang];
 
   return (
     <div className="stack">
@@ -838,25 +1029,26 @@ print("发给买家话术:", result.get("delivery_message"))`;
               </div>
             </div>
 
-            <div className="inset-panel stack-xs">
-              <div className="row-between">
-                <strong>cURL 完整调用示例</strong>
+            <div className="inset-panel stack-sm">
+              <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+                <div className="agent-subtabs" role="tablist" aria-label="OpenAPI 示例代码语言">
+                  {(Object.keys(OPENAPI_LANG_LABELS) as OpenApiLang[]).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      role="tab"
+                      aria-selected={openApiLang === lang}
+                      className={`filter-pill ${openApiLang === lang ? "is-active" : ""}`}
+                      onClick={() => setOpenApiLang(lang)}
+                    >
+                      {OPENAPI_LANG_LABELS[lang]}
+                    </button>
+                  ))}
+                </div>
                 <CopyButton
-                  text={curlOpenApiExample}
-                  label="复制 cURL"
-                  toastMessage="已复制 cURL 调用示例"
-                />
-              </div>
-              <pre className="code-output mono">{curlOpenApiExample}</pre>
-            </div>
-
-            <div className="inset-panel stack-xs">
-              <div className="row-between">
-                <strong>Python 完整示例（含 HMAC-SHA256 签名）</strong>
-                <CopyButton
-                  text={pythonOpenApiExample}
-                  label="复制 Python"
-                  toastMessage="已复制 Python 示例代码"
+                  text={activeOpenApiCode}
+                  label={`复制 ${OPENAPI_LANG_LABELS[openApiLang]} 示例`}
+                  toastMessage={`已复制 ${OPENAPI_LANG_LABELS[openApiLang]} 示例代码`}
                 />
               </div>
               {rotatedResult?.api_secret && (
@@ -864,10 +1056,89 @@ print("发给买家话术:", result.get("delivery_message"))`;
                   已自动注入本次轮换生成的新 API Key 与 API Secret（仅当前页内存临时可见，刷新即隐藏），可直接复制联调。
                 </span>
               )}
-              <pre className="code-output mono">{pythonOpenApiExample}</pre>
+              <pre className="code-output mono">{activeOpenApiCode}</pre>
             </div>
           </div>
         )}
+      </section>
+
+      <section className="card stack">
+        <div className="row-between">
+          <div>
+            <h2 className="card-title">常见错误码速查表与排查清单</h2>
+            <p className="card-subtitle">
+              联调遇到报错或自动发货未命中时，优先按错误码与下方签名 / 状态同步清单逐项定位
+            </p>
+          </div>
+          <ToneBadge tone="info" label="支持 out_trade_no 幂等重试" />
+        </div>
+
+        <div className="automation-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: 96 }}>HTTP 状态</th>
+                <th style={{ width: 220 }}>常见错误码</th>
+                <th>触发原因</th>
+                <th>处理与重试建议</th>
+              </tr>
+            </thead>
+            <tbody>
+              {API_ERROR_CODE_GUIDE.map((item) => (
+                <tr key={item.code}>
+                  <td>
+                    <code className="mono">{item.status}</code>
+                  </td>
+                  <td>
+                    <code className="mono">{item.code}</code>
+                  </td>
+                  <td>{item.cause}</td>
+                  <td>{item.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="agent-troubleshoot-grid">
+          <div className="inset-panel stack-xs">
+            <strong>HMAC 签名排查清单</strong>
+            <ol className="agent-guide-list">
+              <li>
+                签名原文严格使用 4 行 <code className="mono">\n</code> 拼接：
+                <code className="mono">timestamp\nMETHOD大写\n仅路径不含域名与参数\nsha256(raw_body)</code>。
+              </li>
+              <li>
+                计算 SHA-256 的 <code className="mono">raw_body</code> 必须与实际发送的 HTTP Body 字节逐字一致，避免序列化后再次改动空格或键序。
+              </li>
+              <li>
+                <code className="mono">X-Timestamp</code> 必须为 10 位 Unix 秒级时间戳，服务器时间误差需控制在 ±5 分钟内。
+              </li>
+              <li>
+                使用阿奇索 / 91 卡券无签名自定义接口时，请勿开启「强制 HMAC 签名」。
+              </li>
+            </ol>
+          </div>
+          <div className="inset-panel stack-xs">
+            <strong>幂等防重与状态同步排查清单</strong>
+            <ol className="agent-guide-list">
+              <li>
+                每个下游电商订单务必透传唯一 <code className="mono">out_trade_no</code>；超时或 5xx 时沿用原单号重试，系统直接回放原单且绝不重复扣款。
+              </li>
+              <li>
+                建议每 5~10 分钟同步一次 <code className="mono">/api/v1/partner/catalog</code> 检查{" "}
+                <code className="mono">can_order</code> 与拿货价，避免缺货超卖或售价倒挂。
+              </li>
+              <li>
+                买家售前退款时，若兑换码尚未核销，可调用{" "}
+                <code className="mono">/refund-unused</code> 自动作废并原路退回预存钱包。
+              </li>
+              <li>
+                正式放量前，先在下方「在线 API 沙箱联调测试台」验证 JSONPath 字段提取，全程零扣款。
+              </li>
+            </ol>
+          </div>
+        </div>
       </section>
 
       <section className="card stack">

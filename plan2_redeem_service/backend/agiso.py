@@ -179,7 +179,7 @@ GPT_PLUS_DIRECT_DELIVERY_GUIDE = (
     "1. 点开提货链接，确认页面须知后点“立即提货”，数秒内自动显示账号邮箱、密码与 2FA 密钥。\n"
     "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置 2FA 6 位动态验证码，点复制即可填入（也提供原始密钥与 2fa.live 备用）。\n"
     "3. 如遇 Device Limit Reached，切换设备重新登录即可，请勿点击取消订阅（Cancel Subscription）。\n"
-    "4. 账号为独享自用，不含原邮箱收信权限，请勿修改密码或 2FA、勿多人共享、勿接入第三方中转/9Router/自动化工具；如使用 Codex 触发短信验证，可自行解决或联系客服包过（5元）；非个人原因异常凭兑换码享 30 天全保。"
+    "4. 账号为独享自用，不含原邮箱收信权限，请勿修改密码或 2FA、勿多人共享、勿接入第三方中转或自动化工具；如使用 Codex 触发短信验证，可自行解决或联系客服包过（5元）；非个人原因异常凭兑换码享 30 天全保。"
 )
 
 GPT_PRO_DIRECT_DELIVERY_GUIDE = (
@@ -190,7 +190,7 @@ GPT_PRO_DIRECT_DELIVERY_GUIDE = (
     "1. 本款为 10x 升级版（Work / Codex 无 5 小时限额，支持 GPT-6.3 Astra & GPT-6 Pro）；点开链接确认须知后点“立即提货”，下单后 24 小时内人工现配交付，请收藏本页随时查看账密。\n"
     "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 7 天双保（不含 Ultrafast 与 API Credits，实际额度以官方实时动态政策为准）。\n"
     "3. 交付后请使用邮箱+密码登录（选 Continue with password，勿点 Continue with Google / Apple），提货页内置 2FA 6 位动态验证码（也提供原始密钥与 2fa.live 备用）。\n"
-    "4. 请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
+    "4. 请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转或自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
 )
 
 GPT_PRO_200_DIRECT_DELIVERY_GUIDE = (
@@ -199,9 +199,9 @@ GPT_PRO_200_DIRECT_DELIVERY_GUIDE = (
     "\n"
     "【交付与使用说明】\n"
     "1. 本款为 20x 进阶旗舰（Work / Codex 无 5 小时窗口限额，部分模型支持 Ultrafast 极速模式，不含 API Credits，实际额度与可用模型以官方实时动态政策为准）；点开链接确认须知后点“立即提货”，下单后 24 小时内人工现配交付，请收藏本页随时查看账密。\n"
-    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 1 天质保：仅保掉包/掉订阅，不保账户封禁或死亡，下单即代表知晓并认可该质保规则。\n"
+    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 1 天质保：仅保掉订阅，不保账户封禁或异常停用，下单即代表知晓并认可该质保规则。\n"
     "3. 交付后请使用邮箱+密码登录（选 Continue with password，勿点 Continue with Google / Apple），提货页内置 2FA 6 位动态验证码（也提供原始密钥与 2fa.live 备用）。\n"
-    "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
+    "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转或自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
 )
 
 GPT_PRO_500_DIRECT_DELIVERY_GUIDE = (
@@ -210,9 +210,9 @@ GPT_PRO_500_DIRECT_DELIVERY_GUIDE = (
     "\n"
     "【交付与使用说明】\n"
     "1. 本款为 50x 满血顶配（Work / Codex 顶级个人周配额且无 5 小时窗口限额，原生全量支持 Ultrafast 极速模式，不含 API Credits，实际额度以官方实时动态政策为准）；点开链接确认须知后点“立即提货”，下单后 24 小时内人工现配交付，请收藏本页随时查看账密。\n"
-    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 1 天质保：仅保掉包/掉订阅，不保账户封禁或死亡，下单即代表知晓并认可该质保规则。\n"
+    "2. 排单配号期间不支持中途取消，如遇缺货将自动全额退款；交付起享 1 天质保：仅保掉订阅，不保账户封禁或异常停用，下单即代表知晓并认可该质保规则。\n"
     "3. 交付后请使用邮箱+密码登录（选 Continue with password，勿点 Continue with Google / Apple），提货页内置 2FA 6 位动态验证码（也提供原始密钥与 2fa.live 备用）。\n"
-    "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转/9Router/自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
+    "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转或自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
 )
 
 GPT_DIRECT_DELIVERY_GUIDE = GPT_PLUS_DIRECT_DELIVERY_GUIDE
@@ -293,7 +293,7 @@ CLAUDE_API_VIP2_DELIVERY_GUIDE = (
     "\n"
     "【兑换与使用说明】\n"
     "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内自动显示 API 兑换码 / 密钥信息。\n"
-    "2. 本款为 VIP2 中转额度（接口站：api.nghimmo.com），可前往 https://api.nghimmo.com/redeem 完成充值/兑换，支持 Claude Opus / Sonnet / Haiku 全系模型。\n"
+    "2. 本款为 VIP2 中转额度，调用接口 Base URL 为 https://api.nghimmo.com ，可前往 https://api.nghimmo.com/redeem 完成充值/兑换，余额查询入口：https://api.nghimmo.com/check ，支持 Claude Opus / Sonnet / Haiku 全系模型。\n"
     "3. 享 30 天全保，请妥善保管兑换码与 API Key 勿泄露；如遇非个人原因失效将按剩余额度比例售后处理。"
 )
 
@@ -537,6 +537,11 @@ def _adapt_delivery_text_for_channel(
             .replace("旺旺客服", "客服")
             .replace("在旺旺", "在聊天窗口")
             .replace("旺旺", "客服")
+            .replace("淘宝显示已发货", "平台显示已发货")
+            .replace("淘宝订单", "平台订单")
+            .replace("淘宝客服", "客服")
+            .replace("在淘宝", "在平台")
+            .replace("淘宝", "平台")
         )
     tip = (custom_aftersales_tip or "").strip()
     if tip:

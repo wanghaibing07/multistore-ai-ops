@@ -1,25 +1,92 @@
-const GMAIL_DOMAIN_TYPOS = new Set([
-  "gamil.com",
-  "gmial.com",
-  "gnail.com",
-  "gmal.com",
-  "gmali.com",
-  "gmaill.com",
-  "gmaik.com",
-  "gmil.com",
-  "gimail.com",
-  "gmail.con",
-  "gmail.co",
-  "gmail.cm",
-  "gmail.cmo",
-  "gmail.om",
-  "gmail.comm",
-  "gmail.cn",
-  "gmail.com.cn",
-  "gmai.com",
-  "googlemail.con",
-  "googlemal.com",
-]);
+const COMMON_EMAIL_DOMAIN_TYPOS: Record<string, string> = {
+  // gmail.com
+  "gamil.com": "gmail.com",
+  "gmial.com": "gmail.com",
+  "gnail.com": "gmail.com",
+  "gmal.com": "gmail.com",
+  "gmali.com": "gmail.com",
+  "gmaill.com": "gmail.com",
+  "gmaik.com": "gmail.com",
+  "gmil.com": "gmail.com",
+  "gimail.com": "gmail.com",
+  "gmail.con": "gmail.com",
+  "gmail.co": "gmail.com",
+  "gmail.cm": "gmail.com",
+  "gmail.cmo": "gmail.com",
+  "gmail.om": "gmail.com",
+  "gmail.comm": "gmail.com",
+  "gmail.cn": "gmail.com",
+  "gmail.com.cn": "gmail.com",
+  "gmai.com": "gmail.com",
+  "googlemail.con": "gmail.com",
+  "googlemal.com": "gmail.com",
+  // qq.com
+  "qq.con": "qq.com",
+  "qq.cm": "qq.com",
+  "qq.cmo": "qq.com",
+  "qq.om": "qq.com",
+  "qq.comm": "qq.com",
+  "qq.cn": "qq.com",
+  "qq.com.cn": "qq.com",
+  "qqq.com": "qq.com",
+  "q.com": "qq.com",
+  // 163.com
+  "163.con": "163.com",
+  "163.cm": "163.com",
+  "163.cmo": "163.com",
+  "163.om": "163.com",
+  "163.comm": "163.com",
+  "163.cn": "163.com",
+  "163.com.cn": "163.com",
+  "136.com": "163.com",
+  // outlook.com
+  "outlok.com": "outlook.com",
+  "outllok.com": "outlook.com",
+  "outloook.com": "outlook.com",
+  "otlook.com": "outlook.com",
+  "outlook.con": "outlook.com",
+  "outlook.cm": "outlook.com",
+  "outlook.cmo": "outlook.com",
+  "outlook.om": "outlook.com",
+  "outlook.comm": "outlook.com",
+  "outlook.cn": "outlook.com",
+  // hotmail.com
+  "hotmai.com": "hotmail.com",
+  "hotmal.com": "hotmail.com",
+  "hotmial.com": "hotmail.com",
+  "hotamil.com": "hotmail.com",
+  "hotmaill.com": "hotmail.com",
+  "hotmail.con": "hotmail.com",
+  "hotmail.cm": "hotmail.com",
+  "hotmail.cmo": "hotmail.com",
+  "hotmail.om": "hotmail.com",
+  // icloud.com
+  "iclod.com": "icloud.com",
+  "icoud.com": "icloud.com",
+  "icluod.com": "icloud.com",
+  "icould.com": "icloud.com",
+  "icloud.con": "icloud.com",
+  "icloud.cm": "icloud.com",
+  "icloud.cmo": "icloud.com",
+  "icloud.cn": "icloud.com",
+  // yahoo.com
+  "yaho.com": "yahoo.com",
+  "yahooo.com": "yahoo.com",
+  "yhoo.com": "yahoo.com",
+  "yaoo.com": "yahoo.com",
+  "yahoo.con": "yahoo.com",
+  "yahoo.cm": "yahoo.com",
+  "yahoo.cmo": "yahoo.com",
+  // foxmail.com
+  "foxmai.com": "foxmail.com",
+  "foxmal.com": "foxmail.com",
+  "foxmial.com": "foxmail.com",
+  "foxmaill.com": "foxmail.com",
+  "foxmail.con": "foxmail.com",
+  "foxmail.cm": "foxmail.com",
+  "foxmail.cmo": "foxmail.com",
+  "foxmail.cn": "foxmail.com",
+};
 
 const LOCAL_PART_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._%+-]{0,62}[A-Za-z0-9])?$/;
 const DOMAIN_PATTERN =
@@ -203,12 +270,13 @@ export function validateGmailInput(raw: string): GmailValidationResult {
     };
   }
 
-  if (GMAIL_DOMAIN_TYPOS.has(domainPart)) {
+  const suggestedDomain = COMMON_EMAIL_DOMAIN_TYPOS[domainPart];
+  if (suggestedDomain) {
     return {
       valid: false,
       normalized,
-      error: `后缀 @${domainPart} 好像拼错了`,
-      suggestion: `${localPart}@gmail.com`,
+      error: `后缀 @${domainPart} 好像拼错了，你是想填 @${suggestedDomain} 吗？`,
+      suggestion: `${localPart}@${suggestedDomain}`,
     };
   }
 

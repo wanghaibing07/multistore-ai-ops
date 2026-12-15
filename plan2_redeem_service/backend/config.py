@@ -71,6 +71,7 @@ class Settings:
     smtp_from: str = ""
     merchant_email: str = ""
     poll_interval_seconds: int = 1200
+    fast_poll_interval_seconds: int = 60
     poll_order_delay_seconds: float = 3.0
     purchasing_stuck_timeout_seconds: int = 300
     low_balance_auto_recovery_enabled: bool = True
@@ -79,6 +80,16 @@ class Settings:
     exclusive_sla_eta_text: str = "一般 3-7 小时内完成交付，最晚 24 小时"
     exclusive_admin_invite_email: str = ""
     exclusive_admin_fulfillment_provider: str = "canboso"
+    exclusive_admin_tier_strategy: str = "vip_first"
+    exclusive_admin_standard_product_id: str = "6b1698e604feb2c14e743f59"
+    exclusive_admin_standard_max_cost_usd: float = 74.0
+    exclusive_admin_vip_product_id: str = "6b1b706772c369a98dd224b9"
+    exclusive_admin_vip_max_cost_usd: float = 85.0
+    exclusive_admin_vip_pro_product_id: str = "6b1d4081160111bfb675e511"
+    exclusive_admin_vip_pro_max_cost_usd: float = 102.0
+    rate_limit_enabled: bool = True
+    public_code_rate_limit_per_min: int = 60
+    admin_login_rate_limit_per_min: int = 15
     dot_trigger_email: str = ""
     dot_reply_allowed_senders: str = ""
     dot_imap_enabled: bool = False
@@ -138,6 +149,7 @@ class Settings:
         converters = {
             "smtp_port": int,
             "poll_interval_seconds": int,
+            "fast_poll_interval_seconds": _parse_int_or_default(60),
             "poll_order_delay_seconds": _parse_float_or_default(3.0),
             "purchasing_stuck_timeout_seconds": int,
             "low_balance_auto_recovery_enabled": _parse_bool,
@@ -172,6 +184,16 @@ class Settings:
                 str(value).strip().lower() if value is not None else ""
             )
             or "canboso",
+            "exclusive_admin_tier_strategy": lambda value: (
+                str(value).strip().lower() if value is not None else ""
+            )
+            or "vip_first",
+            "exclusive_admin_standard_max_cost_usd": _parse_float_or_default(74.0),
+            "exclusive_admin_vip_max_cost_usd": _parse_float_or_default(85.0),
+            "exclusive_admin_vip_pro_max_cost_usd": _parse_float_or_default(102.0),
+            "rate_limit_enabled": _parse_bool,
+            "public_code_rate_limit_per_min": _parse_int_or_default(60),
+            "admin_login_rate_limit_per_min": _parse_int_or_default(15),
             "dot_imap_enabled": _parse_bool,
             "dot_imap_port": _parse_int_or_default(993),
             "dot_imap_poll_interval_seconds": _parse_int_or_default(30),
@@ -205,10 +227,18 @@ class Settings:
         Path(self.storage_dir).expanduser().mkdir(parents=True, exist_ok=True)
         if self.execution_mode not in {"dry_run", "live"}:
             raise ValueError("execution_mode must be dry_run or live")
+        if self.execution_mode == "live" and (self.admin_token or "").strip() in {"", "change-me"}:
+            raise ValueError("admin_token must be explicitly configured (not 'change-me') in live mode")
         if (self.tg_transport or "auto").strip().lower() not in {"auto", "telethon", "web"}:
             raise ValueError("tg_transport must be auto, telethon, or web")
         provider = (self.exclusive_admin_fulfillment_provider or "canboso").strip().lower()
         if provider not in {"canboso", "dot_email"}:
             raise ValueError("exclusive_admin_fulfillment_provider must be canboso or dot_email")
         self.exclusive_admin_fulfillment_provider = provider
+        tier_strategy = (self.exclusive_admin_tier_strategy or "vip_first").strip().lower()
+        if tier_strategy not in {"vip_first", "standard_only", "standard_then_vip", "vip_pro_first"}:
+            raise ValueError(
+                "exclusive_admin_tier_strategy must be vip_first, standard_only, standard_then_vip, or vip_pro_first"
+            )
+        self.exclusive_admin_tier_strategy = tier_strategy
 

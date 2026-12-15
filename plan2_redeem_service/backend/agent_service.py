@@ -43,6 +43,34 @@ PARTNER_REPLAY_TTL_SECONDS = 600.0
 _DUMMY_PASSWORD_HASH = "scrypt$" + ("00" * 16) + "$" + ("00" * 32)
 
 DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
+    "ultra_shared_slot": {
+        "default_price_fen": 0,
+        "suggested_retail_fen": 14800,
+        "agent_enabled": 0,
+        "max_qty_per_order": 5,
+        "min_upstream_reserve": 2,
+    },
+    "ultra_shared_slot_random": {
+        "default_price_fen": 14800,
+        "suggested_retail_fen": 17800,
+        "agent_enabled": 0,
+        "max_qty_per_order": 5,
+        "min_upstream_reserve": 2,
+    },
+    "ultra_exclusive_slot": {
+        "default_price_fen": 42800,
+        "suggested_retail_fen": 48800,
+        "agent_enabled": 0,
+        "max_qty_per_order": 3,
+        "min_upstream_reserve": 1,
+    },
+    "ultra_exclusive_admin": {
+        "default_price_fen": 62800,
+        "suggested_retail_fen": 69800,
+        "agent_enabled": 0,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 1,
+    },
     "gpt_plus_ggpay": {
         "default_price_fen": 4890,
         "suggested_retail_fen": 5690,
@@ -59,7 +87,7 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
     },
     "gpt_pro_100": {
         "default_price_fen": 52800,
-        "suggested_retail_fen": 54900,
+        "suggested_retail_fen": 54999,
         "agent_enabled": 1,
         "max_qty_per_order": 2,
         "min_upstream_reserve": 2,
@@ -88,6 +116,90 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
     "gpt_business_slot_renewable": {
         "default_price_fen": 13890,
         "suggested_retail_fen": 14990,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 2,
+    },
+    "gmail_ytb_trial": {
+        "default_price_fen": 990,
+        "suggested_retail_fen": 1490,
+        "agent_enabled": 1,
+        "max_qty_per_order": 50,
+        "min_upstream_reserve": 5,
+    },
+    "gmail_new_recovery": {
+        "default_price_fen": 990,
+        "suggested_retail_fen": 1490,
+        "agent_enabled": 1,
+        "max_qty_per_order": 50,
+        "min_upstream_reserve": 5,
+    },
+    "gmail_multi_trial": {
+        "default_price_fen": 1290,
+        "suggested_retail_fen": 1890,
+        "agent_enabled": 1,
+        "max_qty_per_order": 30,
+        "min_upstream_reserve": 5,
+    },
+    "gmail_old_ytb_trial": {
+        "default_price_fen": 1990,
+        "suggested_retail_fen": 2690,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 3,
+    },
+    "capcut_pro_30d": {
+        "default_price_fen": 1490,
+        "suggested_retail_fen": 1990,
+        "agent_enabled": 1,
+        "max_qty_per_order": 30,
+        "min_upstream_reserve": 5,
+    },
+    "canva_pro_1m": {
+        "default_price_fen": 690,
+        "suggested_retail_fen": 1290,
+        "agent_enabled": 1,
+        "max_qty_per_order": 50,
+        "min_upstream_reserve": 5,
+    },
+    "adobe_cc_account_1m": {
+        "default_price_fen": 9900,
+        "suggested_retail_fen": 11900,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 2,
+    },
+    "adobe_cc_slot_1m": {
+        "default_price_fen": 9500,
+        "suggested_retail_fen": 11500,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 2,
+    },
+    "claude_api_10m": {
+        "default_price_fen": 1590,
+        "suggested_retail_fen": 1990,
+        "agent_enabled": 1,
+        "max_qty_per_order": 50,
+        "min_upstream_reserve": 5,
+    },
+    "claude_api_50m": {
+        "default_price_fen": 2990,
+        "suggested_retail_fen": 3690,
+        "agent_enabled": 1,
+        "max_qty_per_order": 30,
+        "min_upstream_reserve": 5,
+    },
+    "claude_api_100m": {
+        "default_price_fen": 6290,
+        "suggested_retail_fen": 7490,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 3,
+    },
+    "claude_api_200m": {
+        "default_price_fen": 9490,
+        "suggested_retail_fen": 11290,
         "agent_enabled": 1,
         "max_qty_per_order": 10,
         "min_upstream_reserve": 2,
@@ -125,6 +237,27 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "suggested_retail_fen": 15990,
         "agent_enabled": 1,
         "max_qty_per_order": 5,
+        "min_upstream_reserve": 2,
+    },
+    "elevenlabs_131k": {
+        "default_price_fen": 2290,
+        "suggested_retail_fen": 2890,
+        "agent_enabled": 1,
+        "max_qty_per_order": 30,
+        "min_upstream_reserve": 3,
+    },
+    "elevenlabs_300k": {
+        "default_price_fen": 4890,
+        "suggested_retail_fen": 5890,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 3,
+    },
+    "elevenlabs_1m": {
+        "default_price_fen": 9590,
+        "suggested_retail_fen": 11290,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
         "min_upstream_reserve": 2,
     },
 }
@@ -1763,7 +1896,10 @@ class AgentService:
 
     def _get_upstream_sku_info_for_order(self, sku_key: str) -> dict[str, Any]:
         info = self.service.get_cached_upstream_sku_info(sku_key)
-        if info["upstream_available"] is None and self.settings.execution_mode == "live":
+        if (
+            (info["upstream_available"] is None or info["upstream_price_usd"] is None)
+            and self.settings.execution_mode == "live"
+        ):
             try:
                 self.service.canboso.list_products()
                 info = self.service.get_cached_upstream_sku_info(sku_key)
@@ -1812,7 +1948,18 @@ class AgentService:
     ) -> None:
         upstream_price_usd = upstream_info.get("upstream_price_usd")
         if upstream_price_usd is None:
-            return
+            if upstream_info.get("allow_missing_upstream_price"):
+                return
+            logger.warning(
+                "agent cost guard triggered: UPSTREAM_PRICE_UNAVAILABLE sku=%s unit_price_fen=%d",
+                sku_key,
+                unit_price_fen,
+            )
+            raise AgentServiceError(
+                "UPSTREAM_PRICE_UNAVAILABLE",
+                "上游实时报价暂不可用，为防定价倒挂已暂停出码，请稍后重试",
+                503,
+            )
         max_cost_usd = upstream_info.get("max_cost_usd")
         if max_cost_usd is not None and max_cost_usd > 0 and upstream_price_usd > max_cost_usd:
             logger.warning(

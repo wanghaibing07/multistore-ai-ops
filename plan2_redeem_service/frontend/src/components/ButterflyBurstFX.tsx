@@ -1,6 +1,11 @@
 import { useEffect, useRef } from "react";
 import { tsParticles, type Container } from "@tsparticles/engine";
 import { loadSlim } from "@tsparticles/slim";
+import {
+  BUTTERFLY_BURST_EVENT,
+  STICKER_STARDUST_EVENT,
+  type ParticleAnchorDetail,
+} from "../utils/butterflyEvents";
 import { prefersReducedMotion } from "../utils/viewTransition";
 
 const BUTTERFLY_SPRITE_URL = "/assets/stickers/butterfly-particle.png";
@@ -18,30 +23,36 @@ function ensureParticlesEngine(): Promise<void> {
 }
 
 function resolveAnchorCanvasCenter(
-  anchorEl: HTMLElement | null,
+  anchor: HTMLElement | ParticleAnchorDetail | null,
   container: Container
 ): { x: number; y: number } {
   const ratio = container.retina.pixelRatio || 1;
-  if (!anchorEl || typeof window === "undefined") {
+  if (!anchor || typeof window === "undefined") {
     return {
       x: (window.innerWidth * 0.5) * ratio,
       y: (window.innerHeight * 0.5) * ratio,
     };
   }
-  const rect = anchorEl.getBoundingClientRect();
+  if ("x" in anchor && "y" in anchor) {
+    return {
+      x: anchor.x * ratio,
+      y: anchor.y * ratio,
+    };
+  }
+  const rect = anchor.getBoundingClientRect();
   return {
     x: (rect.left + rect.width * 0.5) * ratio,
     y: (rect.top + rect.height * 0.5) * ratio,
   };
 }
 
-export function triggerButterflyBurst(anchorEl: HTMLElement | null): void {
+export function triggerButterflyBurst(anchor: HTMLElement | ParticleAnchorDetail | null): void {
   if (prefersReducedMotion() || !activeContainer) {
     return;
   }
   const container = activeContainer;
   const ratio = container.retina.pixelRatio || 1;
-  const center = resolveAnchorCanvasCenter(anchorEl, container);
+  const center = resolveAnchorCanvasCenter(anchor, container);
   const totalCount = 16;
 
   for (let index = 0; index < totalCount; index += 1) {
@@ -113,7 +124,7 @@ export function triggerButterflyBurst(anchorEl: HTMLElement | null): void {
   }
 }
 
-export function triggerStickerStardust(anchorEl: HTMLElement | null): void {
+export function triggerStickerStardust(anchor: HTMLElement | ParticleAnchorDetail | null): void {
   if (prefersReducedMotion() || !activeContainer) {
     return;
   }
@@ -125,7 +136,7 @@ export function triggerStickerStardust(anchorEl: HTMLElement | null): void {
 
   const container = activeContainer;
   const ratio = container.retina.pixelRatio || 1;
-  const center = resolveAnchorCanvasCenter(anchorEl, container);
+  const center = resolveAnchorCanvasCenter(anchor, container);
   const count = 4;
 
   for (let index = 0; index < count; index += 1) {
@@ -203,6 +214,17 @@ export function ButterflyBurstFX() {
     let cancelled = false;
     let mountedContainer: Container | undefined;
 
+    const onBurstEvent = (event: Event) => {
+      const detail = (event as CustomEvent<ParticleAnchorDetail>).detail ?? null;
+      triggerButterflyBurst(detail);
+    };
+    const onStardustEvent = (event: Event) => {
+      const detail = (event as CustomEvent<ParticleAnchorDetail>).detail ?? null;
+      triggerStickerStardust(detail);
+    };
+    window.addEventListener(BUTTERFLY_BURST_EVENT, onBurstEvent);
+    window.addEventListener(STICKER_STARDUST_EVENT, onStardustEvent);
+
     const preloadImages = [BUTTERFLY_SPRITE_URL, PETAL_SPRITE_URL].map((src) => {
       const img = new Image();
       img.decoding = "async";
@@ -267,6 +289,8 @@ export function ButterflyBurstFX() {
 
     return () => {
       cancelled = true;
+      window.removeEventListener(BUTTERFLY_BURST_EVENT, onBurstEvent);
+      window.removeEventListener(STICKER_STARDUST_EVENT, onStardustEvent);
       if (mountedContainer) {
         if (activeContainer === mountedContainer) {
           activeContainer = null;

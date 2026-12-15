@@ -245,6 +245,88 @@ export interface AdminLowBalanceRecoveryStatus {
   recovered_codes: string[];
 }
 
+export type AdminQuickFilter =
+  | "overdue_24h"
+  | "dot_timeout"
+  | "buyer_action"
+  | "stuck_purchasing"
+  | "needs_review"
+  | "exclusive_vip";
+
+export interface AdminSlaMetrics {
+  avg_fulfill_minutes_24h?: number | null;
+  p95_fulfill_minutes_24h?: number | null;
+  completed_24h?: number;
+  completed_7d?: number;
+  overdue_24h_count?: number;
+  dot_timeout_count?: number;
+  stuck_purchasing_count?: number;
+  buyer_action_count?: number;
+  needs_review_count?: number;
+  success_rate_24h?: number | null;
+}
+
+export interface AdminFinanceSummary {
+  spend_24h_usd?: number | null;
+  spend_7d_usd?: number | null;
+  spend_24h_rmb?: number | null;
+  spend_7d_rmb?: number | null;
+  fx_rate?: number | null;
+  orders_24h?: number;
+  orders_7d?: number;
+  estimated_runway_days?: number | null;
+  avg_daily_spend_usd?: number | null;
+}
+
+export interface AdminErrorTopItem {
+  error_code: string;
+  count: number;
+  latest_at?: string | null;
+  sample_message?: string | null;
+}
+
+export interface AdminUrgentOrderItem {
+  code: string;
+  sku_key: SkuKey;
+  sku_title?: string;
+  channel: Channel;
+  status: CodeStatus;
+  buyer_email_masked?: string | null;
+  buyer_email?: string | null;
+  fulfillment_provider?: string | null;
+  dot_stage?: string | null;
+  upstream_order_code?: string | null;
+  dot_ordered_seen?: boolean;
+  last_error_code?: string | null;
+  last_error_message?: string | null;
+  elapsed_minutes: number | null;
+  is_overdue_24h?: boolean;
+  urgent_reason?: string | null;
+  submitted_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AdminPollerHealth {
+  healthy?: boolean;
+  status?: string;
+  last_heartbeat_at?: string | null;
+  last_run_at?: string | null;
+  last_error?: string | null;
+  interval_seconds?: number | null;
+  stale_seconds?: number | null;
+}
+
+export interface AdminUpstreamHealthSummary {
+  total_skus?: number;
+  healthy_skus?: number;
+  broken_skus?: number;
+  missing_product_ids?: number;
+  out_of_stock_skus?: number;
+  price_exceeded_skus?: number;
+  checked_at?: string | null;
+  broken_sku_keys?: string[];
+}
+
 export interface AdminOverviewResponse {
   public_base_url: string;
   canboso: AdminCanbosoStatus;
@@ -253,6 +335,14 @@ export interface AdminOverviewResponse {
   telegram_warranty?: AdminTelegramWarrantyStatus;
   telegram_bot_delivery?: AdminTelegramWarrantyStatus;
   low_balance_recovery?: AdminLowBalanceRecoveryStatus;
+  canboso_degraded?: boolean;
+  canboso_error?: string | null;
+  sla_metrics?: AdminSlaMetrics | null;
+  finance_summary?: AdminFinanceSummary | null;
+  error_top?: AdminErrorTopItem[];
+  urgent_orders?: AdminUrgentOrderItem[];
+  poller_health?: AdminPollerHealth | null;
+  upstream_health_summary?: AdminUpstreamHealthSummary | null;
 }
 
 export interface AdminCodeSummary {
@@ -689,6 +779,12 @@ export interface AdminChannel16688RestockResponse {
 }
 
 export type ExclusiveFulfillmentProvider = "canboso" | "dot_email";
+export type ExclusiveAdminTierStrategy =
+  | "vip_first"
+  | "standard_only"
+  | "standard_then_vip"
+  | "vip_pro_first";
+export type ExclusiveTierOverride = "vip" | "standard" | "vip_pro";
 
 export interface AdminExclusiveSettingsCapabilities {
   smtp_configured: boolean;
@@ -701,6 +797,13 @@ export interface AdminExclusiveSettingsCapabilities {
 export interface AdminExclusiveSettingsResponse {
   exclusive_admin_invite_email: string;
   exclusive_admin_fulfillment_provider: ExclusiveFulfillmentProvider;
+  exclusive_admin_tier_strategy?: ExclusiveAdminTierStrategy;
+  exclusive_admin_standard_product_id?: string | null;
+  exclusive_admin_standard_max_cost_usd?: number | null;
+  exclusive_admin_vip_product_id?: string | null;
+  exclusive_admin_vip_max_cost_usd?: number | null;
+  exclusive_admin_vip_pro_product_id?: string | null;
+  exclusive_admin_vip_pro_max_cost_usd?: number | null;
   dot_trigger_email: string;
   dot_reply_allowed_senders: string;
   dot_imap_enabled: boolean;
@@ -712,10 +815,97 @@ export interface AdminExclusiveSettingsResponse {
 export interface AdminUpdateExclusiveSettingsRequest {
   exclusive_admin_invite_email?: string | null;
   exclusive_admin_fulfillment_provider?: ExclusiveFulfillmentProvider | null;
+  exclusive_admin_tier_strategy?: ExclusiveAdminTierStrategy | null;
+  exclusive_admin_standard_product_id?: string | null;
+  exclusive_admin_standard_max_cost_usd?: number | null;
+  exclusive_admin_vip_product_id?: string | null;
+  exclusive_admin_vip_max_cost_usd?: number | null;
+  exclusive_admin_vip_pro_product_id?: string | null;
+  exclusive_admin_vip_pro_max_cost_usd?: number | null;
   dot_trigger_email?: string | null;
   dot_reply_allowed_senders?: string | null;
   dot_imap_enabled?: boolean | null;
   dot_reply_timeout_minutes?: number | null;
+}
+
+export type AdminBatchActionType = "retry" | "recheck" | "revoke" | "switch_to_canboso";
+
+export interface AdminBatchActionRequest {
+  codes: string[];
+  action: AdminBatchActionType;
+  tier_override?: ExclusiveTierOverride;
+  reason?: string;
+}
+
+export interface AdminBatchActionResultItem {
+  code: string;
+  ok: boolean;
+  status?: string;
+  error_code?: string;
+  message?: string;
+  error?: string;
+}
+
+export interface AdminBatchActionResponse {
+  ok: boolean;
+  action: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: AdminBatchActionResultItem[];
+}
+
+export interface AdminUpstreamCandidateItem {
+  product_id: string;
+  name?: string;
+  title?: string;
+  price_usd?: number | null;
+  available?: number | null;
+  score?: number | null;
+}
+
+export interface AdminUpstreamCatalogHealthItem {
+  sku_key: SkuKey | string;
+  sku_title?: string;
+  title?: string;
+  configured_product_id?: string | null;
+  canboso_product_id?: string | null;
+  healthy?: boolean;
+  status?: "ok" | "healthy" | "missing" | "out_of_stock" | "price_exceeded" | "error" | string;
+  current_price_usd?: number | null;
+  max_cost_usd?: number | null;
+  available?: number | null;
+  upstream_name?: string | null;
+  error?: string | null;
+  suggested_product_id?: string | null;
+  candidates?: AdminUpstreamCandidateItem[];
+}
+
+export interface AdminUpstreamCatalogHealthResponse {
+  ok?: boolean;
+  checked_at?: string | null;
+  total?: number;
+  healthy_count?: number;
+  broken_count?: number;
+  error?: string | null;
+  items: AdminUpstreamCatalogHealthItem[];
+  catalog_items?: AdminUpstreamCandidateItem[];
+}
+
+export interface AdminUpstreamRebindSkuRequest {
+  sku_key: SkuKey | string;
+  canboso_product_id?: string;
+  product_id?: string;
+  max_cost_usd?: number | null;
+}
+
+export interface AdminUpstreamRebindSkuResponse {
+  ok: boolean;
+  sku_key: string;
+  canboso_product_id?: string;
+  product_id?: string;
+  message?: string;
+  sku?: AdminSkuStatus;
 }
 
 export interface AdminDotSyncRepliesResponse {

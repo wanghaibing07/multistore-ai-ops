@@ -19,7 +19,11 @@ import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
 import { useToast } from "../../components/ToastProvider";
-import type { AdminCodeDetail, AdminDotUpdateRequest } from "../../types/api";
+import type {
+  AdminCodeDetail,
+  AdminDotUpdateRequest,
+  ExclusiveTierOverride,
+} from "../../types/api";
 import {
   formatDateTime,
   formatElapsedMinutes,
@@ -118,9 +122,48 @@ function buildDisputeEvidenceSummary(detail: AdminCodeDetail): string {
   return lines.join("\n");
 }
 
+function buildBuyerReassuranceCopy(detail: AdminCodeDetail): string {
+  const skuLabel = detail.sku_title || getSkuShortLabel(detail.sku_key);
+  const isExclusive = isExclusiveUltraSku(detail.sku_key);
+  const isDirectAccount = isDirectAccountSku(detail.sku_key, detail.product_type);
+  const dotStage = (detail.dot_stage || "").toLowerCase();
+  const errCode = (detail.last_error_code || "").toUpperCase();
+
+  if (detail.status === "completed") {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）已处理完成。请重新打开提货链接 ${detail.redeem_url} 查看最新状态与使用说明，如有任何使用疑问随时联系我们。`;
+  }
+  if (detail.status === "revoked") {
+    return `您好，兑换码 ${detail.code} 当前已作废失效，无法继续提货。如您正在办理退款或换码，请通过购买平台订单联系客服核对。`;
+  }
+  if (detail.status === "unused") {
+    return `您好，您的「${skuLabel}」兑换码 ${detail.code} 尚未提交使用。请打开自助提货页 ${detail.redeem_url} 按页面指引填写信息提交，系统会自动为您安排开通。`;
+  }
+  if (detail.status === "delivered_pending_warranty") {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）已下发核心交付信息，请打开提货页 ${detail.redeem_url} 按页面步骤完成后续激活与质保登记，登记后即可同步生效完整质保。`;
+  }
+  if (errCode === "DOT_PAYMENT_PROFILE_OPEN" || dotStage === "payment_profile_open") {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）目前检测到账号仍有未关闭的 Google 付款资料，导致无法加入套餐。请先前往 pay.google.com 的「设置」底部关闭付款资料，完成后告诉我们，我们立刻重新为您安排处理。`;
+  }
+  if (errCode === "DOT_INVITE_MISSING" || dotStage === "invite_missing") {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）暂未检测到家庭组邀请邮件。请打开提货页 ${detail.redeem_url} 核对接收邮箱是否拼写完全一致，重新发送家庭组邀请后回复我们，我们第一时间为您跟进开通。`;
+  }
+  if (detail.status === "needs_manual_review") {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）已进入人工优先排查通道，客服正在为您核对并重新安排开通，无需重复提交。进度更新后提货页 ${detail.redeem_url} 会同步展示，感谢耐心等待！`;
+  }
+  if (isExclusive) {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）已进入独享整组极速通道排队处理中，系统会自动跟进开通进度。请稍候片刻并留意提货页 ${detail.redeem_url} 的实时更新。`;
+  }
+  if (isDirectAccount) {
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）正在自动配发账号凭据，完成后会直接显示在提货页 ${detail.redeem_url}，请稍候刷新查看。`;
+  }
+  return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）正在自动开通席位中，开通后邀请邮件会发往您提交的邮箱（请注意查看收件箱及垃圾邮件），也可随时刷新提货页 ${detail.redeem_url} 查看最新进度。`;
+}
+
 interface AdminOrderDrawerProps {
   token: string;
   code: string | null;
+  orderCodes?: string[];
+  onSelectCode?: (code: string) => void;
   onClose: () => void;
   onUnauthorized: () => void;
   onMutated: () => void;
@@ -129,6 +172,8 @@ interface AdminOrderDrawerProps {
 export function AdminOrderDrawer({
   token,
   code,
+  orderCodes,
+  onSelectCode,
   onClose,
   onUnauthorized,
   onMutated,
@@ -194,8 +239,20 @@ export function AdminOrderDrawer({
   const [dotPollNow, setDotPollNow] = useState(false);
   const [dotUpdateNote, setDotUpdateNote] = useState("");
   const [dotBuyerHint, setDotBuyerHint] = useState("");
+  const [switchCanbosoTier, setSwitchCanbosoTier] = useState<ExclusiveTierOverride | "">("");
+  const [switchCanbosoConfirmOpen, setSwitchCanbosoConfirmOpen] = useState(false);
+  const [switchingCanboso, setSwitchingCanboso] = useState(false);
   const activeCodeRef = useRef(code);
   activeCodeRef.current = code;
+
+  const currentOrderIndex =
+    code && orderCodes && orderCodes.length > 0 ? orderCodes.indexOf(code) : -1;
+  const prevOrderCode =
+    currentOrderIndex > 0 && orderCodes ? orderCodes[currentOrderIndex - 1] ?? null : null;
+  const nextOrderCode =
+    currentOrderIndex >= 0 && orderCodes && currentOrderIndex < orderCodes.length - 1
+      ? orderCodes[currentOrderIndex + 1] ?? null
+      : null;
 
   const loadDetail = useCallback(async () => {
     if (!code) return;
@@ -224,6 +281,10 @@ export function AdminOrderDrawer({
     setDetail(null);
     setError(null);
     setScreenshotZoomOpen(false);
+    setPolling(false);
+    setAcking(false);
+    setForwarding(false);
+    setTogglingActivation(false);
     setOverridePriceLimit(false);
     setForceNewOrder(false);
     setNewBuyerEmail("");
@@ -231,8 +292,10 @@ export function AdminOrderDrawer({
     setMerchantVerifiedOrderNo("");
     setMerchantVerifiedRecipientEmail("");
     setRetryConfirmOpen(false);
+    setRetrying(false);
     setResetNote("");
     setResetConfirmOpen(false);
+    setResetting(false);
     setManualDeliveryText("");
     setManualDeliveryNote("");
     setManualDeliveryConfirmOpen(false);
@@ -241,11 +304,13 @@ export function AdminOrderDrawer({
     setActivationNote("");
     setRevokeReason("买家退款或手动作废");
     setRevokeConfirmOpen(false);
+    setRevoking(false);
     setRevokeForceRequired(false);
     setRevokeForceConfirmed(false);
     setRevokeForceMessage(null);
     setRefundAmountInput("");
     setRefundNoteInput("");
+    setSavingRefund(false);
     setDotDispatching(false);
     setDotDispatchConfirmOpen(false);
     setDotCompleteConfirmOpen(false);
@@ -257,6 +322,9 @@ export function AdminOrderDrawer({
     setDotPollNow(false);
     setDotUpdateNote("");
     setDotBuyerHint("");
+    setSwitchCanbosoTier("");
+    setSwitchCanbosoConfirmOpen(false);
+    setSwitchingCanboso(false);
     if (code) {
       void loadDetail();
     }
@@ -325,20 +393,48 @@ export function AdminOrderDrawer({
   useEffect(() => {
     if (!code) return;
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (screenshotZoomOpen) {
-        setScreenshotZoomOpen(false);
+      if (document.body.dataset.commandPaletteOpen === "1") {
         return;
       }
+      const hasModalOpen =
+        retryConfirmOpen ||
+        resetConfirmOpen ||
+        manualDeliveryConfirmOpen ||
+        revokeConfirmOpen ||
+        dotDispatchConfirmOpen ||
+        dotCompleteConfirmOpen ||
+        switchCanbosoConfirmOpen;
+
+      if (event.key === "Escape") {
+        if (screenshotZoomOpen) {
+          setScreenshotZoomOpen(false);
+          return;
+        }
+        if (!hasModalOpen) {
+          onClose();
+        }
+        return;
+      }
+
+      if (screenshotZoomOpen || hasModalOpen || event.isComposing) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
       if (
-        !retryConfirmOpen &&
-        !resetConfirmOpen &&
-        !manualDeliveryConfirmOpen &&
-        !revokeConfirmOpen &&
-        !dotDispatchConfirmOpen &&
-        !dotCompleteConfirmOpen
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
       ) {
-        onClose();
+        return;
+      }
+
+      if ((event.key === "j" || event.key === "J") && nextOrderCode && onSelectCode) {
+        event.preventDefault();
+        onSelectCode(nextOrderCode);
+      } else if ((event.key === "k" || event.key === "K") && prevOrderCode && onSelectCode) {
+        event.preventDefault();
+        onSelectCode(prevOrderCode);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -348,22 +444,65 @@ export function AdminOrderDrawer({
     dotCompleteConfirmOpen,
     dotDispatchConfirmOpen,
     manualDeliveryConfirmOpen,
+    nextOrderCode,
     onClose,
+    onSelectCode,
+    prevOrderCode,
     resetConfirmOpen,
     retryConfirmOpen,
     revokeConfirmOpen,
     screenshotZoomOpen,
+    switchCanbosoConfirmOpen,
   ]);
 
   if (!code) {
     return null;
   }
 
+  const handleSwitchToCanbosoConfirm = async () => {
+    const targetCode = code;
+    setSwitchingCanboso(true);
+    try {
+      const updated = await retryAdminCode(token, targetCode, {
+        force_provider: "canboso",
+        ...(switchCanbosoTier ? { tier_override: switchCanbosoTier } : {}),
+        force_new_order: true,
+        note: `抽屉一键转 Canboso（${switchCanbosoTier || "auto"}）极速直连重下`,
+      });
+      if (activeCodeRef.current !== targetCode) {
+        return;
+      }
+      setDetail(updated);
+      setSwitchCanbosoConfirmOpen(false);
+      pushToast(`已将 ${targetCode} 切至 Canboso 极速直连重下`, "success");
+      onMutated();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (activeCodeRef.current !== targetCode) {
+        return;
+      }
+      pushToast(
+        caught instanceof ApiError ? caught.message : "切换 Canboso 极速直连失败",
+        "error"
+      );
+    } finally {
+      if (activeCodeRef.current === targetCode) {
+        setSwitchingCanboso(false);
+      }
+    }
+  };
+
   const handlePoll = async () => {
+    const targetCode = code;
     setPolling(true);
     try {
-      const updated = await pollAdminCode(token, code);
-      setDetail(updated);
+      const updated = await pollAdminCode(token, targetCode);
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+      }
       onMutated();
       pushToast("已刷新上游最新进度", "success");
     } catch (caught) {
@@ -373,16 +512,21 @@ export function AdminOrderDrawer({
       }
       pushToast(caught instanceof ApiError ? caught.message : "查上游进度失败，请稍后重试", "error");
     } finally {
-      setPolling(false);
+      if (activeCodeRef.current === targetCode) {
+        setPolling(false);
+      }
     }
   };
 
   const handleAckWarranty = async () => {
+    const targetCode = code;
     setAcking(true);
     try {
-      const updated = await ackAdminWarranty(token, code, ackNote.trim());
-      setDetail(updated);
-      setAckNote("");
+      const updated = await ackAdminWarranty(token, targetCode, ackNote.trim());
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+        setAckNote("");
+      }
       onMutated();
       pushToast("已标记发给官方报备", "success");
     } catch (caught) {
@@ -392,15 +536,20 @@ export function AdminOrderDrawer({
       }
       pushToast(caught instanceof ApiError ? caught.message : "标记保修报备失败", "error");
     } finally {
-      setAcking(false);
+      if (activeCodeRef.current === targetCode) {
+        setAcking(false);
+      }
     }
   };
 
   const handleForwardWarranty = async () => {
+    const targetCode = code;
     setForwarding(true);
     try {
-      const updated = await forwardAdminWarranty(token, code);
-      setDetail(updated);
+      const updated = await forwardAdminWarranty(token, targetCode);
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+      }
       onMutated();
       if (
         updated.warranty?.status === "registered_upstream" ||
@@ -424,8 +573,10 @@ export function AdminOrderDrawer({
       }
       pushToast(caught instanceof ApiError ? caught.message : "重发 TG 报备失败", "error");
       try {
-        const refreshed = await getAdminCodeDetail(token, code);
-        setDetail(refreshed);
+        const refreshed = await getAdminCodeDetail(token, targetCode);
+        if (activeCodeRef.current === targetCode) {
+          setDetail(refreshed);
+        }
         onMutated();
       } catch (refreshError) {
         if (refreshError instanceof ApiError && refreshError.status === 401) {
@@ -434,7 +585,9 @@ export function AdminOrderDrawer({
         }
       }
     } finally {
-      setForwarding(false);
+      if (activeCodeRef.current === targetCode) {
+        setForwarding(false);
+      }
     }
   };
 
@@ -476,10 +629,11 @@ export function AdminOrderDrawer({
   };
 
   const handleRetryConfirm = async () => {
-    if (retrying || !canRetry || !newBuyerEmailReady || detail?.code !== code) return;
+    const targetCode = code;
+    if (retrying || !canRetry || !newBuyerEmailReady || detail?.code !== targetCode) return;
     setRetrying(true);
     try {
-      const updated = await retryAdminCode(token, code, {
+      const updated = await retryAdminCode(token, targetCode, {
         override_price_limit: overridePriceLimit,
         note: retryNote.trim() || undefined,
         merchant_verified_order_no: merchantVerifiedOrderNo.trim() || undefined,
@@ -490,14 +644,16 @@ export function AdminOrderDrawer({
             ? newBuyerEmailValidation.normalized
             : undefined,
       });
-      setDetail(updated);
-      setRetryConfirmOpen(false);
-      setOverridePriceLimit(false);
-      setForceNewOrder(false);
-      setNewBuyerEmail("");
-      setRetryNote("");
-      setMerchantVerifiedOrderNo("");
-      setMerchantVerifiedRecipientEmail("");
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+        setRetryConfirmOpen(false);
+        setOverridePriceLimit(false);
+        setForceNewOrder(false);
+        setNewBuyerEmail("");
+        setRetryNote("");
+        setMerchantVerifiedOrderNo("");
+        setMerchantVerifiedRecipientEmail("");
+      }
       onMutated();
       if (updated.upstream_order_code) {
         pushToast("已取得上游订单号", "success");
@@ -507,33 +663,44 @@ export function AdminOrderDrawer({
         onUnauthorized();
         return;
       }
-      void loadDetail();
+      if (activeCodeRef.current === targetCode) {
+        void loadDetail();
+      }
       pushToast(caught instanceof ApiError ? caught.message : "重新下单失败，请稍后排查", "error");
     } finally {
-      setRetrying(false);
+      if (activeCodeRef.current === targetCode) {
+        setRetrying(false);
+      }
     }
   };
 
   const handleResetUnusedConfirm = async () => {
-    if (resetting || !canResetUnused || detail?.code !== code) return;
+    const targetCode = code;
+    if (resetting || !canResetUnused || detail?.code !== targetCode) return;
     setResetting(true);
     try {
-      const updated = await resetAdminCodeToUnused(token, code, resetNote.trim());
-      setDetail(updated);
-      setResetConfirmOpen(false);
-      setResetNote("");
+      const updated = await resetAdminCodeToUnused(token, targetCode, resetNote.trim());
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+        setResetConfirmOpen(false);
+        setResetNote("");
+      }
       onMutated();
-      pushToast(`兑换码 ${code} 已退回待提货，买家可用原码重新提交`, "success");
+      pushToast(`兑换码 ${targetCode} 已退回待提货，买家可用原码重新提交`, "success");
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
         return;
       }
-      setResetConfirmOpen(false);
-      void loadDetail();
+      if (activeCodeRef.current === targetCode) {
+        setResetConfirmOpen(false);
+        void loadDetail();
+      }
       pushToast(caught instanceof ApiError ? caught.message : "退回待提货失败", "error");
     } finally {
-      setResetting(false);
+      if (activeCodeRef.current === targetCode) {
+        setResetting(false);
+      }
     }
   };
 
@@ -583,37 +750,45 @@ export function AdminOrderDrawer({
     if (revokeForceRequired && !revokeForceConfirmed) {
       return;
     }
+    const targetCode = code;
     setRevoking(true);
     try {
       const updated = await revokeAdminCode(
         token,
-        code,
+        targetCode,
         revokeReason.trim() || "商家手动作废",
         revokeForceRequired && revokeForceConfirmed
       );
-      setDetail(updated);
-      closeRevokeDialog();
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+        closeRevokeDialog();
+      }
       onMutated();
-      pushToast(`兑换码 ${code} 已作废`, "success");
+      pushToast(`兑换码 ${targetCode} 已作废`, "success");
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
         return;
       }
       if (caught instanceof ApiError && caught.status === 409 && caught.errorCode === "UPSTREAM_ORDER_ACTIVE") {
-        setRevokeForceRequired(true);
-        setRevokeForceConfirmed(false);
-        setRevokeForceMessage(caught.message);
+        if (activeCodeRef.current === targetCode) {
+          setRevokeForceRequired(true);
+          setRevokeForceConfirmed(false);
+          setRevokeForceMessage(caught.message);
+        }
         pushToast("上游订单仍活跃，如需强制本地作废请勾选二次确认", "error");
         return;
       }
       pushToast(caught instanceof ApiError ? caught.message : "作废操作失败", "error");
     } finally {
-      setRevoking(false);
+      if (activeCodeRef.current === targetCode) {
+        setRevoking(false);
+      }
     }
   };
 
   const handleSaveUpstreamRefund = async () => {
+    const targetCode = code;
     const rawText = refundAmountInput.trim();
     if (!rawText) {
       pushToast("请填写上游实退金额（USD），无退款可填 0", "error");
@@ -626,11 +801,13 @@ export function AdminOrderDrawer({
     }
     setSavingRefund(true);
     try {
-      const updated = await recordAdminUpstreamRefund(token, code, {
+      const updated = await recordAdminUpstreamRefund(token, targetCode, {
         upstream_refund_usd: parsedAmount,
         note: refundNoteInput.trim(),
       });
-      setDetail(updated);
+      if (activeCodeRef.current === targetCode) {
+        setDetail(updated);
+      }
       onMutated();
       pushToast(`已登记上游实退 ${formatUsd(parsedAmount)}`, "success");
     } catch (caught) {
@@ -640,7 +817,9 @@ export function AdminOrderDrawer({
       }
       pushToast(caught instanceof ApiError ? caught.message : "保存上游实退登记失败", "error");
     } finally {
-      setSavingRefund(false);
+      if (activeCodeRef.current === targetCode) {
+        setSavingRefund(false);
+      }
     }
   };
 
@@ -907,14 +1086,45 @@ export function AdminOrderDrawer({
                 </>
               )}
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              aria-label="关闭订单详情"
-              onClick={onClose}
-            >
-              <CastoriceIcon name="close" size={19} />
-            </button>
+            <div className="drawer-header-actions">
+              {orderCodes && orderCodes.length > 1 && currentOrderIndex >= 0 && onSelectCode ? (
+                <div className="drawer-nav-group" role="group" aria-label="上下单连审导航">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={!prevOrderCode}
+                    title="上一单（快捷键 K）"
+                    aria-label="上一单（快捷键 K）"
+                    onClick={() => prevOrderCode && onSelectCode(prevOrderCode)}
+                  >
+                    <CastoriceIcon name="arrow-left" size={15} />
+                    <span>K</span>
+                  </button>
+                  <span className="drawer-nav-counter mono tabular">
+                    {currentOrderIndex + 1}/{orderCodes.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={!nextOrderCode}
+                    title="下一单（快捷键 J）"
+                    aria-label="下一单（快捷键 J）"
+                    onClick={() => nextOrderCode && onSelectCode(nextOrderCode)}
+                  >
+                    <span>J</span>
+                    <CastoriceIcon name="arrow-right" size={15} />
+                  </button>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                aria-label="关闭订单详情"
+                onClick={onClose}
+              >
+                <CastoriceIcon name="close" size={19} />
+              </button>
+            </div>
           </header>
 
           <div className="drawer-body">
@@ -950,6 +1160,12 @@ export function AdminOrderDrawer({
                   <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
                     <strong style={{ fontSize: 14 }}>基础信息</strong>
                     <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <CopyButton
+                        text={buildBuyerReassuranceCopy(detail)}
+                        label="复制买家安抚话术"
+                        toastMessage="已复制买家安抚话术，可直接发送给买家"
+                        variant="primary"
+                      />
                       <CopyButton
                         text={buildDisputeEvidenceSummary(detail)}
                         label="复制举证摘要"
@@ -1531,33 +1747,46 @@ export function AdminOrderDrawer({
                             <span className="badge badge-neutral">未触发 Dot</span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          className={`btn btn-secondary btn-sm ${dotDispatching ? "is-loading" : ""}`}
-                          disabled={!canDispatchDot || dotDispatching}
-                          aria-busy={dotDispatching}
-                          title={
-                            dotBlockedByExistingUpstream
-                              ? "该非 Dot 订单已有有效上游单号，已禁止发 Dot 派单邮件以防双渠道重复扣费"
-                              : undefined
-                          }
-                          onClick={() => {
-                            setDotDispatchConfirmOpen(true);
-                          }}
-                        >
-                          <CastoriceIcon
-                            name={dotDispatching ? "refresh" : "mail"}
-                            size={15}
-                            spin={dotDispatching}
-                          />
-                          <span>
-                            {dotDispatching
-                              ? "发送中..."
-                              : dotAlreadyDispatched
-                              ? "重发 Dot 派单邮件"
-                              : "发送 Dot 派单邮件"}
-                          </span>
-                        </button>
+                        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                          {detail.status !== "completed" && detail.status !== "revoked" ? (
+                            <button
+                              type="button"
+                              className={`btn btn-primary btn-sm ${switchingCanboso ? "is-loading" : ""}`}
+                              disabled={switchingCanboso}
+                              onClick={() => setSwitchCanbosoConfirmOpen(true)}
+                            >
+                              <CastoriceIcon name="zap" size={15} />
+                              <span>一键转 Canboso 极速直连重下</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={`btn btn-secondary btn-sm ${dotDispatching ? "is-loading" : ""}`}
+                            disabled={!canDispatchDot || dotDispatching}
+                            aria-busy={dotDispatching}
+                            title={
+                              dotBlockedByExistingUpstream
+                                ? "该非 Dot 订单已有有效上游单号，已禁止发 Dot 派单邮件以防双渠道重复扣费"
+                                : undefined
+                            }
+                            onClick={() => {
+                              setDotDispatchConfirmOpen(true);
+                            }}
+                          >
+                            <CastoriceIcon
+                              name={dotDispatching ? "refresh" : "mail"}
+                              size={15}
+                              spin={dotDispatching}
+                            />
+                            <span>
+                              {dotDispatching
+                                ? "发送中..."
+                                : dotAlreadyDispatched
+                                ? "重发 Dot 派单邮件"
+                                : "发送 Dot 派单邮件"}
+                            </span>
+                          </button>
+                        </div>
                       </div>
 
                       {dotBlockedByExistingUpstream && (
@@ -1946,9 +2175,22 @@ export function AdminOrderDrawer({
                     {showDotRetryGuard && (
                       <div className="callout callout-info" role="note">
                         <CastoriceIcon name="alert" size={20} className="callout-icon" />
-                        <div>
-                          <strong>Dot 渠道防跨通道扣费保护：</strong>
-                          该订单已进入 Dot 自动化履约流程，已屏蔽旧 Canboso 重试/重下入口；如需重新派单或人工完结，请使用上方「Dot 自动化履约」区块操作。
+                        <div className="stack-sm" style={{ gap: 8 }}>
+                          <div>
+                            <strong>Dot 遗留通道已超时或卡单？</strong>
+                            默认屏蔽普通重试以防双扣费；若确认需要改走更稳定的 Canboso 极速直连通道，可点下方按钮强制切换并重下。
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={switchingCanboso}
+                              onClick={() => setSwitchCanbosoConfirmOpen(true)}
+                            >
+                              <CastoriceIcon name="zap" size={15} />
+                              <span>一键转 Canboso 极速直连重下</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -2475,6 +2717,41 @@ export function AdminOrderDrawer({
         <p>
           标记完成后，买家端将立即显示「开通完成」，且不可再通过常规流程重派或回填。请确认店铺会员邮箱确实已进入买家家庭组后再继续。
         </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={switchCanbosoConfirmOpen}
+        title="确认切至 Canboso 极速直连重下？"
+        confirmLabel="确认切换并重下"
+        confirmVariant="primary"
+        busy={switchingCanboso}
+        onConfirm={() => void handleSwitchToCanbosoConfirm()}
+        onClose={() => {
+          if (!switchingCanboso) setSwitchCanbosoConfirmOpen(false);
+        }}
+      >
+        <p>
+          将为兑换码 <strong className="mono">{code}</strong> 强制改走{" "}
+          <strong>Canboso 极速直连</strong> 通道重新下单，不再继续等待遗留 Dot 邮件回信。
+        </p>
+        <div className="field-group">
+          <label className="field-label" htmlFor="drawer-switch-canboso-tier">
+            <span>指定优先梯队档位</span>
+          </label>
+          <select
+            id="drawer-switch-canboso-tier"
+            className="select"
+            value={switchCanbosoTier}
+            onChange={(event) =>
+              setSwitchCanbosoTier(event.target.value as ExclusiveTierOverride | "")
+            }
+          >
+            <option value="">按系统策略路由（默认 VIP 优先，缺货自动降级标准档）</option>
+            <option value="vip">仅走 VIP 优先档（稳定性高）</option>
+            <option value="standard">仅走 Standard 标准档（性价比优先）</option>
+            <option value="vip_pro">仅走 VIP Pro 高配档</option>
+          </select>
+        </div>
       </ConfirmDialog>
 
       <ConfirmDialog

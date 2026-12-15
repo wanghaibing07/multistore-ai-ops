@@ -668,18 +668,20 @@ class DryRunCanboso:
         self.balance = initial_balance
         self.products = {
             "6ac26aaeec73a42d6430a837": {"productId": "6ac26aaeec73a42d6430a837", "name": "Google AI Ultra shared slot", "productType": "slot", "price": {"amount": 13.47, "currency": "USD"}, "availability": {"available": None}},
-            "6aa13981fcf511ee841365b2": {"productId": "6aa13981fcf511ee841365b2", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
+            "6b20106bc3fc8a99a255b9e7": {"productId": "6b20106bc3fc8a99a255b9e7", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
             "6b1103e116018071fe89a263": {"productId": "6b1103e116018071fe89a263", "name": "SLOT VEO3 Ultra x20 全额配额独用 – 1个月全保修", "productType": "slot", "price": {"amount": 49.38, "currency": "USD"}, "availability": {"available": None}},
-            "6b1698e604feb2c14e743f59": {"productId": "6b1698e604feb2c14e743f59", "name": "ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 68.24, "currency": "USD"}, "availability": {"available": 340}, "purchaseRequirements": {}},
+            "6b1698e604feb2c14e743f59": {"productId": "6b1698e604feb2c14e743f59", "name": "ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 68.60, "currency": "USD"}, "availability": {"available": 340}, "purchaseRequirements": {}},
+            "6b1b706772c369a98dd224b9": {"productId": "6b1b706772c369a98dd224b9", "name": "VIP ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 80.04, "currency": "USD"}, "availability": {"available": 120}, "purchaseRequirements": {}},
+            "6b1d4081160111bfb675e511": {"productId": "6b1d4081160111bfb675e511", "name": "VIP PRO ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 95.28, "currency": "USD"}, "availability": {"available": 45}, "purchaseRequirements": {}},
             "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus VIP PRO 30d", "productType": "account", "price": {"amount": 5.75, "currency": "USD"}, "availability": {"available": 10}},
             "6ae0c5f5c0080f9e151d5c21": {"productId": "6ae0c5f5c0080f9e151d5c21", "name": "ChatGPT Plus VIP Standard 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},
             "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 10x 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
             "6af5b74797bebbcda854bbac": {"productId": "6af5b74797bebbcda854bbac", "name": "ChatGPT Pro 200 20x 24h", "productType": "account", "price": {"amount": 87.39, "currency": "USD"}, "availability": {"available": 10}},
             "6af5b78c97bebbcda854db3f": {"productId": "6af5b78c97bebbcda854db3f", "name": "ChatGPT Pro 500 50x 24h", "productType": "account", "price": {"amount": 141.71, "currency": "USD"}, "availability": {"available": 10}},
             "6b105c82466cf27600359526": {"productId": "6b105c82466cf27600359526", "name": "Gmail Stable YTB Trial", "productType": "account", "price": {"amount": 0.96, "currency": "USD"}, "availability": {"available": 126}},
-            "6b05b9119363e03673ecb940": {"productId": "6b05b9119363e03673ecb940", "name": "Gmail Multi Trial", "productType": "account", "price": {"amount": 1.22, "currency": "USD"}, "availability": {"available": 50}},
+            "6b1711233c147a05e8ec67b3": {"productId": "6b1711233c147a05e8ec67b3", "name": "Gmail Multi Trial", "productType": "account", "price": {"amount": 1.22, "currency": "USD"}, "availability": {"available": 50}},
             "6b17111e3c147a05e8ec655d": {"productId": "6b17111e3c147a05e8ec655d", "name": "Gmail Old 201X-202X YTB Trial", "productType": "account", "price": {"amount": 1.82, "currency": "USD"}, "availability": {"available": 50}},
-            "6b09c6c75141b688825cf975": {"productId": "6b09c6c75141b688825cf975", "name": "CapCut Pro 30d Personal", "productType": "account", "price": {"amount": 1.33, "currency": "USD"}, "availability": {"available": 45}},
+            "6b202306c3fc8a99a25ed103": {"productId": "6b202306c3fc8a99a25ed103", "name": "CapCut Pro 30d Personal", "productType": "account", "price": {"amount": 1.33, "currency": "USD"}, "availability": {"available": 45}},
             "6b1708b83c147a05e8ea2e75": {"productId": "6b1708b83c147a05e8ea2e75", "name": "Canva Pro Team Invite 1m", "productType": "account", "price": {"amount": 0.38, "currency": "USD"}, "availability": {"available": 28}},
             "6b170a063c147a05e8ea8096": {"productId": "6b170a063c147a05e8ea8096", "name": "ChatGPT Business Slot 1m", "productType": "slot", "price": {"amount": 11.37, "currency": "USD"}, "availability": {"available": 22}},
             "6b1d8b03160111bfb6917e0c": {"productId": "6b1d8b03160111bfb6917e0c", "name": "ChatGPT Business Slot Renewable 1m", "productType": "slot", "price": {"amount": 17.05, "currency": "USD"}, "availability": {"available": 20}},
@@ -694,9 +696,9 @@ class DryRunCanboso:
             "6b1705763c147a05e8e96639": {"productId": "6b1705763c147a05e8e96639", "name": "Codex API 100M VIP2", "productType": "account", "price": {"amount": 5.12, "currency": "USD"}, "availability": {"available": 120}},
             "6b1705f63c147a05e8e98764": {"productId": "6b1705f63c147a05e8e98764", "name": "Codex API 200M VIP2", "productType": "account", "price": {"amount": 9.66, "currency": "USD"}, "availability": {"available": 90}},
             "6b17066e3c147a05e8e99f05": {"productId": "6b17066e3c147a05e8e99f05", "name": "Codex API 500M VIP2", "productType": "account", "price": {"amount": 16.25, "currency": "USD"}, "availability": {"available": 50}},
-            "6b170f473c147a05e8ebc886": {"productId": "6b170f473c147a05e8ebc886", "name": "ElevenLabs 131K Vibi.Pro", "productType": "account", "price": {"amount": 2.66, "currency": "USD"}, "availability": {"available": 513}},
-            "6b170f513c147a05e8ebcbda": {"productId": "6b170f513c147a05e8ebcbda", "name": "ElevenLabs 300K Vibi.Pro", "productType": "account", "price": {"amount": 5.65, "currency": "USD"}, "availability": {"available": 159}},
-            "6ab51740675d4138eb8764a5": {"productId": "6ab51740675d4138eb8764a5", "name": "ElevenLabs 1M Vibi.Pro", "productType": "account", "price": {"amount": 10.25, "currency": "USD"}, "availability": {"available": 66}},
+            "6b1cbe27160111bfb64cde78": {"productId": "6b1cbe27160111bfb64cde78", "name": "ElevenLabs 131K Vibi.Pro", "productType": "account", "price": {"amount": 2.66, "currency": "USD"}, "availability": {"available": 513}},
+            "6b1cbde0160111bfb64cc517": {"productId": "6b1cbde0160111bfb64cc517", "name": "ElevenLabs 300K Vibi.Pro", "productType": "account", "price": {"amount": 5.65, "currency": "USD"}, "availability": {"available": 159}},
+            "6b1cbf7d160111bfb64d4a64": {"productId": "6b1cbf7d160111bfb64d4a64", "name": "ElevenLabs 1M Vibi.Pro", "productType": "account", "price": {"amount": 10.25, "currency": "USD"}, "availability": {"available": 66}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -726,7 +728,11 @@ class DryRunCanboso:
                 self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
                 self.idempotent[key] = response
                 return response
-            if product_id == "6b1698e604feb2c14e743f59":
+            if product_id in {
+                "6b1698e604feb2c14e743f59",
+                "6b1b706772c369a98dd224b9",
+                "6b1d4081160111bfb675e511",
+            }:
                 if payload.get("customer_email") or payload.get("customer_accounts"):
                     response = {
                         "order": {
@@ -746,7 +752,7 @@ class DryRunCanboso:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
             elif product_id == "6b17111e3c147a05e8ec655d":
                 delivery = {"accounts": [{"user": "gmail-old-demo@gmail.com", "password": "DryRunGmailOld!123", "verifyEmail": "old-recovery@example.com"}]}
-            elif product_id == "6b09c6c75141b688825cf975":
+            elif product_id == "6b202306c3fc8a99a25ed103":
                 delivery = {"accounts": [{"user": "capcut-pro-demo@example.com", "password": "DryRunCapCut!123"}]}
             elif product_id == "6b1708b83c147a05e8ea2e75":
                 delivery = {"accounts": ["https://www.canva.com/brand/join?token=DRYRUNCANVA001"]}
@@ -770,11 +776,11 @@ class DryRunCanboso:
                 delivery = {"accounts": ["https://redeem.teamsoclo.site/|CDK-CODEX-200M-DRYRUN"]}
             elif product_id == "6b17066e3c147a05e8e99f05":
                 delivery = {"accounts": ["https://redeem.teamsoclo.site/|CDK-CODEX-500M-DRYRUN"]}
-            elif product_id == "6b170f473c147a05e8ebc886":
+            elif product_id == "6b1cbe27160111bfb64cde78":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-131K-DRYRUN-01"]}
-            elif product_id == "6b170f513c147a05e8ebcbda":
+            elif product_id == "6b1cbde0160111bfb64cc517":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-300K-DRYRUN-01"]}
-            elif product_id == "6ab51740675d4138eb8764a5":
+            elif product_id == "6b1cbf7d160111bfb64d4a64":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-1M-DRYRUN-01"]}
             else:
                 delivery = {"accounts": [{"user": "gmail-demo@gmail.com", "password": "DryRunGmail!123"}]}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager
 import csv
 from datetime import date, datetime, timedelta, timezone
@@ -12,13 +13,15 @@ import logging
 import math
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Any, Optional
 from urllib.parse import parse_qsl
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -39,6 +42,7 @@ from .db import Ledger
 from .dot_fulfillment import parse_dot_state
 from .gateways import CanbosoClient, Channel16688Client, DryRun16688, DryRunCanboso, UpstreamError, UpstreamTimeout
 from .models import (
+    AdminBatchCodeActionRequest,
     AdminCreateAgentRequest,
     AdminResetAgentCredentialsRequest,
     AdminUpdateAgentOverridesRequest,
@@ -72,6 +76,7 @@ from .models import (
     RetryRequest,
     RevokeRequest,
     SkuPatchRequest,
+    UpstreamRebindSkuRequest,
     UpstreamRefundRequest,
     WarrantyAckRequest,
     WarrantyForm,
@@ -88,6 +93,7 @@ from .service import (
     Mailer,
     SKUS,
     Service,
+    is_exclusive_admin_sku,
     normalize_public_code,
 )
 
@@ -134,7 +140,11 @@ def error(code: str, message: str, status: int) -> JSONResponse:
 def status_for(code: str) -> int:
     return {
         "CODE_NOT_FOUND": 404,
+        "UNKNOWN_SKU": 404,
         "WARRANTY_SAME_AS_STORE_EMAIL": 400,
+        "INVALID_QUICK_FILTER": 400,
+        "INVALID_PRODUCT_ID": 422,
+        "INVALID_MAX_COST": 422,
         "CODE_REVOKED": 409,
         "CONCURRENT_IN_PROGRESS": 409,
         "ORDER_NOT_ELIGIBLE": 409,
@@ -235,14 +245,49 @@ def create_app(
     )
     agent_service = AgentService(ledger, settings, service)
 
-    async def run_poll_sweep() -> dict[str, int | bool]:
+    poller_health: dict[str, Any] = {
+        "alive": False,
+        "last_tick_at": None,
+        "last_fast_tick_at": None,
+        "last_error": None,
+        "consecutive_errors": 0,
+        "interval_seconds": max(10, int(settings.poll_interval_seconds or 120)),
+        "fast_interval_seconds": max(10, int(getattr(settings, "fast_poll_interval_seconds", 60) or 60)),
+    }
+
+    async def run_poll_sweep(*, fast_only: bool = False) -> dict[str, int | bool]:
         try:
             recovered = await asyncio.to_thread(service.recover_stuck_purchasing)
             if recovered:
                 logger.warning("recovered stuck purchasing codes=%s", ",".join(recovered))
         except Exception as exc:
             logger.warning("stuck purchasing recovery failed error=%s", type(exc).__name__)
-        rows, _ = ledger.list_codes("status='waiting_fulfillment'", (), 500, 0)
+        if fast_only:
+            recent_cutoff = (datetime.now(timezone.utc).astimezone() - timedelta(hours=2)).isoformat()
+            rows, _ = await asyncio.to_thread(
+                ledger.list_codes,
+                (
+                    "status='waiting_fulfillment' AND ("
+                    "julianday(COALESCE(NULLIF(submitted_at, ''), created_at)) >= julianday(?) "
+                    "OR sku_key = 'ultra_exclusive_admin' "
+                    "OR last_error_code = 'TG_BOT_DELIVERY_PENDING' "
+                    "OR sku_key IN (SELECT sku_key FROM sku_settings WHERE product_type = 'account')"
+                    ")"
+                ),
+                (recent_cutoff,),
+                100,
+                0,
+                "poll_oldest_first",
+            )
+        else:
+            rows, _ = await asyncio.to_thread(
+                ledger.list_codes,
+                "status='waiting_fulfillment'",
+                (),
+                500,
+                0,
+                "poll_oldest_first",
+            )
         polled = 0
         stopped_reason = ""
         consecutive_timeouts = 0
@@ -258,7 +303,7 @@ def create_app(
                     polled += 1
                 except Exception as exc:
                     logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
-                    service.alert(row["code"], "UPSTREAM_ERROR")
+                    await asyncio.to_thread(service.alert, row["code"], "UPSTREAM_ERROR")
                 continue
             if canboso_paused:
                 continue
@@ -295,7 +340,7 @@ def create_app(
                 canboso_polled += 1
             except Exception as exc:
                 logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
-                service.alert(row["code"], "UPSTREAM_ERROR")
+                await asyncio.to_thread(service.alert, row["code"], "UPSTREAM_ERROR")
             timeouts_after = int(getattr(canboso, "timeout_count", 0) or 0)
             if timeouts_after > timeouts_before:
                 consecutive_timeouts += 1
@@ -313,16 +358,70 @@ def create_app(
                 consecutive_timeouts = 0
         return {"total": len(rows), "polled": polled, "aborted": bool(stopped_reason)}
 
+    async def run_fast_poll_sweep() -> dict[str, int | bool]:
+        return await run_poll_sweep(fast_only=True)
+
+    async def run_poller_step(
+        *,
+        run_regular: bool,
+        sweep_fn: Any = None,
+    ) -> dict[str, Any]:
+        target_sweep = sweep_fn or run_poll_sweep
+        now_iso_str = datetime.now(timezone.utc).astimezone().isoformat()
+        try:
+            if run_regular:
+                res = await target_sweep(fast_only=False)
+                poller_health["last_tick_at"] = now_iso_str
+                poller_health["last_fast_tick_at"] = now_iso_str
+            else:
+                res = await target_sweep(fast_only=True)
+                poller_health["last_fast_tick_at"] = now_iso_str
+            poller_health["consecutive_errors"] = 0
+            poller_health["last_error"] = None
+            return {"ok": True, "result": res}
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            poller_health["consecutive_errors"] = int(poller_health.get("consecutive_errors") or 0) + 1
+            poller_health["last_error"] = f"{type(exc).__name__}: {str(exc) or 'unknown'}"[:300]
+            logger.warning(
+                "poller tick failed consecutive_errors=%s error=%s",
+                poller_health["consecutive_errors"],
+                poller_health["last_error"],
+            )
+            return {"ok": False, "error": poller_health["last_error"]}
+
     async def poller() -> None:
-        await asyncio.sleep(10)
-        while True:
-            await run_poll_sweep()
-            await asyncio.sleep(max(10, settings.poll_interval_seconds))
+        poller_health["alive"] = True
+        fast_interval = max(10, int(getattr(settings, "fast_poll_interval_seconds", 60) or 60))
+        regular_interval = max(10, int(settings.poll_interval_seconds or 120))
+        last_regular_mono = 0.0
+        try:
+            await asyncio.sleep(min(10, fast_interval))
+            while True:
+                now_mono = time.monotonic()
+                do_regular = (last_regular_mono == 0.0) or ((now_mono - last_regular_mono) >= regular_interval)
+                outcome = await run_poller_step(run_regular=do_regular)
+                if outcome["ok"]:
+                    if do_regular:
+                        last_regular_mono = time.monotonic()
+                    sleep_for = fast_interval
+                else:
+                    err_count = int(poller_health.get("consecutive_errors") or 1)
+                    sleep_for = min(300, max(5, 5 * (2 ** min(err_count - 1, 6))))
+                await asyncio.sleep(sleep_for)
+        except asyncio.CancelledError:
+            poller_health["alive"] = False
+            raise
+        finally:
+            poller_health["alive"] = False
 
     async def agiso_poller() -> None:
         while True:
             await asyncio.sleep(max(15, settings.agiso_poll_interval_seconds))
             if not settings.agiso_poll_enabled or not getattr(agiso, "is_ready", False):
+                continue
+            if service.agiso_error16_cooldown_remaining() > 0:
                 continue
             try:
                 await asyncio.to_thread(service.sync_agiso_orders)
@@ -332,7 +431,8 @@ def create_app(
                 detail = str(exc)[:300]
 
                 def _record_poll_error() -> None:
-                    ledger.record_agiso_event(
+                    recorded = service._record_agiso_error_event(
+                        exc=exc,
                         source="poll",
                         from_platform="TbAlds",
                         aopic=None,
@@ -341,11 +441,12 @@ def create_app(
                         status="poll_error",
                         detail=detail,
                     )
-                    service._agiso_alert(
-                        f"poll-error:{hour_bucket}",
-                        "阿奇索定时补漏巡检失败（需排查）",
-                        f"后台定时同步阿奇索订单失败（{type(exc).__name__}）：{detail}",
-                    )
+                    if recorded:
+                        service._agiso_alert(
+                            f"poll-error:{hour_bucket}",
+                            "阿奇索定时补漏巡检失败（需排查）",
+                            f"后台定时同步阿奇索订单失败（{type(exc).__name__}）：{detail}",
+                        )
 
                 try:
                     await asyncio.to_thread(_record_poll_error)
@@ -356,6 +457,8 @@ def create_app(
         while True:
             await asyncio.sleep(max(30, settings.agiso_restock_interval_seconds))
             if not settings.agiso_restock_enabled or not getattr(agiso, "is_ready", False):
+                continue
+            if service.agiso_error16_cooldown_remaining() > 0:
                 continue
             try:
                 await asyncio.to_thread(service.check_and_restock_agiso_cards, trigger="scheduler")
@@ -382,9 +485,12 @@ def create_app(
             await asyncio.sleep(max(15, settings.low_balance_recovery_interval_seconds))
 
     async def run_dot_reply_sweep() -> dict[str, Any]:
+        raw_active = await asyncio.to_thread(
+            ledger.list_active_dot_waiting_codes, include_recent_manual_review_days=7
+        )
         active_rows = [
             row
-            for row in ledger.list_active_dot_waiting_codes(include_recent_manual_review_days=7)
+            for row in raw_active
             if parse_dot_state(row.get("dot_fulfillment_json")).get("provider") == "dot_email"
         ]
         if not active_rows:
@@ -430,12 +536,109 @@ def create_app(
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                close_fn = getattr(service.imap_client, "close", None)
+                if callable(close_fn):
+                    close_fn()
+            except Exception:
+                pass
 
     app = FastAPI(title="Plan 2 Redeem Service", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(GZipMiddleware, minimum_size=500)
+
+    _rate_limit_lock = threading.Lock()
+    _rate_limit_buckets: dict[tuple[str, str], deque[float]] = {}
+
+    def _rate_limit_reset() -> None:
+        with _rate_limit_lock:
+            _rate_limit_buckets.clear()
+
+    def _resolve_client_ip(request: Request) -> str:
+        return _extract_client_ip(request, settings.trusted_proxy_ips) or "unknown"
+
+    def _check_rate_limit(
+        bucket_name: str,
+        client_ip: str,
+        limit: int,
+        window_seconds: float = 60.0,
+        *,
+        record: bool = True,
+    ) -> Optional[int]:
+        if limit <= 0:
+            return None
+        now_mono = time.monotonic()
+        cutoff = now_mono - window_seconds
+        key = (bucket_name, client_ip)
+        with _rate_limit_lock:
+            if len(_rate_limit_buckets) > 2048:
+                stale_keys = [k for k, dq in _rate_limit_buckets.items() if not dq or dq[-1] < cutoff]
+                for stale_k in stale_keys:
+                    _rate_limit_buckets.pop(stale_k, None)
+            dq = _rate_limit_buckets.get(key)
+            if dq is None:
+                if not record:
+                    return None
+                dq = deque()
+                _rate_limit_buckets[key] = dq
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= limit:
+                retry_after = max(1, int(math.ceil(window_seconds - (now_mono - dq[0]))))
+                return retry_after
+            if record:
+                dq.append(now_mono)
+            return None
+
+    @app.middleware("http")
+    async def security_and_rate_limit_middleware(request: Request, call_next: Any) -> Response:
+        path = request.url.path or ""
+        norm_path = path.rstrip("/")
+        client_ip = _resolve_client_ip(request)
+        admin_auth_fail_limit = int(getattr(settings, "admin_login_rate_limit_per_min", 15) or 15)
+        is_admin_non_login = path.startswith("/api/v1/admin/") and norm_path != "/api/v1/admin/login"
+        if settings.rate_limit_enabled:
+            limit_cfg: Optional[tuple[str, int]] = None
+            if path.startswith("/api/v1/public/codes/"):
+                limit_cfg = ("public_codes", int(getattr(settings, "public_code_rate_limit_per_min", 60) or 60))
+            elif norm_path == "/api/v1/admin/login":
+                limit_cfg = ("admin_login", admin_auth_fail_limit)
+            elif norm_path == "/api/v1/agent/auth/login":
+                limit_cfg = ("agent_login", admin_auth_fail_limit)
+            retry_after: Optional[int] = None
+            if limit_cfg is not None:
+                retry_after = _check_rate_limit(limit_cfg[0], client_ip, limit_cfg[1], record=True)
+            elif is_admin_non_login:
+                retry_after = _check_rate_limit("admin_auth_fail", client_ip, admin_auth_fail_limit, record=False)
+            if retry_after is not None:
+                resp = JSONResponse(
+                    status_code=429,
+                    content={
+                        "error_code": "RATE_LIMITED",
+                        "message": "请求过于频繁，请稍后再试",
+                        "retry_after_seconds": retry_after,
+                    },
+                )
+                resp.headers["Retry-After"] = str(retry_after)
+                resp.headers.setdefault("Referrer-Policy", "no-referrer")
+                resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+                resp.headers.setdefault("X-Frame-Options", "DENY")
+                return resp
+        response = await call_next(request)
+        if settings.rate_limit_enabled and is_admin_non_login and response.status_code == 401:
+            _check_rate_limit("admin_auth_fail", client_ip, admin_auth_fail_limit, record=True)
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
+
     app.state.settings, app.state.ledger, app.state.service, app.state.mailer, app.state.agiso = settings, ledger, service, mailer, agiso
     app.state.agent_service = agent_service
     app.state.tg_forwarder = service.tg_forwarder
     app.state.run_poll_sweep = run_poll_sweep
+    app.state.run_fast_poll_sweep = run_fast_poll_sweep
+    app.state.run_poller_step = run_poller_step
+    app.state.poller_health = poller_health
+    app.state.rate_limit_reset = _rate_limit_reset
     app.state.run_dot_reply_sweep = run_dot_reply_sweep
     app.state.imap_client = service.imap_client
     app.state.dot_status_client = service.dot_status_client
@@ -501,8 +704,33 @@ def create_app(
             ) from exc
 
     @app.get("/api/v1/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok", "execution_mode": settings.execution_mode}
+    def health() -> dict[str, Any]:
+        formatted_poller = dict(service._format_poller_health(poller_health))
+        formatted_poller["last_error"] = "error_recorded" if formatted_poller.get("last_error") else None
+        return {
+            "status": "ok",
+            "execution_mode": settings.execution_mode,
+            "poller_health": formatted_poller,
+        }
+
+    @app.post("/api/v1/admin/login")
+    async def admin_login(
+        request: Request,
+        authorization: Optional[str] = Header(default=None),
+    ) -> Any:
+        candidate = ""
+        if authorization and authorization.startswith("Bearer "):
+            candidate = authorization[len("Bearer "):].strip()
+        if not candidate:
+            try:
+                payload = await request.json()
+                if isinstance(payload, dict):
+                    candidate = str(payload.get("token") or "").strip()
+            except Exception:
+                candidate = ""
+        if not candidate or not hmac.compare_digest(candidate, settings.admin_token):
+            return error("UNAUTHORIZED", "后台密钥不对，请重新登录", 401)
+        return {"ok": True}
 
     @app.post("/api/v1/webhooks/agiso")
     async def agiso_webhook(
@@ -875,7 +1103,7 @@ def create_app(
     @app.get("/api/v1/admin/overview", dependencies=[Depends(require_admin)])
     def overview(svc: Service = Depends(get_service)) -> Any:
         try:
-            return svc.overview()
+            return svc.overview(poller_health=poller_health)
         except Exception as exc:
             logger.warning("admin overview failed error_type=%s detail=%s", type(exc).__name__, exc)
             return error("UPSTREAM_ERROR", "上游暂时连不上，请稍后再试", 503)
@@ -883,10 +1111,37 @@ def create_app(
     @app.post("/api/v1/admin/upstream/refresh", dependencies=[Depends(require_admin)])
     def refresh(svc: Service = Depends(get_service)) -> Any:
         try:
-            return svc.overview(force_refresh=True)
+            return svc.overview(force_refresh=True, poller_health=poller_health, trigger_recovery=True)
         except Exception as exc:
             logger.warning("admin upstream refresh failed error_type=%s detail=%s", type(exc).__name__, exc)
             return error("UPSTREAM_ERROR", "上游暂时连不上，请稍后再试", 503)
+
+    @app.get("/api/v1/admin/upstream/catalog-health", dependencies=[Depends(require_admin)])
+    def upstream_catalog_health(
+        refresh: bool = False,
+        force_refresh: bool = False,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        return svc.upstream_catalog_health(force_refresh=bool(refresh or force_refresh))
+
+    @app.post("/api/v1/admin/upstream/rebind-sku", dependencies=[Depends(require_admin)])
+    def upstream_rebind_sku(
+        body: UpstreamRebindSkuRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        result, err_code = svc.rebind_sku(
+            body.sku_key,
+            body.resolved_product_id(),
+            max_cost_usd=body.max_cost_usd,
+        )
+        if err_code:
+            messages = {
+                "UNKNOWN_SKU": "找不到这个商品 SKU",
+                "INVALID_PRODUCT_ID": "上游商品 product_id 格式不合法（需 8-64 位字母数字或下划线/连字符）",
+                "INVALID_MAX_COST": "价格上限 max_cost_usd 必须在 0 到 500 之间",
+            }
+            return error(err_code, messages.get(err_code, "重新绑定上游商品失败"), status_for(err_code))
+        return result
 
     @app.post("/api/v1/admin/codes/issue", status_code=201, dependencies=[Depends(require_admin)])
     def issue(body: IssueRequest, svc: Service = Depends(get_service)) -> Any:
@@ -980,6 +1235,7 @@ def create_app(
         batch_id: Optional[str] = None,
         q: Optional[str] = None,
         error_code: Optional[str] = None,
+        quick_filter: Optional[str] = None,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         page: int = Query(1, ge=1),
@@ -991,6 +1247,9 @@ def create_app(
             parsed_end = _parse_iso_date_param(end_date, "end_date")
         except ValueError as exc:
             return error("INVALID_DATE", str(exc), 400)
+        qf_sql, qf_params, qf_err = svc.build_quick_filter_clause(quick_filter)
+        if qf_err:
+            return error(qf_err, "不支持的快捷筛选条件", status_for(qf_err))
         normalized_status = (status or "").strip()
         normalized_batch_id = (batch_id or "").strip()
         clauses, params = [], []
@@ -1023,6 +1282,9 @@ def create_app(
         if error_code and error_code.strip():
             clauses.append("last_error_code=?")
             params.append(error_code.strip())
+        if qf_sql:
+            clauses.append(f"({qf_sql})")
+            params.extend(qf_params)
         if parsed_start:
             clauses.append("substr(COALESCE(NULLIF(submitted_at, ''), created_at), 1, 10) >= ?")
             params.append(parsed_start)
@@ -1068,6 +1330,18 @@ def create_app(
             sku = SKUS.get(item["sku_key"]) or {}
             item["sku_title"] = sku.get("title") or item["sku_key"]
         return {"items": items}
+
+    @app.post("/api/v1/admin/codes/batch-action", dependencies=[Depends(require_admin)])
+    def batch_action_codes(
+        body: AdminBatchCodeActionRequest,
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        return svc.admin_batch_code_action(
+            body.codes,
+            body.action,
+            tier_override=body.tier_override,
+            reason=body.reason,
+        )
 
     @app.get("/api/v1/admin/codes/{code}", dependencies=[Depends(require_admin)])
     def admin_code(code: str, svc: Service = Depends(get_service)) -> Any:
@@ -1153,17 +1427,38 @@ def create_app(
         return detail
 
     @app.post("/api/v1/admin/codes/{code}/retry", dependencies=[Depends(require_admin)])
-    def retry(code: str, body: RetryRequest, svc: Service = Depends(get_service)) -> Any:
+    def retry(
+        code: str,
+        body: Optional[RetryRequest] = Body(default=None),
+        svc: Service = Depends(get_service),
+    ) -> Any:
+        req = body or RetryRequest()
         row = ledger.get_code(code)
         if not row:
             return error("CODE_NOT_FOUND", "没找到这个兑换码", 404)
-        if row["status"] != "needs_manual_review":
+        allow_waiting_retry = (
+            row["status"] == "waiting_fulfillment"
+            and is_exclusive_admin_sku(row["sku_key"])
+            and (
+                (
+                    req.force_provider == "canboso"
+                    and parse_dot_state(row.get("dot_fulfillment_json")).get("provider") == "dot_email"
+                )
+                or req.force_provider == "dot_email"
+            )
+        )
+        if row["status"] != "needs_manual_review" and not allow_waiting_retry:
             return svc.admin_detail(row)
         detail, err_code = svc.replay(
-            code, body.override_price_limit, body.note, body.merchant_verified_order_no,
-            body.merchant_verified_recipient_email,
-            force_new_order=body.force_new_order,
-            new_buyer_email=body.new_buyer_email,
+            code,
+            req.override_price_limit,
+            req.note,
+            req.merchant_verified_order_no,
+            req.merchant_verified_recipient_email,
+            force_new_order=req.force_new_order,
+            new_buyer_email=req.new_buyer_email,
+            force_provider=req.force_provider,
+            tier_override=req.tier_override,
         )
         if err_code:
             messages = {
@@ -1182,6 +1477,8 @@ def create_app(
                 "CANBOSO_PURCHASE_UNCONFIRMED": "Canboso 未确认下单，请查看订单详情。重试会沿用原请求。",
                 "CANBOSO_ORDER_CANCELLED": "Canboso 返回的订单已终止，请核对钱包退款和买家交付。",
                 "UPSTREAM_EMPTY_DELIVERY": "上游已生成订单但未返回账号凭据，请核对 Canboso 订单后再处理。",
+                "DOT_INVALID_PAYLOAD": "切换通道或档位参数不合法，请核对后重试",
+                "DOT_CONFIG_INCOMPLETE": "Dot 履约配置未补齐，无法切换到 Dot 通道",
             }
             return error(err_code, messages.get(err_code, "重试没成功，点开详情看看原因"), status_for(err_code))
         return detail
@@ -1605,10 +1902,12 @@ def create_app(
             "upstream_polled": bool(result.get("upstream_polled", False)),
         }
 
+    @app.get("/api/v1/admin/settings", dependencies=[Depends(require_admin)])
     @app.get("/api/v1/admin/settings/exclusive", dependencies=[Depends(require_admin)])
     def admin_get_exclusive_settings(svc: Service = Depends(get_service)) -> dict[str, Any]:
         return svc.get_exclusive_settings()
 
+    @app.patch("/api/v1/admin/settings", dependencies=[Depends(require_admin)])
     @app.patch("/api/v1/admin/settings/exclusive", dependencies=[Depends(require_admin)])
     def admin_patch_exclusive_settings(
         body: ExclusiveSettingsPatchRequest,

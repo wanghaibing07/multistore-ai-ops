@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { PublicCodeResponse, PublicProgressStage } from "../types/api";
+import { resolveBuyerBrand } from "../utils/brand";
 import { formatDateTime, formatElapsedMinutes, isExclusiveUltraSku } from "../utils/format";
 import { getSkuProfile } from "../utils/skuProfiles";
 import { CopyButton } from "./CopyButton";
@@ -13,6 +14,7 @@ interface CastoriceWaitingStageProps {
   countdownSeconds?: number;
   refreshing?: boolean;
   exclusiveDismissed?: boolean;
+  whiteLabel?: boolean;
 }
 
 type WaitingStageMode = "tea" | "courier" | "exclusive_wait" | "none";
@@ -46,6 +48,8 @@ const TEA_REASSURANCE_TIPS = [
   "一般 3-7 小时发邀请，最晚 24 小时；关掉页面也会继续排",
   "发出邀请后页面会自动变绿，记得看收件箱和垃圾箱",
 ] as const;
+
+const WHITELABEL_BRAND_TERM_RE = /小蝶|紫蝶|瑕蝶|小猫/;
 
 const POKE_HEALING_LINES = [
   "别急呀，小蝶正替你盯着队列进度呢",
@@ -210,6 +214,7 @@ function formatCountdownClock(totalSeconds: number): string {
 }
 
 function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneStep[] {
+  const supportLabel = resolveBuyerBrand(record.channel).supportRoleLabel;
   const stage: PublicProgressStage = record.fulfillment.progress_stage ?? "queued";
   const submittedAt = record.fulfillment.submitted_at;
   const updatedAt =
@@ -231,14 +236,14 @@ function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneSt
       : "核验通过";
   const step2Detail =
     stage === "queued" || stage === "submitted"
-      ? "已收到你的申请，正在排队核验家庭组邀请与付款资料状态"
+      ? "已接入极速直连优先通道，正在自动核验家庭组邀请与付款资料状态"
       : stage === "dispatched"
       ? "正在核验你的家庭组邀请与付款资料状态，请稍候，无需重复操作"
       : stage === "action_required"
       ? "检测到有前置步骤尚未完成，请按页面指引处理后点击重新核对"
       : stage === "manual_review"
-      ? "当前由客服人工核对中，请耐心等待本页自动更新"
-      : "家庭组邀请与付款资料已核验通过，正在安排开通";
+      ? `当前由${supportLabel}人工核对中，请耐心等待本页自动更新`
+      : "家庭组邀请与付款资料已核验通过，正在通过优先通道安排开通";
 
   const step3State: MilestoneStep["state"] =
     stage === "completed"
@@ -260,12 +265,12 @@ function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneSt
     stage === "completed"
       ? "管理员权限开通已完成，正在同步最终生效状态"
       : stage === "processing"
-      ? "正在为你开通管理员权限，请保持家庭组邀请有效，无需重复操作"
+      ? "极速直连优先通道正在为你开通管理员权限，请保持家庭组邀请有效，无需重复操作"
       : stage === "accepted"
-      ? "已核验通过，正在按顺序为你开通管理员权限（一般 3-7 小时内）"
+      ? "已核验通过，正在通过优先通道自动为你开通管理员权限（高峰期最晚 24 小时内）"
       : stage === "manual_review"
-      ? "客服人工核对完成后，会第一时间继续为你开通管理员权限"
-      : "核验通过后会为你开通管理员权限，一般 3-7 小时、最晚 24 小时";
+      ? `${supportLabel}人工核对完成后，会第一时间继续为你开通管理员权限`
+      : "核验通过后由优先通道自动开通管理员权限（高峰期最晚 24 小时内）";
 
   const step4State: MilestoneStep["state"] = stage === "completed" ? "done" : "pending";
 
@@ -533,7 +538,9 @@ export function CastoriceWaitingStage({
   countdownSeconds,
   refreshing = false,
   exclusiveDismissed = false,
+  whiteLabel = false,
 }: CastoriceWaitingStageProps) {
+  const isWhiteLabel = Boolean(whiteLabel || record.channel === "agent");
   const pollCycleSeconds = Math.max(5, Math.round(autoPollIntervalMs / 1000));
   const hasExternalCountdown =
     typeof countdownSeconds === "number" && Number.isFinite(countdownSeconds);
@@ -543,7 +550,13 @@ export function CastoriceWaitingStage({
     record.fulfillment_flow,
     record.delivery_format
   );
-  const teaTips = profile.waitingTips.length > 0 ? profile.waitingTips : TEA_REASSURANCE_TIPS;
+  const rawTeaTips = profile.waitingTips.length > 0 ? profile.waitingTips : [...TEA_REASSURANCE_TIPS];
+  const filteredWhiteLabelTips = rawTeaTips.filter((tip) => !WHITELABEL_BRAND_TERM_RE.test(tip));
+  const teaTips = isWhiteLabel
+    ? filteredWhiteLabelTips.length > 0
+      ? filteredWhiteLabelTips
+      : [...TEA_REASSURANCE_TIPS]
+    : rawTeaTips;
   const currentMode = resolveWaitingStageMode(record, exclusiveDismissed);
   const autoPollingActive =
     currentMode === "exclusive_wait" ||
@@ -691,6 +704,7 @@ export function CastoriceWaitingStage({
   const slaPercent = computeExclusiveSlaPercent(displayElapsedMinutes);
 
   const handlePokeCastorice = () => {
+    if (isWhiteLabel) return;
     setCompanionCount((prevCount) => prevCount + 1);
 
     const linePool =
@@ -766,29 +780,31 @@ export function CastoriceWaitingStage({
   if (isBlooming) {
     return (
       <section
-        className="cws-stage is-blooming"
+        className={`cws-stage is-blooming ${isWhiteLabel ? "cws-stage--whitelabel" : ""}`}
         data-testid="castorice-waiting-stage"
         data-stage-mode="bloom"
         aria-live="polite"
       >
         <div className="cws-bloom-wrap">
-          {BLOOM_VECTORS.map((vec, vecIdx) => {
-            const bloomStyle = {
-              "--cws-bx": `${vec.dx}px`,
-              "--cws-by": `${vec.dy}px`,
-              "--cws-brot": `${vec.rot}deg`,
-            } as CSSProperties;
-            return (
-              <img
-                key={vecIdx}
-                src={MINI_BUTTERFLY_ASSET}
-                alt=""
-                aria-hidden="true"
-                className="cws-bloom-butterfly"
-                style={bloomStyle}
-              />
-            );
-          })}
+          {!isWhiteLabel
+            ? BLOOM_VECTORS.map((vec, vecIdx) => {
+                const bloomStyle = {
+                  "--cws-bx": `${vec.dx}px`,
+                  "--cws-by": `${vec.dy}px`,
+                  "--cws-brot": `${vec.rot}deg`,
+                } as CSSProperties;
+                return (
+                  <img
+                    key={vecIdx}
+                    src={MINI_BUTTERFLY_ASSET}
+                    alt=""
+                    aria-hidden="true"
+                    className="cws-bloom-butterfly"
+                    style={bloomStyle}
+                  />
+                );
+              })
+            : null}
           <div className="cws-bloom-badge" aria-hidden="true">
             <MilestoneCheckSvg />
           </div>
@@ -857,7 +873,9 @@ export function CastoriceWaitingStage({
   const stagePhaseClass =
     currentMode === "exclusive_wait" ? `cws-phase--${exclusivePhase}` : "cws-phase--golden";
   const stageAriaLabel =
-    currentMode === "exclusive_wait"
+    isWhiteLabel
+      ? "订单履约进度等待状态"
+      : currentMode === "exclusive_wait"
       ? "独享家庭组交付等待舞台"
       : currentMode === "tea"
       ? "瑕蝶花园茶歇等待舞台"
@@ -867,6 +885,10 @@ export function CastoriceWaitingStage({
       ? exclusiveMeta.badgeTitle
       : isDirectExclusiveTea
       ? directProgressLabel || "独享进组排队中"
+      : isWhiteLabel
+      ? currentMode === "tea"
+        ? "自动排队处理中"
+        : "实时履约处理中"
       : currentMode === "tea"
       ? "花园茶歇陪伴"
       : "信使火速派送";
@@ -885,7 +907,9 @@ export function CastoriceWaitingStage({
 
   return (
     <section
-      className={`cws-stage cws-stage--${currentMode} ${stagePhaseClass}`}
+      className={`cws-stage cws-stage--${currentMode} ${stagePhaseClass} ${
+        isWhiteLabel ? "cws-stage--whitelabel" : ""
+      }`}
       data-testid="castorice-waiting-stage"
       data-stage-mode={currentMode}
       data-exclusive-phase={currentMode === "exclusive_wait" ? exclusivePhase : undefined}
@@ -901,7 +925,7 @@ export function CastoriceWaitingStage({
         </div>
 
         <div className="cws-header-right">
-          {companionCount > 0 ? (
+          {!isWhiteLabel && companionCount > 0 ? (
             <span className="cws-companion-pill" data-testid="cws-companion-pill">
               <SparkleStarSvg className="cws-companion-star" />
               <span>{`陪伴值 +${companionCount}`}</span>
@@ -933,7 +957,7 @@ export function CastoriceWaitingStage({
         </div>
       </div>
 
-      {currentMode === "courier" && speechLine ? (
+      {!isWhiteLabel && currentMode === "courier" && speechLine ? (
         <div
           className={`cws-speech-bubble is-courier ${courierBubbleSideClass}`}
           data-testid="cws-speech-bubble"
@@ -944,73 +968,77 @@ export function CastoriceWaitingStage({
         </div>
       ) : null}
 
-      <div className="cws-burst-layer" aria-hidden="true">
-        {burstItems.map((item) => {
-          const particleStyle = {
-            left: item.originX,
-            top: item.originY,
-            "--cws-dx": `${item.deltaX}px`,
-            "--cws-dy": `${item.deltaY}px`,
-            "--cws-rot": `${item.rotation}deg`,
-          } as CSSProperties;
-          return (
-            <span key={item.id} className="cws-burst-particle" style={particleStyle}>
-              {item.kind === "butterfly" ? (
-                <img
-                  src={MINI_BUTTERFLY_ASSET}
-                  alt=""
-                  className="cws-burst-butterfly"
-                  draggable={false}
-                />
-              ) : (
-                <SparkleStarSvg className="cws-burst-star" />
-              )}
-            </span>
-          );
-        })}
-      </div>
+      {!isWhiteLabel ? (
+        <div className="cws-burst-layer" aria-hidden="true">
+          {burstItems.map((item) => {
+            const particleStyle = {
+              left: item.originX,
+              top: item.originY,
+              "--cws-dx": `${item.deltaX}px`,
+              "--cws-dy": `${item.deltaY}px`,
+              "--cws-rot": `${item.rotation}deg`,
+            } as CSSProperties;
+            return (
+              <span key={item.id} className="cws-burst-particle" style={particleStyle}>
+                {item.kind === "butterfly" ? (
+                  <img
+                    src={MINI_BUTTERFLY_ASSET}
+                    alt=""
+                    className="cws-burst-butterfly"
+                    draggable={false}
+                  />
+                ) : (
+                  <SparkleStarSvg className="cws-burst-star" />
+                )}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
 
       {currentMode === "exclusive_wait" ? (
         <div className="cws-ex-grid">
-          <div className="cws-ex-hero">
-            <div className="cws-constellation-stage">
-              <div className="cws-ex-spotlight" aria-hidden="true" />
-              <ExclusiveHaloRing />
-              <button
-                type="button"
-                className="cws-chibi-btn cws-chibi-btn--exclusive"
-                data-testid="cws-poke-btn"
-                onClick={handlePokeCastorice}
-                aria-label="轻触小蝶互动解压"
-              >
-                <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
-                  <img
-                    src={exclusiveMeta.stickerSrc}
-                    alt={exclusiveMeta.stickerAlt}
-                    className="cws-ex-sticker"
-                    draggable={false}
-                  />
-                </span>
-              </button>
-            </div>
-
-            {speechLine ? (
-              <div
-                className="cws-speech-bubble is-exclusive"
-                data-testid="cws-speech-bubble"
-                role="status"
-                aria-live="polite"
-              >
-                {speechLine}
+          {!isWhiteLabel ? (
+            <div className="cws-ex-hero">
+              <div className="cws-constellation-stage">
+                <div className="cws-ex-spotlight" aria-hidden="true" />
+                <ExclusiveHaloRing />
+                <button
+                  type="button"
+                  className="cws-chibi-btn cws-chibi-btn--exclusive"
+                  data-testid="cws-poke-btn"
+                  onClick={handlePokeCastorice}
+                  aria-label="轻触小蝶互动解压"
+                >
+                  <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
+                    <img
+                      src={exclusiveMeta.stickerSrc}
+                      alt={exclusiveMeta.stickerAlt}
+                      className="cws-ex-sticker"
+                      draggable={false}
+                    />
+                  </span>
+                </button>
               </div>
-            ) : (
-              <span className="cws-ex-poke-caption">
-                {companionCount === 0
-                  ? "轻触小蝶互动 · 正在等待进组"
-                  : exclusiveMeta.captionDone}
-              </span>
-            )}
-          </div>
+
+              {speechLine ? (
+                <div
+                  className="cws-speech-bubble is-exclusive"
+                  data-testid="cws-speech-bubble"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {speechLine}
+                </div>
+              ) : (
+                <span className="cws-ex-poke-caption">
+                  {companionCount === 0
+                    ? "轻触小蝶互动 · 正在等待进组"
+                    : exclusiveMeta.captionDone}
+                </span>
+              )}
+            </div>
+          ) : null}
 
           <div className="cws-ex-right">
             <div className="cws-bento-metrics">
@@ -1091,38 +1119,40 @@ export function CastoriceWaitingStage({
       ) : currentMode === "tea" ? (
         <div className="cws-tea-stack">
           <div className="cws-tea-grid">
-            <div className="cws-avatar-zone">
-              <div className="cws-avatar-halo" aria-hidden="true" />
-              <div className="cws-orbit-ring" aria-hidden="true">
-                <img
-                  src={MINI_BUTTERFLY_ASSET}
-                  alt=""
-                  className="cws-orbit-butterfly"
-                  draggable={false}
-                />
-              </div>
-              <button
-                type="button"
-                className="cws-chibi-btn"
-                data-testid="cws-poke-btn"
-                onClick={handlePokeCastorice}
-                aria-label="轻触小蝶互动解压"
-              >
-                <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
+            {!isWhiteLabel ? (
+              <div className="cws-avatar-zone">
+                <div className="cws-avatar-halo" aria-hidden="true" />
+                <div className="cws-orbit-ring" aria-hidden="true">
                   <img
-                    src={TEA_WAIT_ASSET}
-                    alt="Q 版瑕蝶茶歇等待陪伴"
-                    className="cws-tea-img"
+                    src={MINI_BUTTERFLY_ASSET}
+                    alt=""
+                    className="cws-orbit-butterfly"
                     draggable={false}
                   />
-                </span>
-                {companionCount === 0 ? <span className="cws-poke-hint">戳一戳小蝶</span> : null}
-              </button>
-            </div>
+                </div>
+                <button
+                  type="button"
+                  className="cws-chibi-btn"
+                  data-testid="cws-poke-btn"
+                  onClick={handlePokeCastorice}
+                  aria-label="轻触小蝶互动解压"
+                >
+                  <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
+                    <img
+                      src={TEA_WAIT_ASSET}
+                      alt="Q 版瑕蝶茶歇等待陪伴"
+                      className="cws-tea-img"
+                      draggable={false}
+                    />
+                  </span>
+                  {companionCount === 0 ? <span className="cws-poke-hint">戳一戳小蝶</span> : null}
+                </button>
+              </div>
+            ) : null}
 
             <div className="cws-info-col">
               <div className="cws-pulse-meta">
-                {speechLine ? (
+                {!isWhiteLabel && speechLine ? (
                   <div
                     className="cws-speech-bubble is-inline"
                     data-testid="cws-speech-bubble"
@@ -1219,37 +1249,43 @@ export function CastoriceWaitingStage({
               <div
                 className="cws-courier-rail-fill"
                 style={{ width: `${courierMeta.progressPct}%` }}
-              />
+              >
+                {isWhiteLabel ? (
+                  <span className="cws-courier-neutral-knob" aria-hidden="true" />
+                ) : null}
+              </div>
             </div>
 
-            <div
-              className="cws-courier-runner-anchor"
-              style={{ left: `${courierMeta.progressPct}%` }}
-            >
-              <div className="cws-stardust-trail" aria-hidden="true">
-                <span className="cws-stardust-dot" />
-                <span className="cws-stardust-dot" />
-                <span className="cws-stardust-dot" />
-              </div>
-              <button
-                type="button"
-                className="cws-chibi-btn is-courier"
-                data-testid="cws-poke-btn"
-                onClick={handlePokeCastorice}
-                aria-label="轻触奔跑小蝶互动解压"
+            {!isWhiteLabel ? (
+              <div
+                className="cws-courier-runner-anchor"
+                style={{ left: `${courierMeta.progressPct}%` }}
               >
-                <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
-                  <img
-                    src={courierMeta.spriteSrc}
-                    alt={courierMeta.spriteAlt}
-                    className={`cws-courier-img ${
-                      courierMeta.isExclusiveCheckSprite ? "is-exclusive-check" : ""
-                    }`}
-                    draggable={false}
-                  />
-                </span>
-              </button>
-            </div>
+                <div className="cws-stardust-trail" aria-hidden="true">
+                  <span className="cws-stardust-dot" />
+                  <span className="cws-stardust-dot" />
+                  <span className="cws-stardust-dot" />
+                </div>
+                <button
+                  type="button"
+                  className="cws-chibi-btn is-courier"
+                  data-testid="cws-poke-btn"
+                  onClick={handlePokeCastorice}
+                  aria-label="轻触奔跑小蝶互动解压"
+                >
+                  <span className={`cws-chibi-spring ${bouncing ? "is-bouncing" : ""}`}>
+                    <img
+                      src={courierMeta.spriteSrc}
+                      alt={courierMeta.spriteAlt}
+                      className={`cws-courier-img ${
+                        courierMeta.isExclusiveCheckSprite ? "is-exclusive-check" : ""
+                      }`}
+                      draggable={false}
+                    />
+                  </span>
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <ol className="cws-node-list" aria-label="派送节点进度">
@@ -1275,7 +1311,7 @@ export function CastoriceWaitingStage({
       <div className="cws-link-bar" data-testid="cws-progress-link-bar">
         <div className="cws-link-copy">
           <strong>不怕退出页面丢失进度</strong>
-          <span>复制本页链接保存，退出微信或淘宝后随时打开就能回看最新进度</span>
+          <span>复制本页链接保存，退出微信或购买平台后随时打开就能回看最新进度</span>
         </div>
         <CopyButton
           text={progressPageUrl}

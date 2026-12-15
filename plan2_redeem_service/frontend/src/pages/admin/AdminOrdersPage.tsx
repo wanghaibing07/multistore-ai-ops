@@ -1,17 +1,34 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { useSearchParams } from "react-router-dom";
-import { ApiError, exportAdminReconciliationCsv, listAdminCodes } from "../../api/adminClient";
+import {
+  ApiError,
+  batchActionAdminCodes,
+  exportAdminReconciliationCsv,
+  listAdminCodes,
+} from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useToast } from "../../components/ToastProvider";
 import type {
+  AdminBatchActionType,
   AdminCodeListResponse,
   AdminCodeSummary,
   AdminOrderStatusFilter,
   AdminOverviewCounts,
+  AdminQuickFilter,
 } from "../../types/api";
 import {
   ALL_SKU_OPTIONS,
   formatDateTime,
+  formatElapsedMinutes,
   formatUsd,
   getChannelLabel,
   getSkuShortLabel,
@@ -30,6 +47,8 @@ interface AdminOrdersPageProps {
   refreshKey: number;
   onUnauthorized: () => void;
   onSelectCode: (code: string) => void;
+  onMutated?: () => void;
+  onVisibleCodesChange?: (codes: string[]) => void;
 }
 
 const STATUS_TABS: Array<{
@@ -90,18 +109,30 @@ const COMMON_ERROR_CODES: Array<{ code: string; label: string }> = [
   { code: "DOT_FULFILLMENT_FAILED", label: "Dot 自动履约失败" },
 ];
 
-type AdminQuickFilter = "" | "dot_timeout" | "buyer_action";
+type QuickFilterValue = "" | AdminQuickFilter;
 
 const QUICK_FILTER_OPTIONS: Array<{
-  value: Exclude<AdminQuickFilter, "">;
+  value: AdminQuickFilter;
   label: string;
   title: string;
   tone: "danger" | "warning";
 }> = [
   {
+    value: "overdue_24h",
+    label: "超 24h 未完",
+    title: "服务端精准筛选排队或处理超过 24 小时的订单",
+    tone: "danger",
+  },
+  {
     value: "dot_timeout",
     label: "Dot 回信超时",
     title: "筛选排队中且已触发 Dot 回信超时告警的订单",
+    tone: "danger",
+  },
+  {
+    value: "stuck_purchasing",
+    label: "下单卡死",
+    title: "筛选停留在 purchasing 状态的异常单",
     tone: "danger",
   },
   {
@@ -110,44 +141,52 @@ const QUICK_FILTER_OPTIONS: Array<{
     title: "筛选需买家关闭付款资料、补发邀请或配合核对的异常订单",
     tone: "warning",
   },
+  {
+    value: "needs_review",
+    label: "需人工复核",
+    title: "筛选需商家人工介入处理的异常订单",
+    tone: "warning",
+  },
+  {
+    value: "exclusive_vip",
+    label: "独享整组专线",
+    title: "筛选 ultra_exclusive_admin 独享整组订单",
+    tone: "warning",
+  },
 ];
 
-const BUYER_ACTION_ERROR_CODES = new Set([
-  "DOT_PAYMENT_PROFILE_OPEN",
-  "DOT_INVITE_MISSING",
-  "DOT_BUYER_ACTION_REQUIRED",
-]);
-
-const BUYER_ACTION_DOT_STAGES = new Set([
-  "action_required",
-  "payment_profile_open",
-  "invite_missing",
-]);
+const ALLOWED_QUICK_FILTERS = new Set<string>(QUICK_FILTER_OPTIONS.map((opt) => opt.value));
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PAGE_SIZE = 20;
-const QUICK_FILTER_PAGE_SIZE = 100;
-const MAX_QUICK_FILTER_PAGES = 10;
 
 function isDotTimeoutOrder(item: AdminCodeSummary): boolean {
   return item.status === "waiting_fulfillment" && Boolean(item.dot_timeout_alerted_at);
 }
 
-function isBuyerActionOrder(item: AdminCodeSummary): boolean {
-  if (item.status !== "needs_manual_review") return false;
-  const stage = (item.dot_stage || "").trim().toLowerCase();
-  const errCode = (item.last_error_code || "").trim().toUpperCase();
-  return BUYER_ACTION_DOT_STAGES.has(stage) || BUYER_ACTION_ERROR_CODES.has(errCode);
-}
-
-function parseQuickFilterParam(raw: string | null): AdminQuickFilter {
+function parseQuickFilterParam(raw: string | null): QuickFilterValue {
   const trimmed = (raw || "").trim();
-  if (trimmed === "dot_timeout" || trimmed === "buyer_action") {
-    return trimmed;
+  if (trimmed && ALLOWED_QUICK_FILTERS.has(trimmed)) {
+    return trimmed as AdminQuickFilter;
   }
   return "";
 }
+
+function getSlaBadgeTone(item: AdminCodeSummary): "ok" | "warn" | "danger" | null {
+  if (item.elapsed_minutes === null || item.elapsed_minutes === undefined) return null;
+  if (item.status === "unused" || item.status === "revoked") return null;
+  if (item.is_overdue_24h || item.elapsed_minutes >= 120) return "danger";
+  if (item.elapsed_minutes >= 30) return "warn";
+  return "ok";
+}
+
+const BATCH_ACTION_LABELS: Record<AdminBatchActionType, string> = {
+  recheck: "重查上游进度",
+  retry: "重新触发履约",
+  switch_to_canboso: "切至 Canboso 极速直连",
+  revoke: "作废兑换码",
+};
 
 function getDotStageBadgeClass(stage: string): string {
   if (stage === "completed") return "badge badge-success";
@@ -347,12 +386,16 @@ export function AdminOrdersPage({
   refreshKey,
   onUnauthorized,
   onSelectCode,
+  onMutated,
+  onVisibleCodesChange,
 }: AdminOrdersPageProps) {
   const { pushToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const statusFilter = parseStatusParam(searchParams.get("status"));
-  const quickFilter = parseQuickFilterParam(searchParams.get("quick"));
+  const quickFilter = parseQuickFilterParam(
+    searchParams.get("quick_filter") || searchParams.get("quick")
+  );
   const channelFilter = (searchParams.get("channel") || "").trim();
   const skuFilter = (searchParams.get("sku_key") || "").trim();
   const batchIdFilter = (searchParams.get("batch_id") || "").trim();
@@ -372,7 +415,15 @@ export function AdminOrdersPage({
   const [data, setData] = useState<AdminCodeListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [quickTruncated, setQuickTruncated] = useState(false);
+  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState<AdminBatchActionType | null>(null);
+  const [batchRevokeOpen, setBatchRevokeOpen] = useState(false);
+  const [batchRevokeReason, setBatchRevokeReason] = useState("后台批量作废");
+  const [batchRevokeError, setBatchRevokeError] = useState<string | null>(null);
+  const [batchConfirmAction, setBatchConfirmAction] = useState<
+    "retry" | "switch_to_canboso" | null
+  >(null);
+  const [batchConfirmError, setBatchConfirmError] = useState<string | null>(null);
   const fetchSeqRef = useRef(0);
 
   useEffect(() => {
@@ -418,7 +469,9 @@ export function AdminOrdersPage({
     setLoading(true);
     setError(null);
     try {
-      const commonParams = {
+      const result = await listAdminCodes(token, {
+        status: statusFilter || undefined,
+        quick_filter: quickFilter || undefined,
         channel: channelFilter || undefined,
         sku_key: skuFilter || undefined,
         batch_id: batchIdFilter || undefined,
@@ -426,58 +479,11 @@ export function AdminOrdersPage({
         start_date: startDateFilter || undefined,
         end_date: endDateFilter || undefined,
         q: searchQuery || undefined,
-      };
-
-      if (quickFilter) {
-        const baseStatus: AdminOrderStatusFilter =
-          quickFilter === "dot_timeout" ? "waiting_fulfillment" : "needs_manual_review";
-        const firstResult = await listAdminCodes(token, {
-          ...commonParams,
-          status: baseStatus,
-          page: 1,
-          page_size: QUICK_FILTER_PAGE_SIZE,
-        });
-        if (requestSeq !== fetchSeqRef.current) return;
-
-        const collected: AdminCodeSummary[] = [...firstResult.items];
-        const totalBackendPages = Math.ceil(firstResult.total / QUICK_FILTER_PAGE_SIZE);
-        const pagesToFetch = Math.min(totalBackendPages, MAX_QUICK_FILTER_PAGES);
-
-        for (let nextPage = 2; nextPage <= pagesToFetch; nextPage += 1) {
-          const pageResult = await listAdminCodes(token, {
-            ...commonParams,
-            status: baseStatus,
-            page: nextPage,
-            page_size: QUICK_FILTER_PAGE_SIZE,
-          });
-          if (requestSeq !== fetchSeqRef.current) return;
-          collected.push(...pageResult.items);
-        }
-
-        const predicate = quickFilter === "dot_timeout" ? isDotTimeoutOrder : isBuyerActionOrder;
-        const filtered = collected.filter(predicate);
-        const filteredTotalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-        const safePage = Math.min(page, filteredTotalPages);
-        const startIndex = (safePage - 1) * PAGE_SIZE;
-
-        setQuickTruncated(totalBackendPages > MAX_QUICK_FILTER_PAGES);
-        setData({
-          items: filtered.slice(startIndex, startIndex + PAGE_SIZE),
-          total: filtered.length,
-          page: safePage,
-          page_size: PAGE_SIZE,
-        });
-      } else {
-        const result = await listAdminCodes(token, {
-          ...commonParams,
-          status: statusFilter || undefined,
-          page,
-          page_size: PAGE_SIZE,
-        });
-        if (requestSeq !== fetchSeqRef.current) return;
-        setQuickTruncated(false);
-        setData(result);
-      }
+        page,
+        page_size: PAGE_SIZE,
+      });
+      if (requestSeq !== fetchSeqRef.current) return;
+      setData(result);
     } catch (caught) {
       if (requestSeq !== fetchSeqRef.current) return;
       if (caught instanceof ApiError && caught.status === 401) {
@@ -570,7 +576,85 @@ export function AdminOrdersPage({
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(data?.page ?? page, totalPages);
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data]);
+
+  useEffect(() => {
+    const visibleCodes = items.map((item) => item.code);
+    onVisibleCodesChange?.(visibleCodes);
+    const visibleSet = new Set(visibleCodes);
+    setSelectedCodes((prev) => prev.filter((code) => visibleSet.has(code)));
+  }, [items, onVisibleCodesChange]);
+
+  const selectedSet = useMemo(() => new Set(selectedCodes), [selectedCodes]);
+  const allVisibleSelected = items.length > 0 && items.every((item) => selectedSet.has(item.code));
+
+  const toggleSelectCode = (code: string) => {
+    setSelectedCodes((prev) =>
+      prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedCodes([]);
+    } else {
+      setSelectedCodes(items.map((item) => item.code));
+    }
+  };
+
+  const runBatchAction = async (
+    action: AdminBatchActionType,
+    options?: { reason?: string; tier_override?: "vip" | "standard" | "vip_pro" }
+  ) => {
+    if (selectedCodes.length === 0) return;
+    setBatchBusy(action);
+    setBatchRevokeError(null);
+    setBatchConfirmError(null);
+    try {
+      const resp = await batchActionAdminCodes(token, {
+        codes: selectedCodes,
+        action,
+        tier_override: options?.tier_override,
+        reason: options?.reason,
+      });
+      const failedSamples = resp.results
+        .filter((item) => !item.ok)
+        .slice(0, 2)
+        .map((item) => `${item.code}: ${item.message || item.error || item.error_code || "失败"}`);
+      const actionLabel = BATCH_ACTION_LABELS[action];
+      if (resp.failed === 0) {
+        pushToast(`批量${actionLabel}成功（共 ${resp.succeeded} 单）`, "success");
+      } else {
+        pushToast(
+          `批量${actionLabel}完成：成功 ${resp.succeeded}，失败 ${resp.failed}${
+            failedSamples.length > 0 ? `（${failedSamples.join("；")}）` : ""
+          }`,
+          resp.succeeded > 0 ? "info" : "error"
+        );
+      }
+      setBatchRevokeOpen(false);
+      setBatchConfirmAction(null);
+      setSelectedCodes([]);
+      await fetchList();
+      onMutated?.();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const message =
+        caught instanceof ApiError ? caught.message : "批量操作失败，请检查后端版本或稍后重试";
+      if (action === "revoke") {
+        setBatchRevokeError(message);
+      } else if (action === "retry" || action === "switch_to_canboso") {
+        setBatchConfirmError(message);
+      } else {
+        pushToast(message, "error");
+      }
+    } finally {
+      setBatchBusy(null);
+    }
+  };
 
   return (
     <div className="stack-lg">
@@ -629,7 +713,7 @@ export function AdminOrdersPage({
                 role="tab"
                 aria-selected={isActiveTab}
                 className={`filter-pill ${isActiveTab ? "is-active" : ""}`}
-                onClick={() => updateParams({ status: tab.value, quick: "" })}
+                onClick={() => updateParams({ status: tab.value, quick_filter: "", quick: "" })}
               >
                 <span>{tab.label}</span>
                 {tabCount !== undefined && tabCount > 0 && (
@@ -665,7 +749,8 @@ export function AdminOrdersPage({
                 }`}
                 onClick={() =>
                   updateParams({
-                    quick: isActiveQuick ? "" : option.value,
+                    quick_filter: isActiveQuick ? "" : option.value,
+                    quick: "",
                     status: "",
                   })
                 }
@@ -675,11 +760,6 @@ export function AdminOrdersPage({
               </button>
             );
           })}
-          {quickTruncated && quickFilter && (
-            <span className="admin-quick-filter-note">
-              已扫描最近 {MAX_QUICK_FILTER_PAGES * QUICK_FILTER_PAGE_SIZE} 条候选单，可配合搜索或日期缩小范围
-            </span>
-          )}
           {batchIdFilter && (
             <button
               type="button"
@@ -719,7 +799,7 @@ export function AdminOrdersPage({
               <option value="taobao">淘宝</option>
               <option value="16688">16688</option>
               <option value="ldxp">链动小铺</option>
-              <option value="agent">自有代理</option>
+              <option value="agent">合作渠道（代理）</option>
             </select>
 
             <select
@@ -825,6 +905,14 @@ export function AdminOrdersPage({
               ? "当前没有触发 Dot 回信超时告警的排队订单。"
               : quickFilter === "buyer_action"
                 ? "当前没有待买家配合核对的异常订单。"
+                : quickFilter === "overdue_24h"
+                  ? "当前没有超过 24 小时未完成的订单。"
+                  : quickFilter === "stuck_purchasing"
+                    ? "当前没有停留在下单中卡死的订单。"
+                    : quickFilter === "needs_review"
+                      ? "当前没有待人工复核的异常订单。"
+                      : quickFilter === "exclusive_vip"
+                        ? "当前筛选条件下没有独享整组专线订单。"
                 : statusFilter === ""
               ? "「全部」不包含在库存码；可清空搜索词或切到「在库存」查看库存码。"
               : "可尝试清空搜索词或切换上方状态标签页查看其他记录。"}
@@ -845,6 +933,14 @@ export function AdminOrdersPage({
             <table className="data-table">
               <thead>
                 <tr>
+                  <th className="admin-check-col">
+                    <input
+                      type="checkbox"
+                      aria-label="全选当前页订单"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                    />
+                  </th>
                   <th>兑换码 / 外部单号</th>
                   <th>规格与渠道</th>
                   <th>当前状态</th>
@@ -854,19 +950,42 @@ export function AdminOrdersPage({
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
+                {items.map((item) => {
+                  const isSelected = selectedSet.has(item.code);
+                  const slaTone = getSlaBadgeTone(item);
+                  return (
                   <tr
                     key={item.code}
                     tabIndex={0}
+                    className={isSelected ? "is-row-selected" : undefined}
                     aria-label={`查看兑换码 ${item.code} 详情`}
                     onClick={() => onSelectCode(item.code)}
                     onKeyDown={(event) => {
+                      if (
+                        (event.target as HTMLElement | null)?.closest(
+                          "input, button, a, select, textarea, label"
+                        )
+                      ) {
+                        return;
+                      }
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
                         onSelectCode(item.code);
                       }
                     }}
                   >
+                    <td
+                      className="admin-check-col"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`勾选订单 ${item.code}`}
+                        checked={isSelected}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onChange={() => toggleSelectCode(item.code)}
+                      />
+                    </td>
                     <td>
                       <div className="stack-sm" style={{ gap: 3 }}>
                         <strong className="mono" style={{ color: "var(--ink-1)" }}>
@@ -899,6 +1018,11 @@ export function AdminOrdersPage({
                           externalOrderId={item.external_order_id}
                           isDispatched={item.is_dispatched}
                         />
+                        {slaTone ? (
+                          <span className={`sla-pill sla-pill--${slaTone} tabular`}>
+                            耗时 {formatElapsedMinutes(item.elapsed_minutes)}
+                          </span>
+                        ) : null}
                         {item.is_overdue_24h && (
                           <span className="badge badge-danger">
                             <CastoriceIcon name="admin-alert" size={16} />
@@ -956,23 +1080,51 @@ export function AdminOrdersPage({
                     </td>
                     <td>{renderOrderTimeCell(item, statusFilter)}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           <div className="mobile-order-list">
-            {items.map((item) => (
-              <button
+            {items.map((item) => {
+              const isSelected = selectedSet.has(item.code);
+              const slaTone = getSlaBadgeTone(item);
+              return (
+              <div
                 key={item.code}
-                type="button"
-                className="mobile-order-card"
+                role="button"
+                tabIndex={0}
+                className={`mobile-order-card ${isSelected ? "is-row-selected" : ""}`}
                 onClick={() => onSelectCode(item.code)}
+                onKeyDown={(event) => {
+                  if (
+                    (event.target as HTMLElement | null)?.closest(
+                      "input, button, a, select, textarea, label"
+                    )
+                  ) {
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelectCode(item.code);
+                  }
+                }}
               >
                 <div className="row-between">
-                  <strong className="mono" style={{ fontSize: 14, color: "var(--ink-1)" }}>
-                    {item.code}
-                  </strong>
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`勾选订单 ${item.code}`}
+                      checked={isSelected}
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      onChange={() => toggleSelectCode(item.code)}
+                    />
+                    <strong className="mono" style={{ fontSize: 14, color: "var(--ink-1)" }}>
+                      {item.code}
+                    </strong>
+                  </div>
                   <OrderDisplayStatusBadge
                     skuKey={item.sku_key}
                     productType={item.product_type}
@@ -1009,6 +1161,11 @@ export function AdminOrdersPage({
 
                 <div className="row-between" style={{ fontSize: 12, color: "var(--ink-3)" }}>
                   <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    {slaTone ? (
+                      <span className={`sla-pill sla-pill--${slaTone} tabular`}>
+                        耗时 {formatElapsedMinutes(item.elapsed_minutes)}
+                      </span>
+                    ) : null}
                     {item.is_overdue_24h && <span className="badge badge-danger">超 24 小时</span>}
                     {isDotTimeoutOrder(item) && (
                       <span
@@ -1035,8 +1192,9 @@ export function AdminOrdersPage({
                   </div>
                   <span className="mono">{formatMobileOrderTime(item, statusFilter)}</span>
                 </div>
-              </button>
-            ))}
+              </div>
+              );
+            })}
           </div>
 
           {totalPages > 1 && (
@@ -1068,6 +1226,137 @@ export function AdminOrdersPage({
           )}
         </>
       )}
+
+      {selectedCodes.length > 0 ? (
+        <div className="admin-batch-bar" role="region" aria-label="批量订单操作栏">
+          <div className="admin-batch-bar-meta">
+            <strong>已选 {selectedCodes.length} 单</strong>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={Boolean(batchBusy)}
+              onClick={() => setSelectedCodes([])}
+            >
+              取消全选
+            </button>
+          </div>
+          <div className="admin-batch-bar-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={Boolean(batchBusy)}
+              onClick={() => void runBatchAction("recheck")}
+            >
+              {batchBusy === "recheck" ? "重查中…" : "批量重查"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={Boolean(batchBusy)}
+              onClick={() => {
+                setBatchConfirmError(null);
+                setBatchConfirmAction("retry");
+              }}
+            >
+              {batchBusy === "retry" ? "重试中…" : "批量重试"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={Boolean(batchBusy)}
+              onClick={() => {
+                setBatchConfirmError(null);
+                setBatchConfirmAction("switch_to_canboso");
+              }}
+            >
+              {batchBusy === "switch_to_canboso" ? "切换中…" : "批量转 Canboso 直连"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-outline btn-sm"
+              disabled={Boolean(batchBusy)}
+              onClick={() => {
+                setBatchRevokeError(null);
+                setBatchRevokeOpen(true);
+              }}
+            >
+              批量作废
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={batchRevokeOpen}
+        title={`确认批量作废 ${selectedCodes.length} 个兑换码？`}
+        confirmLabel="确认批量作废"
+        confirmVariant="danger"
+        busy={batchBusy === "revoke"}
+        errorMessage={batchRevokeError}
+        onConfirm={() => void runBatchAction("revoke", { reason: batchRevokeReason.trim() || "后台批量作废" })}
+        onClose={() => {
+          if (batchBusy !== "revoke") {
+            setBatchRevokeOpen(false);
+          }
+        }}
+      >
+        <p style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
+          作废后买家将无法继续提货或使用对应兑换码。已完成履约的订单会被后端自动跳过保护。
+        </p>
+        <div className="field-group">
+          <label className="field-label" htmlFor="batch-revoke-reason">
+            <span>作废原因</span>
+          </label>
+          <input
+            id="batch-revoke-reason"
+            type="text"
+            className="input"
+            value={batchRevokeReason}
+            onChange={(event) => setBatchRevokeReason(event.target.value)}
+            placeholder="例如：买家已退款 / 重复发码"
+          />
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={batchConfirmAction !== null}
+        title={
+          batchConfirmAction === "switch_to_canboso"
+            ? `确认批量转 Canboso 直连（共 ${selectedCodes.length} 单）？`
+            : `确认批量重试履约（共 ${selectedCodes.length} 单）？`
+        }
+        confirmLabel={
+          batchConfirmAction === "switch_to_canboso"
+            ? "确认批量转 Canboso 直连"
+            : "确认批量重试"
+        }
+        confirmVariant="primary"
+        busy={Boolean(batchConfirmAction && batchBusy === batchConfirmAction)}
+        errorMessage={batchConfirmError}
+        onConfirm={() => {
+          if (batchConfirmAction) {
+            void runBatchAction(batchConfirmAction);
+          }
+        }}
+        onClose={() => {
+          if (!batchBusy) {
+            setBatchConfirmAction(null);
+            setBatchConfirmError(null);
+          }
+        }}
+      >
+        <div className="stack-sm">
+          <p style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
+            已选中 <strong>{selectedCodes.length}</strong> 个兑换码。
+            {batchConfirmAction === "switch_to_canboso"
+              ? "目标动作：强制切换至 Canboso 极速直连通道重新下单。"
+              : "目标动作：重新触发所选订单的上游履约流程。"}
+          </p>
+          <p style={{ fontSize: 13, color: "var(--danger, #c62828)" }}>
+            风险提醒：该操作可能立即向真实上游发起采购并产生账户扣费，请确认所选订单均允许重新下单。不可操作的订单将由后端校验跳过并返回明细。
+          </p>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

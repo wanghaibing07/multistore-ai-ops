@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+from contextlib import closing
+from pathlib import Path
+
+from fastapi.routing import APIRoute
+
+from plan2_redeem_service.backend.agent_service import DEFAULT_AGENT_CATALOG
+from plan2_redeem_service.backend.agiso import (
+    AGISO_GUIDE_TEMPLATES,
+    format_delivery_message,
+)
+from plan2_redeem_service.backend.app import create_app
+from plan2_redeem_service.backend.config import Settings
+from plan2_redeem_service.backend.db import Ledger
+from plan2_redeem_service.backend.gateways import DryRunCanboso
+from plan2_redeem_service.backend.service import (
+    CLAUDE_API_NGHIMMO_BASE_URL,
+    CLAUDE_API_NGHIMMO_CHECK_URL,
+    CLAUDE_API_NGHIMMO_REDEEM_URL,
+    SKUS,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PLAN2_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_31_sku_alignment_and_updated_product_ids() -> None:
+    assert len(SKUS) == 31
+    assert "gpt_pro_200" in SKUS
+    assert "gpt_pro_500" in SKUS
+    assert "ultra_exclusive_admin_2m" not in SKUS
+
+    expected_drifted_ids = {
+        "capcut_pro_30d": "6b202306c3fc8a99a25ed103",
+        "gmail_multi_trial": "6b1711233c147a05e8ec67b3",
+        "ultra_shared_slot_random": "6b20106bc3fc8a99a255b9e7",
+        "elevenlabs_131k": "6b1cbe27160111bfb64cde78",
+        "elevenlabs_300k": "6b1cbde0160111bfb64cc517",
+        "elevenlabs_1m": "6b1cbf7d160111bfb64d4a64",
+    }
+    for sku_key, expected_pid in expected_drifted_ids.items():
+        assert SKUS[sku_key]["product_id"] == expected_pid
+
+    dry_products = DryRunCanboso().products
+    for sku_key, sku_meta in SKUS.items():
+        pid = sku_meta["product_id"]
+        assert pid in dry_products, f"DryRunCanboso missing product_id {pid} for {sku_key}"
+
+    agent_sku_keys = set(DEFAULT_AGENT_CATALOG.keys())
+    assert len(DEFAULT_AGENT_CATALOG) == 31
+    assert agent_sku_keys == set(SKUS.keys())
+
+    sku_spec_doc = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")
+    missing_in_doc = [key for key in SKUS if key not in sku_spec_doc]
+    assert missing_in_doc == [], f"Missing SKU keys in docs/sku-and-copy-spec.md: {missing_in_doc}"
+
+    sku_profiles_ts = (PLAN2_ROOT / "frontend" / "src" / "utils" / "skuProfiles.ts").read_text(encoding="utf-8")
+    missing_in_ui = [key for key in SKUS if key not in sku_profiles_ts]
+    assert missing_in_ui == [], f"Missing SKU keys in skuProfiles.ts: {missing_in_ui}"
+
+
+def test_exclusive_admin_canboso_tier_defaults_present() -> None:
+    settings = Settings()
+    assert settings.exclusive_admin_fulfillment_provider == "canboso"
+    assert settings.exclusive_admin_tier_strategy == "vip_first"
+    assert settings.exclusive_admin_standard_product_id == "6b1698e604feb2c14e743f59"
+    assert settings.exclusive_admin_standard_max_cost_usd == 74.0
+    assert settings.exclusive_admin_vip_product_id == "6b1b706772c369a98dd224b9"
+    assert settings.exclusive_admin_vip_max_cost_usd == 85.0
+    assert settings.exclusive_admin_vip_pro_product_id == "6b1d4081160111bfb675e511"
+    assert settings.exclusive_admin_vip_pro_max_cost_usd == 102.0
+
+    dry_products = DryRunCanboso().products
+    for pid in (
+        settings.exclusive_admin_standard_product_id,
+        settings.exclusive_admin_vip_product_id,
+        settings.exclusive_admin_vip_pro_product_id,
+    ):
+        assert pid in dry_products
+        assert dry_products[pid]["availability"]["available"] > 0
+
+
+def test_claude_api_nghimmo_urls_and_no_grey_market_slang() -> None:
+    assert CLAUDE_API_NGHIMMO_BASE_URL == "https://api.nghimmo.com"
+    assert CLAUDE_API_NGHIMMO_REDEEM_URL == "https://api.nghimmo.com/redeem"
+    assert CLAUDE_API_NGHIMMO_CHECK_URL == "https://api.nghimmo.com/check"
+
+    for sku_key in ("claude_api_10m", "claude_api_50m"):
+        msg = format_delivery_message(
+            sku_title=SKUS[sku_key]["title"],
+            product_type=SKUS[sku_key]["product_type"],
+            code="CLAU-TEST-0001",
+            redeem_url="https://redeem.example.com/r/CLAU-TEST-0001",
+            sku_key=sku_key,
+            channel="taobao",
+        )
+        assert "https://api.nghimmo.com" in msg
+        assert "https://api.nghimmo.com/redeem" in msg
+        assert "https://api.nghimmo.com/check" in msg
+
+    agiso_source = (PLAN2_ROOT / "backend" / "agiso.py").read_text(encoding="utf-8")
+    forbidden_phrases = ("死亡（DIE）", "死亡(DIE)", "9Router", "印度正规", "UPI")
+    for phrase in forbidden_phrases:
+        assert phrase not in agiso_source, f"Forbidden slang {phrase!r} found in agiso.py"
+    for tpl in AGISO_GUIDE_TEMPLATES.values():
+        for phrase in forbidden_phrases:
+            assert phrase not in tpl["guide"]
+
+
+def test_all_api_v1_routes_documented_in_api_contract(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            db_path=tmp_path / "contract.sqlite3",
+            storage_dir=tmp_path / "private",
+            execution_mode="dry_run",
+        )
+    )
+    contract_text = (PLAN2_ROOT / "API_CONTRACT.md").read_text(encoding="utf-8")
+    api_routes = sorted(
+        {
+            route.path
+            for route in app.routes
+            if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
+        }
+    )
+    assert len(api_routes) >= 75
+    missing = [path for path in api_routes if path not in contract_text]
+    assert missing == [], f"Undocumented routes in API_CONTRACT.md: {missing}"
+
+
+def test_five_composite_indexes_created_on_codes(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "indexes.sqlite3")
+    with closing(ledger.connect()) as conn:
+        index_rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='codes'"
+        ).fetchall()
+        indexed_cols: set[tuple[str, ...]] = set()
+        for row in index_rows:
+            idx_name = row["name"]
+            info = conn.execute(f"PRAGMA index_info('{idx_name}')").fetchall()
+            cols = tuple(item["name"] for item in sorted(info, key=lambda r: r["seqno"]))
+            indexed_cols.add(cols)
+
+    expected_composite_indexes = {
+        ("status", "sku_key"),
+        ("channel", "status", "created_at"),
+        ("sku_key", "created_at"),
+        ("status", "updated_at"),
+        ("status", "last_polled_at"),
+    }
+    for expected in expected_composite_indexes:
+        assert expected in indexed_cols, f"Missing composite index {expected}; got {sorted(indexed_cols)}"
+
+
+def test_ops_guardrails_pre_commit_cloud_rollback_and_smart_ops() -> None:
+    pre_commit = (REPO_ROOT / ".githooks" / "pre-commit").read_text(encoding="utf-8")
+    assert ".codex-attachments/" in pre_commit or ".codex-attachments/*" in pre_commit
+
+    cloud_ps1 = (REPO_ROOT / "scripts" / "plan2-cloud.ps1").read_text(encoding="utf-8")
+    assert "app-snapshot.tar.gz" in cloud_ps1
+    assert "自动回滚" in cloud_ps1 or "auto-rollback" in cloud_ps1.lower() or "rollback" in cloud_ps1.lower()
+
+    smart_ops = (REPO_ROOT / "scripts" / "smart_16688_ops.py").read_text(encoding="utf-8")
+    assert "PLAN2_EGO_BASE_DIR" in smart_ops
+    assert "julianday(submitted_at) >= julianday(?)" in smart_ops
+    assert "julianday(updated_at) >= julianday(?)" in smart_ops
+
+
+def _parse_sku_table(md_text: str) -> dict[str, list[str]]:
+    rows: dict[str, list[str]] = {}
+    for line in md_text.splitlines():
+        if not line.startswith("|"):
+            continue
+        parts = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(parts) < 10:
+            continue
+        key = parts[0].strip("`")
+        if key in SKUS and key not in rows:
+            rows[key] = parts
+    return rows
+
+
+def test_31_sku_zero_drift_across_service_spec_and_api_contract() -> None:
+    spec_path = REPO_ROOT / "docs" / "sku-and-copy-spec.md"
+    contract_path = PLAN2_ROOT / "API_CONTRACT.md"
+    service_path = PLAN2_ROOT / "backend" / "service.py"
+
+    spec_text = spec_path.read_text(encoding="utf-8")
+    contract_text = contract_path.read_text(encoding="utf-8")
+    service_text = service_path.read_text(encoding="utf-8")
+
+    spec_rows = _parse_sku_table(spec_text)
+    contract_rows = _parse_sku_table(contract_text)
+    assert set(spec_rows.keys()) == set(SKUS.keys())
+    assert set(contract_rows.keys()) == set(SKUS.keys())
+
+    for sku_key, sku in SKUS.items():
+        ref_str = f"${sku['reference_price_usd']:.2f}"
+        max_str = f"${sku['max_cost_usd']:.2f}"
+        expected_goods_no = str(sku.get("goods_no") or "").strip()
+
+        sp = spec_rows[sku_key]
+        assert sp[1].strip("`") == sku["code_prefix"], f"spec prefix mismatch: {sku_key}"
+        assert sp[2] == sku["title"], f"spec title mismatch: {sku_key}"
+        assert sp[3].strip("`") == sku["fulfillment_flow"], f"spec flow mismatch: {sku_key}"
+        assert sp[4].strip("`") == sku["delivery_format"], f"spec format mismatch: {sku_key}"
+        assert sp[5].strip("`") == sku["product_type"], f"spec product_type mismatch: {sku_key}"
+        assert sp[6].strip("`") == sku["product_id"], f"spec product_id mismatch: {sku_key}"
+        spec_goods_no = sp[7].strip("`")
+        if expected_goods_no:
+            assert spec_goods_no == expected_goods_no, f"spec goods_no mismatch: {sku_key}"
+        else:
+            assert spec_goods_no in {"后台配置", "—", ""}, f"spec unexpected goods_no: {sku_key}={spec_goods_no}"
+        assert sp[8].strip("`") == ref_str, f"spec reference_price_usd mismatch: {sku_key}"
+        assert sp[9].strip("`") == max_str, f"spec max_cost_usd mismatch: {sku_key}"
+
+        ct = contract_rows[sku_key]
+        assert ct[1].strip("`") == sku["code_prefix"], f"contract prefix mismatch: {sku_key}"
+        assert ct[2] == sku["title"], f"contract title mismatch: {sku_key}"
+        assert ct[3].strip("`") == sku["product_type"], f"contract product_type mismatch: {sku_key}"
+        assert ct[4].strip("`") == sku["fulfillment_flow"], f"contract flow mismatch: {sku_key}"
+        assert ct[5].strip("`") == sku["delivery_format"], f"contract format mismatch: {sku_key}"
+        assert ct[6].strip("`") == sku["product_id"], f"contract product_id mismatch: {sku_key}"
+        contract_goods_no = ct[7].strip("`")
+        if expected_goods_no:
+            assert contract_goods_no == expected_goods_no, f"contract goods_no mismatch: {sku_key}"
+        else:
+            assert contract_goods_no in {"—", ""}, f"contract unexpected goods_no: {sku_key}={contract_goods_no}"
+        assert ct[8].strip("`") == ref_str, f"contract reference_price_usd mismatch: {sku_key}"
+        assert ct[9].strip("`") == max_str, f"contract max_cost_usd mismatch: {sku_key}"
+
+    for label, text in (
+        ("service.py", service_text),
+        ("docs/sku-and-copy-spec.md", spec_text),
+        ("plan2_redeem_service/API_CONTRACT.md", contract_text),
+    ):
+        for banned in ("永不过期", "永久不过期", "掉包"):
+            assert banned not in text, f"Forbidden wording {banned!r} found in {label}"

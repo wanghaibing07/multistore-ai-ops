@@ -287,7 +287,7 @@ export function AdminAgentsPage({
     display_name: "",
     username: "",
     password: "",
-    tier: "silver" as AgentTier,
+    tier: "gold" as AgentTier,
     discountPct: "100",
     contact: "",
     custom_aftersales_tip: "",
@@ -321,7 +321,7 @@ export function AdminAgentsPage({
   const [editAgent, setEditAgent] = useState<AgentAccount | null>(null);
   const [editForm, setEditForm] = useState({
     display_name: "",
-    tier: "silver",
+    tier: "gold",
     discountPct: "100",
     contact: "",
     note: "",
@@ -614,7 +614,7 @@ export function AdminAgentsPage({
         display_name: "",
         username: "",
         password: "",
-        tier: "silver",
+        tier: "gold",
         discountPct: "100",
         contact: "",
         custom_aftersales_tip: "",
@@ -648,6 +648,60 @@ export function AdminAgentsPage({
     }
     setHandoffCloseConfirmOpen(true);
   };
+
+  useEffect(() => {
+    const hasConfirmOpen =
+      (walletConfirmOpen && Boolean(walletAgent)) ||
+      Boolean(toggleStatusAgent) ||
+      Boolean(resetMode) ||
+      Boolean(refundTargetOrder) ||
+      Boolean(pricingRiskConfirm) ||
+      (handoffCloseConfirmOpen && Boolean(handoffModal));
+    const hasModalOpen =
+      Boolean(overrideAgent) ||
+      Boolean(editAgent) ||
+      Boolean(walletAgent) ||
+      Boolean(handoffModal) ||
+      createOpen;
+    if (!hasModalOpen || hasConfirmOpen) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.body.dataset.commandPaletteOpen === "1") return;
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (overrideAgent) {
+        setOverrideAgent(null);
+      } else if (editAgent) {
+        setEditAgent(null);
+      } else if (walletAgent) {
+        setWalletAgent(null);
+      } else if (handoffModal) {
+        if (handoffCopied) {
+          setHandoffModal(null);
+          setHandoffCloseConfirmOpen(false);
+        } else {
+          setHandoffCloseConfirmOpen(true);
+        }
+      } else if (createOpen) {
+        setCreateOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    createOpen,
+    editAgent,
+    handoffCloseConfirmOpen,
+    handoffCopied,
+    handoffModal,
+    overrideAgent,
+    pricingRiskConfirm,
+    refundTargetOrder,
+    resetMode,
+    toggleStatusAgent,
+    walletAgent,
+    walletConfirmOpen,
+  ]);
 
   // Handlers: Wallet Adjust
   const openWalletModal = (agent: AgentAccount) => {
@@ -1498,9 +1552,11 @@ export function AdminAgentsPage({
       )}
 
       {/* Sub Tabs */}
-      <nav className="agent-subtabs" aria-label="代理分销功能切换">
+      <nav className="agent-subtabs" role="tablist" aria-label="代理分销功能切换">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeSubTab === "accounts"}
           className={`filter-pill ${activeSubTab === "accounts" ? "is-active" : ""}`}
           onClick={() => switchSubTab("accounts")}
         >
@@ -1508,6 +1564,8 @@ export function AdminAgentsPage({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeSubTab === "pricing"}
           className={`filter-pill ${activeSubTab === "pricing" ? "is-active" : ""}`}
           onClick={() => switchSubTab("pricing")}
         >
@@ -1518,6 +1576,8 @@ export function AdminAgentsPage({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeSubTab === "ledger"}
           className={`filter-pill ${activeSubTab === "ledger" ? "is-active" : ""}`}
           onClick={() => switchSubTab("ledger")}
         >
@@ -1525,6 +1585,8 @@ export function AdminAgentsPage({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeSubTab === "logs"}
           className={`filter-pill ${activeSubTab === "logs" ? "is-active" : ""}`}
           onClick={() => switchSubTab("logs")}
         >
@@ -1630,7 +1692,7 @@ export function AdminAgentsPage({
                           </strong>
                         </td>
                         <td style={{ fontSize: 12.5 }}>
-                          <div style={{ color: "#0f766e" }}>
+                          <div style={{ color: "var(--up)" }}>
                             充 {formatFen(agent.total_recharged_fen)}
                           </div>
                           <div style={{ color: "var(--ink-3)" }}>
@@ -1993,7 +2055,7 @@ export function AdminAgentsPage({
                             <div className="stack-xs">
                               <strong
                                 style={{
-                                  color: row.isInverted ? "#be123c" : "#0f766e",
+                                  color: row.isInverted ? "var(--down)" : "var(--up)",
                                 }}
                               >
                                 {formatSignedFen(row.profitFen)}
@@ -2019,9 +2081,11 @@ export function AdminAgentsPage({
       {activeSubTab === "ledger" && (
         <section className="card stack">
           <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div className="row" style={{ gap: 8 }}>
+            <div className="row" role="tablist" aria-label="订单与资金流水切换" style={{ gap: 8 }}>
               <button
                 type="button"
+                role="tab"
+                aria-selected={ledgerSubView === "orders"}
                 className={`filter-pill ${ledgerSubView === "orders" ? "is-active" : ""}`}
                 onClick={() => setLedgerSubView("orders")}
               >
@@ -2029,6 +2093,8 @@ export function AdminAgentsPage({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={ledgerSubView === "wallet"}
                 className={`filter-pill ${ledgerSubView === "wallet" ? "is-active" : ""}`}
                 onClick={() => setLedgerSubView("wallet")}
               >
@@ -2166,7 +2232,7 @@ export function AdminAgentsPage({
                                 <strong>{getOrderQty(order)} 张</strong> · {formatFen(order.total_fen)}
                               </div>
                               {(order.refunded_fen ?? 0) > 0 && (
-                                <div style={{ fontSize: 12, color: "#b45309" }}>
+                                <div style={{ fontSize: 12, color: "var(--warn)" }}>
                                   已退 {formatFen(order.refunded_fen)}
                                 </div>
                               )}
@@ -2292,7 +2358,7 @@ export function AdminAgentsPage({
                           <ToneBadge label={meta.label} tone={meta.tone} />
                         </td>
                         <td>
-                          <strong style={{ color: isPositive ? "#0f766e" : "#be123c" }}>
+                          <strong style={{ color: isPositive ? "var(--up)" : "var(--down)" }}>
                             {formatSignedFen(entry.delta_fen)}
                           </strong>
                         </td>
@@ -2447,7 +2513,7 @@ export function AdminAgentsPage({
                             tone={log.ok ? "success" : "danger"}
                           />
                         </td>
-                        <td style={{ fontSize: 12, color: log.ok ? "var(--ink-3)" : "#be123c" }}>
+                        <td style={{ fontSize: 12, color: log.ok ? "var(--ink-3)" : "var(--down)" }}>
                           <div className="agent-log-error-cell">
                             <span
                               className={`agent-log-error-text ${
@@ -2555,7 +2621,7 @@ export function AdminAgentsPage({
                     <option value="bronze">铜牌代理</option>
                     <option value="silver">银牌代理</option>
                     <option value="gold">金牌代理</option>
-                    <option value="vip">VIP 战略大代</option>
+                    <option value="vip">顶级代理</option>
                   </select>
                 </div>
                 <div className="field-group">
@@ -2944,8 +3010,8 @@ export function AdminAgentsPage({
                       style={{
                         color:
                           !walletPreview.valid || walletForm.entry_type === "adjust_minus"
-                            ? "#be123c"
-                            : "#0f766e",
+                            ? "var(--down)"
+                            : "var(--up)",
                       }}
                     >
                       变动后余额 <strong>{formatFen(walletPreview.afterFen)}</strong>（
@@ -3033,7 +3099,7 @@ export function AdminAgentsPage({
                     <option value="bronze">铜牌代理</option>
                     <option value="silver">银牌代理</option>
                     <option value="gold">金牌代理</option>
-                    <option value="vip">VIP 战略大代</option>
+                    <option value="vip">顶级代理</option>
                   </select>
                 </div>
                 <div className="field-group">
@@ -3411,7 +3477,7 @@ export function AdminAgentsPage({
                                   <strong>{formatFen(effectiveFen)}</strong>
                                 </div>
                                 {profitFen !== null && (
-                                  <div style={{ color: isInverted ? "#be123c" : "#0f766e" }}>
+                                  <div style={{ color: isInverted ? "var(--down)" : "var(--up)" }}>
                                     毛利 {formatSignedFen(profitFen)}
                                   </div>
                                 )}
@@ -3474,7 +3540,7 @@ export function AdminAgentsPage({
             </p>
             <p>
               变动金额：
-              <strong style={{ color: walletPreview.deltaFen >= 0 ? "#0f766e" : "#be123c" }}>
+              <strong style={{ color: walletPreview.deltaFen >= 0 ? "var(--up)" : "var(--down)" }}>
                 {formatSignedFen(walletPreview.deltaFen)}
               </strong>
             </p>
@@ -3613,7 +3679,7 @@ export function AdminAgentsPage({
               {pricingRiskConfirm.zeroCount > 0 ? (
                 <>
                   {" "}
-                  <strong style={{ color: "#be123c" }}>
+                  <strong style={{ color: "var(--down)" }}>
                     {pricingRiskConfirm.zeroCount} 款单价 ≤ 0 元
                   </strong>
                 </>
@@ -3624,7 +3690,7 @@ export function AdminAgentsPage({
               {pricingRiskConfirm.invertedCount > 0 ? (
                 <>
                   {" "}
-                  <strong style={{ color: "#be123c" }}>
+                  <strong style={{ color: "var(--down)" }}>
                     {pricingRiskConfirm.invertedCount} 款存在倒挂亏损风险
                   </strong>
                 </>

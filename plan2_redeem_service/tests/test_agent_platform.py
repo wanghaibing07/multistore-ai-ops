@@ -1237,12 +1237,11 @@ def test_agent_security_hardening_and_buyer_redeem_e2e(tmp_path: Path):
         admin_token="change-me",
         agent_master_secret="",
     )
-    bad_live_app = create_app(settings=bad_live_settings, canboso=_FailingUpstream(), mailer=Mailer(bad_live_settings))
     try:
-        bad_live_app.state.agent_service._master_secret_bytes()
-        raise AssertionError("Expected RuntimeError when live master secret is missing")
-    except RuntimeError:
-        pass
+        create_app(settings=bad_live_settings, canboso=_FailingUpstream(), mailer=Mailer(bad_live_settings))
+        raise AssertionError("Expected ValueError when live admin_token is default 'change-me'")
+    except ValueError as exc:
+        assert "admin_token" in str(exc)
 
 
 def _sign_partner_request(api_secret: str, method: str, path: str, raw_body: bytes, ts: str) -> str:
@@ -1911,6 +1910,7 @@ def test_login_rate_limit_ip_whitelist_dual_stack_ref_no_and_api_log_search(comp
         with agent_svc._login_lock:
             agent_svc._login_locked_until[("198.51.100.1", "stale_lock")] = stale_ts
         for idx in range(15):
+            app.state.rate_limit_reset()
             resp_spam = c.post(
                 "/api/v1/agent/auth/login",
                 json={"username": f"random_probe_{idx}", "password": "wrong"},
@@ -1924,6 +1924,7 @@ def test_login_rate_limit_ip_whitelist_dual_stack_ref_no_and_api_log_search(comp
         agent_service_mod.LOGIN_TRACKER_MAX_ENTRIES = orig_cap
 
     # Success clears failure count
+    app.state.rate_limit_reset()
     ok_user = _create_agent(c, "reset_target")
     ok_pwd = ok_user["credentials"]["password"]
     for _ in range(5):

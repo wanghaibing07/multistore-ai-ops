@@ -90,7 +90,10 @@ def test_poll_interval_defaults_to_twenty_minutes_and_supports_env_override(monk
 def test_health_auth_and_batch_issue(components):
     app, _, _, channel, _ = components
     with client(app) as c:
-        assert c.get("/api/v1/health").json() == {"status": "ok", "execution_mode": "dry_run"}
+        health = c.get("/api/v1/health").json()
+        assert health["status"] == "ok"
+        assert health["execution_mode"] == "dry_run"
+        assert isinstance(health.get("poller_health"), dict)
         assert c.get("/api/v1/admin/overview").status_code == 401
         result = c.post("/api/v1/admin/codes/batch", headers=ADMIN, json={"sku_key": "ultra_shared_slot", "channel": "16688", "count": 3, "goods_no": "G100", "batch_label": "首批"})
         assert result.status_code == 201
@@ -1045,7 +1048,7 @@ def test_single_email_warranty_optional_confirm_and_privacy(components):
 
         row = app.state.ledger.get_code(code)
         assert row["buyer_email"] == "ownerone@gmail.com"
-        assert row["buyer_email_masked"] == "ownerone@gmail.com"
+        assert row["buyer_email_masked"] == "ow***@gmail.com"
 
         updated = c.post(
             f"/api/v1/public/codes/{code}/warranty",
@@ -1055,7 +1058,7 @@ def test_single_email_warranty_optional_confirm_and_privacy(components):
         assert updated.status_code == 200
         row_after = app.state.ledger.get_code(code)
         assert row_after["buyer_email"] == "owner.two@gmail.com"
-        assert row_after["buyer_email_masked"] == "owner.two@gmail.com"
+        assert row_after["buyer_email_masked"] == "ow***@gmail.com"
 
         fetched_pub = c.get(f"/api/v1/public/codes/{code}")
         assert fetched_pub.status_code == 200
@@ -3103,10 +3106,13 @@ def test_low_balance_auto_recovery_fifo_budget_zero_calls_and_repeat_cycle(compo
         with ledger.transaction(immediate=True) as conn:
             conn.execute("UPDATE codes SET submitted_at=? WHERE code=?", ("2026-12-01T10:03:00+08:00", shared_first))
 
-        # 充值到 $100（高于 $80 阈值且覆盖全部 3 单 $94.44），通过 overview 触发恢复
+        # 充值到 $100（高于 $80 阈值且覆盖全部 3 单 $94.44）：GET overview 保持纯只读，POST upstream/refresh 显式触发恢复
         mailer.sent.clear()
         canboso.balance = 100.0
-        refreshed_overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        readonly_overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        assert readonly_overview.status_code == 200
+        assert readonly_overview.json()["low_balance_recovery"]["recovered_codes"] == []
+        refreshed_overview = http_client.post("/api/v1/admin/upstream/refresh", headers=ADMIN)
         assert refreshed_overview.status_code == 200
         overview_body = refreshed_overview.json()
         assert overview_body["low_balance_recovery"]["enabled"] is True
@@ -3417,9 +3423,9 @@ def test_low_balance_auto_recovery_blocks_agiso_refund_and_preserves_cooldown(co
         assert balance_calls["count"] == 0
         assert service._public_low_balance_check_at is None
 
-        # 钱包充钱后，打开总览和买家刷新都只恢复未退款的 normal_sub，两个退款码均保持 needs_manual_review
+        # 钱包充钱后，显式刷新上游与买家刷新都只恢复未退款的 normal_sub，两个退款码均保持 needs_manual_review
         canboso.balance = 200.0
-        overview = http_client.get("/api/v1/admin/overview", headers=ADMIN)
+        overview = http_client.post("/api/v1/admin/upstream/refresh", headers=ADMIN)
         assert overview.status_code == 200
         assert overview.json()["low_balance_recovery"]["recovered_codes"] == [normal_sub]
         assert ledger.get_code(normal_sub)["status"] == "unused"
@@ -3877,6 +3883,7 @@ def test_exclusive_admin_upfront_invite_modes_retry_and_env(tmp_path, monkeypatc
         execution_mode="dry_run",
         merchant_email="merchant@example.com",
         exclusive_admin_invite_email="shop-invite@example.com",
+        exclusive_admin_tier_strategy="standard_only",
         tg_warranty_enabled=True,
         tg_admin_target="100001",
     )
@@ -4285,6 +4292,7 @@ def test_exclusive_admin_direct_ignores_stray_delivery_credentials(tmp_path):
         public_base_url="http://testserver",
         execution_mode="dry_run",
         exclusive_admin_invite_email="store-ultra@example.com",
+        exclusive_admin_tier_strategy="standard_only",
         tg_warranty_enabled=True,
         tg_admin_target="100001",
     )
@@ -4366,11 +4374,13 @@ def test_exclusive_admin_direct_ignores_stray_delivery_credentials(tmp_path):
         assert body2["status"] == "completed"
         assert body2["delivery"]["account_text"] == "store-ultra@example.com"
         assert body2["warranty"]["status"] == "registered_upstream"
-        assert json.loads(app.state.ledger.get_code(slot_code)["request_payload_json"]) == {
-            "product_id": excl_pid,
-            "quantity": 1,
-            "customer_email": "directdone@gmail.com",
-        }
+        saved_req_payload = json.loads(app.state.ledger.get_code(slot_code)["request_payload_json"])
+        assert saved_req_payload["product_id"] == excl_pid
+        assert saved_req_payload["quantity"] == 1
+        assert saved_req_payload["customer_email"] == "directdone@gmail.com"
+        assert saved_req_payload["selected_tier"] == "standard"
+        assert saved_req_payload["selected_product_id"] == excl_pid
+        assert saved_req_payload["routing_reason"]
         assert len(tg.sent) == 1
         assert "directdone@gmail.com" in tg.sent[0]["text"]
         detail2 = c.get(f"/api/v1/admin/codes/{slot_code}", headers=ADMIN).json()
@@ -4460,6 +4470,7 @@ def test_canboso_proxy_url_config_and_client_routing(monkeypatch, tmp_path):
         execution_mode="live",
         db_path=str(tmp_path / "live_proxy.sqlite3"),
         storage_dir=str(tmp_path / "live_private"),
+        admin_token="test-live-admin-token",
         canboso_api_secret="buyer-secret",
         canboso_proxy_url="socks5://127.0.0.1:40000",
     )

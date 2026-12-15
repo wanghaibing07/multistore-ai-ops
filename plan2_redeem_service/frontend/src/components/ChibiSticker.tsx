@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
-import { triggerStickerStardust } from "./ButterflyBurstFX";
+import { triggerStickerStardust } from "../utils/butterflyEvents";
 
 interface ChibiStickerProps {
   variant: "peek" | "mail";
   bubbleText: string;
   wiggle?: boolean;
   springEntrance?: boolean;
+  whiteLabel?: boolean;
 }
 
 const STICKER_ASSETS = {
@@ -24,7 +25,27 @@ export function ChibiSticker({
   bubbleText,
   wiggle = false,
   springEntrance = false,
+  whiteLabel = false,
 }: ChibiStickerProps) {
+  if (whiteLabel) {
+    return null;
+  }
+  return (
+    <ChibiStickerContent
+      variant={variant}
+      bubbleText={bubbleText}
+      wiggle={wiggle}
+      springEntrance={springEntrance}
+    />
+  );
+}
+
+function ChibiStickerContent({
+  variant,
+  bubbleText,
+  wiggle = false,
+  springEntrance = false,
+}: Omit<ChibiStickerProps, "whiteLabel">) {
   const [bubbleOpen, setBubbleOpen] = useState(false);
   const [pinnedByClick, setPinnedByClick] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);

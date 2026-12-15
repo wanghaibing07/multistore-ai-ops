@@ -121,7 +121,7 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
   gpt_pro_200: {
     adminDeliveryModeTitle: "成品号 · 20x进阶旗舰 · 24h配号",
     adminIssueHint:
-      "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24 小时内人工现配·排单不可取消·1 天质保仅保掉包不保封号），提交后系统自动轮询上游并支持 TG 极速取号回显账密与 2FA。",
+      "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24 小时内人工现配·排单不可取消·1 天质保仅保掉订阅不保封号），提交后系统自动轮询上游并支持 TG 极速取号回显账密与 2FA。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     adminWaitingStatusLabel: "24h 人工配号中",
@@ -130,7 +130,7 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
   gpt_pro_500: {
     adminDeliveryModeTitle: "成品号 · 50x满血顶配 · 24h配号",
     adminIssueHint:
-      "ChatGPT Pro 500 独享成品号（50x满血顶配·原生 Ultrafast·24 小时内人工现配·排单不可取消·1 天质保仅保掉包不保封号），提交后系统自动轮询上游并支持 TG 极速取号回显账密与 2FA。",
+      "ChatGPT Pro 500 独享成品号（50x满血顶配·原生 Ultrafast·24 小时内人工现配·排单不可取消·1 天质保仅保掉订阅不保封号），提交后系统自动轮询上游并支持 TG 极速取号回显账密与 2FA。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     adminWaitingStatusLabel: "24h 人工配号中",

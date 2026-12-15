@@ -151,6 +151,40 @@ function getOrderStatusMeta(status: string): {
   }
 }
 
+const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const CSV_PLAIN_NEGATIVE_NUMBER_RE = /^-\d+(?:\.\d+)?$/;
+
+function escapeCsvCell(value: unknown): string {
+  const rawText = value === null || value === undefined ? "" : String(value);
+  const safeText =
+    CSV_FORMULA_PREFIX_RE.test(rawText) && !CSV_PLAIN_NEGATIVE_NUMBER_RE.test(rawText)
+      ? `'${rawText}`
+      : rawText;
+  if (/[",\r\n]/.test(safeText)) {
+    return `"${safeText.replace(/"/g, '""')}"`;
+  }
+  return safeText;
+}
+
+function buildCsvContent(headers: string[], rows: Array<Array<unknown>>): string {
+  const lines = [
+    headers.map(escapeCsvCell).join(","),
+    ...rows.map((row) => row.map(escapeCsvCell).join(",")),
+  ];
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+function formatExportStamp(): string {
+  const now = new Date();
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+    String(now.getHours()).padStart(2, "0"),
+    String(now.getMinutes()).padStart(2, "0"),
+  ].join("");
+}
+
 export function AgentOrdersSection({
   token,
   agent,
@@ -169,12 +203,18 @@ export function AgentOrdersSection({
   const [ordersSearch, setOrdersSearch] = useState("");
   const [ordersStatusFilter, setOrdersStatusFilter] = useState("");
   const [ordersSkuFilter, setOrdersSkuFilter] = useState("");
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersPageSize, setOrdersPageSize] = useState(20);
+  const [exportingOrdersCsv, setExportingOrdersCsv] = useState(false);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
   const [ledgerList, setLedgerList] = useState<AgentWalletLedgerItem[]>([]);
   const [ledgerTotal, setLedgerTotal] = useState(0);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState("");
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [ledgerPageSize, setLedgerPageSize] = useState(25);
+  const [exportingLedgerCsv, setExportingLedgerCsv] = useState(false);
 
   const [refundTarget, setRefundTarget] = useState<AgentOrderItem | null>(null);
   const [refundNote, setRefundNote] = useState("");
@@ -185,6 +225,15 @@ export function AgentOrdersSection({
     setSubView(initialView);
   }, [initialView, initialViewVersion]);
 
+  useEffect(() => {
+    setOrdersPage(1);
+    setExpandedOrderId(null);
+  }, [ordersSearch, ordersStatusFilter, ordersSkuFilter, ordersPageSize]);
+
+  useEffect(() => {
+    setLedgerPage(1);
+  }, [ledgerTypeFilter, ledgerPageSize]);
+
   const loadOrders = useCallback(async () => {
     setOrdersLoading(true);
     try {
@@ -192,8 +241,8 @@ export function AgentOrdersSection({
         q: ordersSearch.trim() || undefined,
         status: ordersStatusFilter || undefined,
         sku_key: ordersSkuFilter || undefined,
-        limit: 40,
-        offset: 0,
+        limit: ordersPageSize,
+        offset: (ordersPage - 1) * ordersPageSize,
       });
       setOrdersList(res.items ?? []);
       setOrdersTotal(res.total ?? (res.items?.length ?? 0));
@@ -206,15 +255,24 @@ export function AgentOrdersSection({
     } finally {
       setOrdersLoading(false);
     }
-  }, [token, ordersSearch, ordersStatusFilter, ordersSkuFilter, onUnauthorized, pushToast]);
+  }, [
+    token,
+    ordersSearch,
+    ordersStatusFilter,
+    ordersSkuFilter,
+    ordersPage,
+    ordersPageSize,
+    onUnauthorized,
+    pushToast,
+  ]);
 
   const loadLedger = useCallback(async () => {
     setLedgerLoading(true);
     try {
       const res = await listAgentLedger(token, {
         entry_type: ledgerTypeFilter || undefined,
-        limit: 50,
-        offset: 0,
+        limit: ledgerPageSize,
+        offset: (ledgerPage - 1) * ledgerPageSize,
       });
       setLedgerList(res.items ?? []);
       setLedgerTotal(res.total ?? (res.items?.length ?? 0));
@@ -227,7 +285,7 @@ export function AgentOrdersSection({
     } finally {
       setLedgerLoading(false);
     }
-  }, [token, ledgerTypeFilter, onUnauthorized, pushToast]);
+  }, [token, ledgerTypeFilter, ledgerPage, ledgerPageSize, onUnauthorized, pushToast]);
 
   useEffect(() => {
     if (subView === "orders") {
@@ -236,6 +294,187 @@ export function AgentOrdersSection({
       void loadLedger();
     }
   }, [subView, loadOrders, loadLedger]);
+
+  const ordersTotalPages = Math.max(1, Math.ceil(ordersTotal / ordersPageSize));
+  const ledgerTotalPages = Math.max(1, Math.ceil(ledgerTotal / ledgerPageSize));
+
+  useEffect(() => {
+    if (ordersPage > ordersTotalPages) {
+      setOrdersPage(ordersTotalPages);
+    }
+  }, [ordersPage, ordersTotalPages]);
+
+  useEffect(() => {
+    if (ledgerPage > ledgerTotalPages) {
+      setLedgerPage(ledgerTotalPages);
+    }
+  }, [ledgerPage, ledgerTotalPages]);
+
+  const handleExportOrdersCsv = async () => {
+    setExportingOrdersCsv(true);
+    try {
+      const maxExportRows = 500;
+      const chunkSize = 100;
+      const collected: AgentOrderItem[] = [];
+      let totalExpected = ordersTotal;
+
+      if (ordersTotal > 0 && ordersTotal <= ordersList.length && ordersPage === 1) {
+        collected.push(...ordersList);
+      } else {
+        let offset = 0;
+        while (collected.length < maxExportRows) {
+          const res = await listAgentOrders(token, {
+            q: ordersSearch.trim() || undefined,
+            status: ordersStatusFilter || undefined,
+            sku_key: ordersSkuFilter || undefined,
+            limit: Math.min(chunkSize, maxExportRows - collected.length),
+            offset,
+          });
+          const batch = res.items ?? [];
+          totalExpected = res.total ?? collected.length + batch.length;
+          collected.push(...batch);
+          offset += batch.length;
+          if (batch.length < chunkSize || collected.length >= totalExpected) {
+            break;
+          }
+        }
+      }
+
+      if (collected.length === 0) {
+        pushToast("当前筛选条件下暂无可导出的订单", "info");
+        return;
+      }
+
+      const csv = buildCsvContent(
+        [
+          "创建时间",
+          "订单号",
+          "外部单号",
+          "商品名称",
+          "SKU编码",
+          "数量",
+          "来源",
+          "单价(元)",
+          "实付总额(元)",
+          "已退总额(元)",
+          "状态",
+          "未核销数",
+          "已核销/处理中数",
+          "已作废数",
+          "兑换码列表",
+          "备注",
+        ],
+        collected.map((order) => {
+          const qty = order.qty ?? order.quantity ?? order.codes.length;
+          const stats = getOrderCodeStats(order);
+          return [
+            formatDateTime(order.created_at),
+            order.order_no || order.agent_order_id,
+            order.out_trade_no || order.external_order_id || "",
+            order.sku_title || getSkuShortLabel(order.sku_key),
+            order.sku_key,
+            qty,
+            getAgentSourceLabel(order.source),
+            (order.unit_price_fen / 100).toFixed(2),
+            (order.total_fen / 100).toFixed(2),
+            ((order.refunded_fen ?? 0) / 100).toFixed(2),
+            getOrderStatusMeta(order.status).label,
+            stats.unusedCount,
+            stats.usedCount,
+            stats.revokedCount,
+            stats.codeItems.map((item) => item.code).join(" | "),
+            order.note || order.remark || "",
+          ];
+        })
+      );
+      downloadTextFile(`agent-orders-${agent.username}-${formatExportStamp()}.csv`, csv);
+      pushToast(
+        totalExpected > maxExportRows
+          ? `已导出前 ${collected.length} 条订单（单次导出上限 ${maxExportRows} 条，可加筛选条件分批导出）`
+          : `已导出 ${collected.length} 条提货订单 CSV`,
+        "success"
+      );
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      pushToast(caught instanceof ApiError ? caught.message : "导出订单 CSV 失败", "error");
+    } finally {
+      setExportingOrdersCsv(false);
+    }
+  };
+
+  const handleExportLedgerCsv = async () => {
+    setExportingLedgerCsv(true);
+    try {
+      const maxExportRows = 500;
+      const chunkSize = 100;
+      const collected: AgentWalletLedgerItem[] = [];
+      let totalExpected = ledgerTotal;
+
+      if (ledgerTotal > 0 && ledgerTotal <= ledgerList.length && ledgerPage === 1) {
+        collected.push(...ledgerList);
+      } else {
+        let offset = 0;
+        while (collected.length < maxExportRows) {
+          const res = await listAgentLedger(token, {
+            entry_type: ledgerTypeFilter || undefined,
+            limit: Math.min(chunkSize, maxExportRows - collected.length),
+            offset,
+          });
+          const batch = res.items ?? [];
+          totalExpected = res.total ?? collected.length + batch.length;
+          collected.push(...batch);
+          offset += batch.length;
+          if (batch.length < chunkSize || collected.length >= totalExpected) {
+            break;
+          }
+        }
+      }
+
+      if (collected.length === 0) {
+        pushToast("当前筛选条件下暂无可导出的钱包流水", "info");
+        return;
+      }
+
+      const csv = buildCsvContent(
+        [
+          "时间",
+          "收支类型",
+          "变动金额(元)",
+          "变动前余额(元)",
+          "变动后余额(元)",
+          "流水号/关联单号",
+          "备注",
+        ],
+        collected.map((entry) => [
+          formatDateTime(entry.created_at),
+          getLedgerEntryLabel(entry.entry_type).label,
+          (entry.delta_fen / 100).toFixed(2),
+          (entry.balance_before_fen / 100).toFixed(2),
+          (entry.balance_after_fen / 100).toFixed(2),
+          entry.ref_no || entry.related_order_no || entry.related_order_id || "",
+          entry.note || "",
+        ])
+      );
+      downloadTextFile(`agent-ledger-${agent.username}-${formatExportStamp()}.csv`, csv);
+      pushToast(
+        totalExpected > maxExportRows
+          ? `已导出前 ${collected.length} 条流水（单次导出上限 ${maxExportRows} 条）`
+          : `已导出 ${collected.length} 条钱包流水 CSV`,
+        "success"
+      );
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      pushToast(caught instanceof ApiError ? caught.message : "导出流水 CSV 失败", "error");
+    } finally {
+      setExportingLedgerCsv(false);
+    }
+  };
 
   const handleCopyText = async (text: string, successText: string) => {
     const ok = await copyToClipboard(text);
@@ -356,6 +595,15 @@ export function AgentOrdersSection({
             >
               <CastoriceIcon name="refresh" size={15} spin={ordersLoading} />
               <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={exportingOrdersCsv || ordersTotal === 0}
+              onClick={() => void handleExportOrdersCsv()}
+            >
+              <CastoriceIcon name="download" size={15} />
+              <span>{exportingOrdersCsv ? "导出中..." : "导出 CSV"}</span>
             </button>
           </div>
 
@@ -640,6 +888,47 @@ export function AgentOrdersSection({
               </tbody>
             </table>
           </div>
+
+          <div className="agent-pagination-bar">
+            <div className="field-hint">
+              第 <strong>{ordersPage}</strong> / {ordersTotalPages} 页 · 共{" "}
+              <strong>{ordersTotal}</strong> 条订单
+              {ordersTotal > 0 && (
+                <span>
+                  （当前显示 {(ordersPage - 1) * ordersPageSize + 1}–
+                  {Math.min(ordersPage * ordersPageSize, ordersTotal)}）
+                </span>
+              )}
+            </div>
+            <div className="agent-pagination-controls">
+              <select
+                aria-label="每页显示订单条数"
+                className="select agent-page-size-select"
+                value={ordersPageSize}
+                onChange={(event) => setOrdersPageSize(Number(event.target.value))}
+              >
+                <option value={20}>20 条/页</option>
+                <option value={50}>50 条/页</option>
+                <option value={100}>100 条/页</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={ordersLoading || ordersPage <= 1}
+                onClick={() => setOrdersPage((prev) => Math.max(1, prev - 1))}
+              >
+                上一页
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={ordersLoading || ordersPage >= ordersTotalPages}
+                onClick={() => setOrdersPage((prev) => Math.min(ordersTotalPages, prev + 1))}
+              >
+                下一页
+              </button>
+            </div>
+          </div>
         </section>
       ) : (
         <section className="card stack-sm">
@@ -665,6 +954,15 @@ export function AgentOrdersSection({
             >
               <CastoriceIcon name="refresh" size={15} spin={ledgerLoading} />
               <span>刷新流水</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={exportingLedgerCsv || ledgerTotal === 0}
+              onClick={() => void handleExportLedgerCsv()}
+            >
+              <CastoriceIcon name="download" size={15} />
+              <span>{exportingLedgerCsv ? "导出中..." : "导出流水 CSV"}</span>
             </button>
           </div>
 
@@ -728,6 +1026,47 @@ export function AgentOrdersSection({
                 )}
               </tbody>
             </table>
+          </div>
+
+          <div className="agent-pagination-bar">
+            <div className="field-hint">
+              第 <strong>{ledgerPage}</strong> / {ledgerTotalPages} 页 · 共{" "}
+              <strong>{ledgerTotal}</strong> 条流水
+              {ledgerTotal > 0 && (
+                <span>
+                  （当前显示 {(ledgerPage - 1) * ledgerPageSize + 1}–
+                  {Math.min(ledgerPage * ledgerPageSize, ledgerTotal)}）
+                </span>
+              )}
+            </div>
+            <div className="agent-pagination-controls">
+              <select
+                aria-label="每页显示流水条数"
+                className="select agent-page-size-select"
+                value={ledgerPageSize}
+                onChange={(event) => setLedgerPageSize(Number(event.target.value))}
+              >
+                <option value={25}>25 条/页</option>
+                <option value={50}>50 条/页</option>
+                <option value={100}>100 条/页</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={ledgerLoading || ledgerPage <= 1}
+                onClick={() => setLedgerPage((prev) => Math.max(1, prev - 1))}
+              >
+                上一页
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={ledgerLoading || ledgerPage >= ledgerTotalPages}
+                onClick={() => setLedgerPage((prev) => Math.min(ledgerTotalPages, prev + 1))}
+              >
+                下一页
+              </button>
+            </div>
           </div>
         </section>
       )}

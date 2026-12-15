@@ -8,6 +8,7 @@ from backend.agiso import DryRunAgisoClient
 from backend.app import create_app
 from backend.config import Settings
 from backend.gateways import DryRun16688, DryRunCanboso, UpstreamError
+from backend.service import SKUS
 
 
 GOODS = "G10000001"
@@ -268,7 +269,7 @@ def test_restock_respects_upstream_stock_cap_and_price_limit(tmp_path):
     # apple: upstream is out of stock (0)
     canboso.products["6ac74ac2247ad165e50456de"]["availability"]["available"] = 0
     # capcut: upstream price exceeds max_cost_usd ($1.80)
-    canboso.products["6b09c6c75141b688825cf975"]["price"]["amount"] = 3.20
+    canboso.products[SKUS["capcut_pro_30d"]["product_id"]]["price"]["amount"] = 3.20
 
     settings = Settings(
         db_path=str(tmp_path / "redeem.sqlite3"),

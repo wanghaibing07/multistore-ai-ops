@@ -55,6 +55,8 @@ class RetryRequest(BaseModel):
     merchant_verified_recipient_email: str = Field(default="", max_length=254)
     force_new_order: bool = False
     new_buyer_email: str = Field(default="", max_length=254)
+    force_provider: Optional[Literal["canboso", "dot_email"]] = None
+    tier_override: Optional[Literal["vip", "standard", "vip_pro"]] = None
 
 
 class UpstreamRefundRequest(BaseModel):
@@ -149,10 +151,36 @@ class DotWebhookRequest(BaseModel):
 class ExclusiveSettingsPatchRequest(BaseModel):
     exclusive_admin_invite_email: Optional[str] = Field(default=None, max_length=254)
     exclusive_admin_fulfillment_provider: Optional[str] = Field(default=None, max_length=32)
+    exclusive_admin_tier_strategy: Optional[str] = Field(default=None, max_length=32)
+    exclusive_admin_standard_product_id: Optional[str] = Field(default=None, max_length=64)
+    exclusive_admin_standard_max_cost_usd: Optional[float] = Field(default=None, ge=0, le=500, allow_inf_nan=False)
+    exclusive_admin_vip_product_id: Optional[str] = Field(default=None, max_length=64)
+    exclusive_admin_vip_max_cost_usd: Optional[float] = Field(default=None, ge=0, le=500, allow_inf_nan=False)
+    exclusive_admin_vip_pro_product_id: Optional[str] = Field(default=None, max_length=64)
+    exclusive_admin_vip_pro_max_cost_usd: Optional[float] = Field(default=None, ge=0, le=500, allow_inf_nan=False)
     dot_trigger_email: Optional[str] = Field(default=None, max_length=254)
     dot_reply_allowed_senders: Optional[str] = Field(default=None, max_length=1000)
     dot_imap_enabled: Optional[bool] = None
     dot_reply_timeout_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
+
+
+class UpstreamRebindSkuRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    sku_key: str = Field(min_length=1, max_length=64)
+    product_id: Optional[str] = Field(default=None, max_length=64)
+    canboso_product_id: Optional[str] = Field(default=None, max_length=64)
+    max_cost_usd: Optional[float] = Field(default=None, ge=0, le=500, allow_inf_nan=False)
+
+    def resolved_product_id(self) -> str:
+        return str(self.product_id or self.canboso_product_id or "").strip()
+
+
+class AdminBatchCodeActionRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    codes: list[str] = Field(min_length=1, max_length=200)
+    action: Literal["retry", "recheck", "revoke", "switch_to_canboso"]
+    tier_override: Optional[Literal["vip", "standard", "vip_pro"]] = None
+    reason: str = Field(default="", max_length=300)
 
 
 class DotDispatchRequest(BaseModel):

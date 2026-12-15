@@ -1702,13 +1702,9 @@ dialog.native-dialog::backdrop {
   background-image:
     linear-gradient(
       135deg,
-      rgba(11, 10, 16, 0.78) 0%,
-      rgba(24, 18, 38, 0.74) 56%,
-      rgba(11, 10, 16, 0.9) 100%
-    ),
-    url("/assets/generated/bg-nebula-grid.png");
-  background-size: cover, cover;
-  background-position: center center, center 24%;
+      rgba(248, 244, 255, 0.92) 0%,
+      rgba(243, 238, 249, 0.96) 100%
+    );
   color: var(--rail-ink-strong);
   text-decoration: none;
   transition: border-color 140ms ease-out;
@@ -2148,19 +2144,13 @@ dialog.native-dialog::backdrop {
   align-items: center;
   justify-content: center;
   padding: 24px max(16px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  background-color: var(--page);
+  background-color: #f3eef9;
   background-image:
     linear-gradient(
       180deg,
-      rgba(11, 10, 16, 0.66) 0%,
-      rgba(11, 10, 16, 0.84) 48%,
-      rgba(11, 10, 16, 0.95) 100%
-    ),
-    url("/assets/generated/bg-nebula-grid.png");
-  background-size: cover, cover;
-  background-position: center center, center center;
-  background-repeat: no-repeat;
-  background-attachment: scroll;
+      rgba(248, 244, 255, 0.96) 0%,
+      rgba(243, 238, 249, 0.98) 100%
+    );
 }
 
 .login-card {
@@ -2461,14 +2451,62 @@ dialog.native-dialog::backdrop {
    Wallpaper Motion Toggle, Auto-Refresh Pill, Helper Text & Buyer FAQ
    ========================================================================= */
 .admin-loading-shell {
+  color-scheme: light;
+  --ink-1: #1e182b;
+  --ink-2: #3b3250;
+  --ink-3: #5a516e;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  color: var(--ink-2);
-  background: var(--bg);
+  padding: 24px;
+  color: var(--ink-1);
+  background:
+    radial-gradient(640px 360px at 18% 12%, rgba(232, 213, 255, 0.52), transparent 68%),
+    radial-gradient(560px 340px at 84% 16%, rgba(252, 224, 240, 0.48), transparent 66%),
+    #f3eef9;
   font-size: 14px;
+}
+
+.porcelain-fallback-card {
+  width: min(360px, 100%);
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(147, 51, 234, 0.14);
+  box-shadow: 0 12px 32px rgba(88, 28, 135, 0.08);
+  backdrop-filter: blur(14px);
+  display: grid;
+  gap: 12px;
+}
+
+.porcelain-fallback-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #1e182b;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.porcelain-skeleton-line {
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(147, 51, 234, 0.08) 0%,
+    rgba(147, 51, 234, 0.16) 50%,
+    rgba(147, 51, 234, 0.08) 100%
+  );
+}
+
+.porcelain-skeleton-line--wide {
+  width: 88%;
+}
+
+.porcelain-skeleton-line--mid {
+  width: 62%;
 }
 
 .buyer-topbar-actions {

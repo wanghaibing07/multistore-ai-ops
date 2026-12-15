@@ -19,6 +19,8 @@ import type {
   AdminAgentPricingResponse,
   AdminAgentsListResponse,
   AdminAgentsSummary,
+  AdminBatchActionRequest,
+  AdminBatchActionResponse,
   AdminBatchCodeRequest,
   AdminBatchCodeResponse,
   AdminBatchesResponse,
@@ -38,6 +40,7 @@ import type {
   AdminIssueCodeResponse,
   AdminManualDeliveryRequest,
   AdminOverviewResponse,
+  AdminQuickFilter,
   AdminResetAgentCredentialsRequest,
   AdminSkuStatus,
   AdminTestEmailResponse,
@@ -46,12 +49,17 @@ import type {
   AdminUpdateAgentRequest,
   AdminUpdateExclusiveSettingsRequest,
   AdminUpdateSkuRequest,
+  AdminUpstreamCatalogHealthResponse,
+  AdminUpstreamRebindSkuRequest,
+  AdminUpstreamRebindSkuResponse,
   AdminUpstreamRefundRequest,
   AdminWalletAdjustRequest,
   AdminWalletAdjustResponse,
   AgentAccount,
   AgentRefundUnusedResponse,
   ApiErrorEnvelope,
+  ExclusiveFulfillmentProvider,
+  ExclusiveTierOverride,
   SkuKey,
 } from "../types/api";
 import { ApiError, requestJson } from "./publicClient";
@@ -110,6 +118,7 @@ export interface ListCodesParams {
   batch_id?: string;
   q?: string;
   error_code?: string;
+  quick_filter?: AdminQuickFilter | string;
   start_date?: string;
   end_date?: string;
   page?: number;
@@ -127,6 +136,7 @@ export async function listAdminCodes(
   if (params.batch_id) search.set("batch_id", params.batch_id);
   if (params.q) search.set("q", params.q);
   if (params.error_code) search.set("error_code", params.error_code);
+  if (params.quick_filter) search.set("quick_filter", params.quick_filter);
   if (params.start_date) search.set("start_date", params.start_date);
   if (params.end_date) search.set("end_date", params.end_date);
   if (params.page) search.set("page", String(params.page));
@@ -254,12 +264,53 @@ export async function retryAdminCode(
     merchant_verified_recipient_email?: string;
     force_new_order?: boolean;
     new_buyer_email?: string;
+    force_provider?: ExclusiveFulfillmentProvider;
+    tier_override?: ExclusiveTierOverride;
   }
 ): Promise<AdminCodeDetail> {
   return requestJson<AdminCodeDetail>(`/api/v1/admin/codes/${encodeURIComponent(code)}/retry`, {
     method: "POST",
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
+  });
+}
+
+export async function batchActionAdminCodes(
+  token: string,
+  payload: AdminBatchActionRequest
+): Promise<AdminBatchActionResponse> {
+  return requestJson<AdminBatchActionResponse>("/api/v1/admin/codes/batch-action", {
+    method: "POST",
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminUpstreamCatalogHealth(
+  token: string,
+  refresh = false
+): Promise<AdminUpstreamCatalogHealthResponse> {
+  const qs = refresh ? "?refresh=true" : "";
+  return requestJson<AdminUpstreamCatalogHealthResponse>(
+    `/api/v1/admin/upstream/catalog-health${qs}`,
+    { headers: authHeaders(token) }
+  );
+}
+
+export async function rebindAdminUpstreamSku(
+  token: string,
+  payload: AdminUpstreamRebindSkuRequest
+): Promise<AdminUpstreamRebindSkuResponse> {
+  const productId = payload.canboso_product_id || payload.product_id || "";
+  return requestJson<AdminUpstreamRebindSkuResponse>("/api/v1/admin/upstream/rebind-sku", {
+    method: "POST",
+    headers: authHeaders(token, true),
+    body: JSON.stringify({
+      sku_key: payload.sku_key,
+      canboso_product_id: productId,
+      product_id: productId,
+      ...(payload.max_cost_usd !== undefined ? { max_cost_usd: payload.max_cost_usd } : {}),
+    }),
   });
 }
 
@@ -570,20 +621,40 @@ export async function restockAdminChannel16688Cards(
 export async function getAdminExclusiveSettings(
   token: string
 ): Promise<AdminExclusiveSettingsResponse> {
-  return requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings/exclusive", {
-    headers: authHeaders(token),
-  });
+  try {
+    return await requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings/exclusive", {
+      headers: authHeaders(token),
+    });
+  } catch (caught) {
+    if (caught instanceof ApiError && (caught.status === 404 || caught.status === 405)) {
+      return requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings", {
+        headers: authHeaders(token),
+      });
+    }
+    throw caught;
+  }
 }
 
 export async function updateAdminExclusiveSettings(
   token: string,
   payload: AdminUpdateExclusiveSettingsRequest
 ): Promise<AdminExclusiveSettingsResponse> {
-  return requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings/exclusive", {
-    method: "PATCH",
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings/exclusive", {
+      method: "PATCH",
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    });
+  } catch (caught) {
+    if (caught instanceof ApiError && (caught.status === 404 || caught.status === 405)) {
+      return requestJson<AdminExclusiveSettingsResponse>("/api/v1/admin/settings", {
+        method: "PATCH",
+        headers: authHeaders(token, true),
+        body: JSON.stringify(payload),
+      });
+    }
+    throw caught;
+  }
 }
 
 export async function syncAdminDotReplies(

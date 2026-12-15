@@ -1,9 +1,45 @@
 import type { CSSProperties } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Check,
+  ClipboardPaste,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  LayoutDashboard,
+  LogOut,
+  Mail,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Terminal,
+  Ticket,
+  Users,
+  Wallet,
+  X,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 
 export type CastoriceIconName =
   | "emblem"
   | "voucher"
   | "paste"
+  | "copy"
+  | "search"
+  | "calendar"
+  | "shield"
+  | "terminal"
+  | "zap"
   | "arrow-right"
   | "arrow-left"
   | "external"
@@ -27,32 +63,41 @@ export type CastoriceIconName =
   | "admin-wallet"
   | "admin-happy";
 
-const ICON_SRC_MAP: Record<CastoriceIconName, string> = {
+const STICKER_SRC_MAP: Partial<Record<CastoriceIconName, string>> = {
   emblem: "/assets/stickers/chibi-emblem.png",
-  voucher: "/assets/stickers/icon-voucher.png",
-  paste: "/assets/stickers/icon-paste.png",
-  "arrow-right": "/assets/stickers/icon-wing-arrow.png",
-  "arrow-left": "/assets/stickers/icon-wing-arrow.png",
-  external: "/assets/stickers/icon-wing-arrow.png",
-  download: "/assets/stickers/icon-wing-arrow.png",
-  check: "/assets/stickers/icon-check.png",
-  mail: "/assets/stickers/icon-mail.png",
-  alert: "/assets/stickers/icon-alert.png",
-  refresh: "/assets/stickers/icon-refresh.png",
-  retry: "/assets/stickers/icon-refresh.png",
-  close: "/assets/stickers/icon-close.png",
   "chibi-peek": "/assets/stickers/chibi-peek.png",
   "chibi-mail": "/assets/stickers/chibi-mail.png",
   "admin-brand": "/assets/stickers/admin-brand.png",
-  "admin-overview": "/assets/stickers/admin-overview.png",
-  "admin-craft": "/assets/stickers/admin-craft.png",
-  "admin-ledger": "/assets/stickers/admin-ledger.png",
-  "admin-settings": "/assets/stickers/admin-settings.png",
-  "admin-bye": "/assets/stickers/admin-bye.png",
-  "admin-alert": "/assets/stickers/admin-alert.png",
-  "admin-wait": "/assets/stickers/admin-wait.png",
-  "admin-wallet": "/assets/stickers/admin-wallet.png",
-  "admin-happy": "/assets/stickers/admin-happy.png",
+};
+
+const VECTOR_ICON_MAP: Partial<Record<CastoriceIconName, LucideIcon>> = {
+  voucher: Ticket,
+  paste: ClipboardPaste,
+  copy: Copy,
+  search: Search,
+  calendar: Calendar,
+  shield: ShieldCheck,
+  terminal: Terminal,
+  zap: Zap,
+  "arrow-right": ArrowRight,
+  "arrow-left": ArrowLeft,
+  external: ExternalLink,
+  download: Download,
+  check: Check,
+  mail: Mail,
+  alert: AlertTriangle,
+  refresh: RefreshCw,
+  retry: RotateCcw,
+  close: X,
+  "admin-overview": LayoutDashboard,
+  "admin-craft": Sparkles,
+  "admin-ledger": FileSpreadsheet,
+  "admin-settings": Settings,
+  "admin-bye": LogOut,
+  "admin-alert": AlertTriangle,
+  "admin-wait": Clock,
+  "admin-wallet": Wallet,
+  "admin-happy": Users,
 };
 
 interface CastoriceIconProps {
@@ -70,28 +115,37 @@ export function CastoriceIcon({
   className = "",
   style,
 }: CastoriceIconProps) {
-  const classes = [
-    "castorice-icon",
-    name === "arrow-left" || name === "retry" ? "castorice-icon--flip-x" : "",
-    name === "external" ? "castorice-icon--external" : "",
-    name === "download" ? "castorice-icon--down" : "",
-    spin ? "spin" : "",
-    className,
-  ]
+  const stickerSrc = STICKER_SRC_MAP[name];
+  if (stickerSrc) {
+    const classes = ["castorice-icon", spin ? "spin" : "", className]
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <img
+        src={stickerSrc}
+        alt=""
+        aria-hidden="true"
+        width={size}
+        height={size}
+        decoding="async"
+        draggable={false}
+        className={classes}
+        style={{ width: size, height: size, ...style }}
+      />
+    );
+  }
+
+  const VectorIcon = VECTOR_ICON_MAP[name] ?? SlidersHorizontal;
+  const classes = ["castorice-icon", "castorice-icon--vector", spin ? "spin" : "", className]
     .filter(Boolean)
     .join(" ");
-
   return (
-    <img
-      src={ICON_SRC_MAP[name]}
-      alt=""
+    <VectorIcon
       aria-hidden="true"
-      width={size}
-      height={size}
-      decoding="async"
-      draggable={false}
+      size={size}
+      strokeWidth={1.9}
       className={classes}
-      style={{ width: size, height: size, ...style }}
+      style={style}
     />
   );
 }

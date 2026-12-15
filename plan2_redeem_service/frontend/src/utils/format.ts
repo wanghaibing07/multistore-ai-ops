@@ -4,6 +4,7 @@ import type {
   ProductType,
   SkuKey,
 } from "../types/api";
+import { AGENT_CHANNEL_LABEL } from "./brand";
 import {
   ALL_SKU_KEYS,
   SKU_PROFILES,
@@ -121,7 +122,7 @@ export function getChannelLabel(channel: Channel | string): string {
   if (channel === "16688") return "16688";
   if (channel === "ldxp") return "链动小铺";
   if (channel === "taobao") return "淘宝";
-  if (channel === "agent") return "自有代理";
+  if (channel === "agent") return AGENT_CHANNEL_LABEL;
   return channel;
 }
 
@@ -181,7 +182,7 @@ export function getAgentTierLabel(tier: string | null | undefined): string {
     case "gold":
       return "金牌代理";
     case "vip":
-      return "VIP 战略大代";
+      return "顶级代理";
     default:
       return tier || "标准代理";
   }
@@ -264,8 +265,12 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-export function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType = "text/plain;charset=utf-8"
+): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -273,5 +278,5 @@ export function downloadTextFile(filename: string, content: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

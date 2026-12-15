@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { BuyerAmbientFX } from "./BuyerAmbientFX";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+
+const BuyerAmbientFX = lazy(() =>
+  import("./BuyerAmbientFX").then((mod) => ({ default: mod.BuyerAmbientFX }))
+);
 
 export const WALLPAPER_VIDEO_URL = "/media/%E7%91%95%E8%9D%B6.mp4";
 export const WALLPAPER_POSTER_URL = "/media/preview.jpg";
@@ -56,7 +59,7 @@ function detectConstrainedEnvironment(): {
   return { reducedMotion, compactOrTouch, constrainedNetwork };
 }
 
-function useWallpaperMotionState() {
+export function useWallpaperMotionState() {
   const [env, setEnv] = useState(() => detectConstrainedEnvironment());
   const [userPref, setUserPref] = useState<WallpaperPref>(() => readStoredPref());
 
@@ -190,10 +193,21 @@ export function BuyerWallpaper({ variant = "hero" }: BuyerWallpaperProps) {
     if (!videoEl || !dynamicEnabled || !videoReady || videoFailed) return;
     videoEl.defaultMuted = true;
     videoEl.muted = true;
-    const playPromise = videoEl.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {});
-    }
+    const syncPlayState = () => {
+      if (document.hidden) {
+        videoEl.pause();
+      } else {
+        const playPromise = videoEl.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(() => {});
+        }
+      }
+    };
+    syncPlayState();
+    document.addEventListener("visibilitychange", syncPlayState);
+    return () => {
+      document.removeEventListener("visibilitychange", syncPlayState);
+    };
   }, [dynamicEnabled, videoReady, videoFailed]);
 
   const showVideo = dynamicEnabled && videoReady && !videoFailed;
@@ -234,17 +248,19 @@ export function BuyerWallpaper({ variant = "hero" }: BuyerWallpaperProps) {
         )}
 
         {enableAmbient ? (
-          <BuyerAmbientFX
-            videoRef={videoRef}
-            posterRef={posterRef}
-            particleCanvasRef={particleCanvasRef}
-            posterUrl={WALLPAPER_POSTER_URL}
-            videoFailed={videoFailed}
-            reducedMotion={reducedMotion}
-            enableWebGL={enableWebGL}
-            variant={variant}
-            onWebGLStateChange={setWebglActive}
-          />
+          <Suspense fallback={null}>
+            <BuyerAmbientFX
+              videoRef={videoRef}
+              posterRef={posterRef}
+              particleCanvasRef={particleCanvasRef}
+              posterUrl={WALLPAPER_POSTER_URL}
+              videoFailed={videoFailed}
+              reducedMotion={reducedMotion}
+              enableWebGL={enableWebGL}
+              variant={variant}
+              onWebGLStateChange={setWebglActive}
+            />
+          </Suspense>
         ) : null}
       </div>
 

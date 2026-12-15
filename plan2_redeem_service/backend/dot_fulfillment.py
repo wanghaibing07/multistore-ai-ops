@@ -13,6 +13,9 @@ import logging
 import math
 import re
 import secrets
+import socket
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -881,6 +884,7 @@ class ImapMailClient:
         password: str = "",
         folder: str = "INBOX",
         timeout: float = 20.0,
+        unmatched_cooldown_seconds: float = 300.0,
     ):
         self.host = (host or "").strip()
         self.port = int(port or 993)
@@ -888,6 +892,10 @@ class ImapMailClient:
         self.password = (password or "").strip()
         self.folder = (folder or "INBOX").strip() or "INBOX"
         self.timeout = float(timeout)
+        self.unmatched_cooldown_seconds = max(0.0, float(unmatched_cooldown_seconds))
+        self._conn: Optional[imaplib.IMAP4_SSL] = None
+        self._lock = threading.RLock()
+        self._unmatched_cooldowns: dict[str, float] = {}
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ImapMailClient":
@@ -951,6 +959,168 @@ class ImapMailClient:
             raise
         return client
 
+    def _get_or_connect(self) -> imaplib.IMAP4_SSL:
+        if self._conn is not None and isinstance(self._conn, imaplib.IMAP4_SSL):
+            try:
+                noop_fn = getattr(self._conn, "noop", None)
+                noop_ok = True
+                if callable(noop_fn):
+                    noop_typ, _ = noop_fn()
+                    noop_ok = noop_typ == "OK"
+                if noop_ok:
+                    sel_typ, _ = self._conn.select(self.folder)
+                    if sel_typ == "OK":
+                        return self._conn
+            except (imaplib.IMAP4.error, OSError):
+                pass
+            self._close_client(self._conn)
+            self._conn = None
+        elif self._conn is not None:
+            self._close_client(self._conn)
+            self._conn = None
+        self._conn = self._connect()
+        return self._conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                self._close_client(self._conn)
+                self._conn = None
+
+    def _prune_cooldowns(self, now: Optional[float] = None) -> None:
+        current = time.monotonic() if now is None else now
+        expired = [uid for uid, until in self._unmatched_cooldowns.items() if until <= current]
+        for uid in expired:
+            self._unmatched_cooldowns.pop(uid, None)
+
+    def mark_unmatched(self, uid: str, *, cooldown_seconds: Optional[float] = None) -> None:
+        uid_str = str(uid or "").strip()
+        if not uid_str:
+            return
+        ttl = self.unmatched_cooldown_seconds if cooldown_seconds is None else max(0.0, float(cooldown_seconds))
+        if ttl <= 0:
+            return
+        with self._lock:
+            now = time.monotonic()
+            self._prune_cooldowns(now)
+            self._unmatched_cooldowns[uid_str] = now + ttl
+
+    def clear_unmatched(self, uid: str) -> None:
+        uid_str = str(uid or "").strip()
+        if not uid_str:
+            return
+        with self._lock:
+            self._unmatched_cooldowns.pop(uid_str, None)
+
+    def is_uid_in_cooldown(self, uid: str) -> bool:
+        uid_str = str(uid or "").strip()
+        if not uid_str:
+            return False
+        with self._lock:
+            now = time.monotonic()
+            until = self._unmatched_cooldowns.get(uid_str)
+            if until is None:
+                return False
+            if until <= now:
+                self._unmatched_cooldowns.pop(uid_str, None)
+                return False
+            return True
+
+    def _fetch_recent_replies_with_client(
+        self,
+        client: imaplib.IMAP4_SSL,
+        normalized_allowed: list[str],
+        allowed_set: set[str],
+        since_days: int,
+        max_items: int,
+    ) -> list[RawDotMail]:
+        since_dt = datetime.now(timezone.utc) - timedelta(days=max(1, int(since_days)))
+        since_criteria = f"{since_dt.day:02d}-{_IMAP_MONTHS[since_dt.month]}-{since_dt.year}"
+        uid_set: set[str] = set()
+        from_search_ok = True
+        for sender in normalized_allowed:
+            if any(ch in sender for ch in ('"', "\\", "\r", "\n")):
+                from_search_ok = False
+                break
+            try:
+                typ, data = client.uid(
+                    "SEARCH",
+                    None,
+                    "UNSEEN",
+                    "SINCE",
+                    since_criteria,
+                    "FROM",
+                    f'"{sender}"',
+                )
+            except Exception:
+                from_search_ok = False
+                break
+            if typ != "OK":
+                from_search_ok = False
+                break
+            if data and data[0]:
+                for raw_uid in data[0].split():
+                    uid_str = raw_uid.decode("ascii", errors="ignore").strip()
+                    if uid_str:
+                        uid_set.add(uid_str)
+
+        if from_search_ok:
+            eligible_uids = [u for u in sorted(uid_set, key=self._uid_sort_key) if not self.is_uid_in_cooldown(u)]
+            selected_uids = eligible_uids[-max_items:]
+        else:
+            typ, data = client.uid("SEARCH", None, "UNSEEN", "SINCE", since_criteria)
+            if typ != "OK" or not data or not data[0]:
+                return []
+            all_uids = sorted(
+                {
+                    uid_str
+                    for raw_uid in data[0].split()
+                    for uid_str in [raw_uid.decode("ascii", errors="ignore").strip()]
+                    if uid_str and not self.is_uid_in_cooldown(uid_str)
+                },
+                key=self._uid_sort_key,
+            )
+            matched_uids: list[str] = []
+            for uid_str in reversed(all_uids):
+                hdr_typ, hdr_data = client.uid("FETCH", uid_str, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
+                if hdr_typ != "OK" or not hdr_data:
+                    continue
+                hdr_bytes = self._extract_fetch_bytes(hdr_data)
+                if not hdr_bytes:
+                    continue
+                hdr_msg = email.message_from_bytes(hdr_bytes)
+                from_addr = parseaddr(_decode_mime_header(hdr_msg.get("From")))[1].strip().lower()
+                if from_addr in allowed_set:
+                    matched_uids.append(uid_str)
+                    if len(matched_uids) >= max_items:
+                        break
+            selected_uids = list(reversed(matched_uids))
+
+        results: list[RawDotMail] = []
+        for uid_str in selected_uids:
+            if not uid_str or self.is_uid_in_cooldown(uid_str):
+                continue
+            fetch_typ, fetch_data = client.uid("FETCH", uid_str, "(BODY.PEEK[])")
+            if fetch_typ != "OK" or not fetch_data:
+                continue
+            raw_bytes = self._extract_fetch_bytes(fetch_data)
+            if not raw_bytes:
+                continue
+            msg = email.message_from_bytes(raw_bytes)
+            results.append(
+                RawDotMail(
+                    uid=uid_str,
+                    from_header=_decode_mime_header(msg.get("From")),
+                    subject=_decode_mime_header(msg.get("Subject")),
+                    body=_extract_email_body(msg),
+                    message_id=str(msg.get("Message-ID") or "").strip(),
+                    in_reply_to=str(msg.get("In-Reply-To") or "").strip(),
+                    references=str(msg.get("References") or "").strip(),
+                    received_at=str(msg.get("Date") or "").strip(),
+                )
+            )
+        return results
+
     def fetch_recent_replies(
         self,
         allowed_senders: set[str],
@@ -969,117 +1139,83 @@ class ImapMailClient:
             return []
         allowed_set = set(normalized_allowed)
         max_items = max(1, int(limit))
-        client = self._connect()
-        try:
-            since_dt = datetime.now(timezone.utc) - timedelta(days=max(1, int(since_days)))
-            since_criteria = f"{since_dt.day:02d}-{_IMAP_MONTHS[since_dt.month]}-{since_dt.year}"
-            uid_set: set[str] = set()
-            from_search_ok = True
-            for sender in normalized_allowed:
-                if any(ch in sender for ch in ('"', "\\", "\r", "\n")):
-                    from_search_ok = False
-                    break
+        with self._lock:
+            last_exc: Optional[Exception] = None
+            for attempt in range(2):
+                client = self._get_or_connect()
                 try:
-                    typ, data = client.uid(
-                        "SEARCH",
-                        None,
-                        "UNSEEN",
-                        "SINCE",
-                        since_criteria,
-                        "FROM",
-                        f'"{sender}"',
+                    return self._fetch_recent_replies_with_client(
+                        client,
+                        normalized_allowed,
+                        allowed_set,
+                        since_days,
+                        max_items,
                     )
-                except Exception:
-                    from_search_ok = False
-                    break
-                if typ != "OK":
-                    from_search_ok = False
-                    break
-                if data and data[0]:
-                    for raw_uid in data[0].split():
-                        uid_str = raw_uid.decode("ascii", errors="ignore").strip()
-                        if uid_str:
-                            uid_set.add(uid_str)
-
-            if from_search_ok:
-                selected_uids = sorted(uid_set, key=self._uid_sort_key)[-max_items:]
-            else:
-                typ, data = client.uid("SEARCH", None, "UNSEEN", "SINCE", since_criteria)
-                if typ != "OK" or not data or not data[0]:
-                    return []
-                all_uids = sorted(
-                    {
-                        uid_str
-                        for raw_uid in data[0].split()
-                        for uid_str in [raw_uid.decode("ascii", errors="ignore").strip()]
-                        if uid_str
-                    },
-                    key=self._uid_sort_key,
-                )
-                matched_uids: list[str] = []
-                for uid_str in reversed(all_uids):
-                    hdr_typ, hdr_data = client.uid("FETCH", uid_str, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
-                    if hdr_typ != "OK" or not hdr_data:
-                        continue
-                    hdr_bytes = self._extract_fetch_bytes(hdr_data)
-                    if not hdr_bytes:
-                        continue
-                    hdr_msg = email.message_from_bytes(hdr_bytes)
-                    from_addr = parseaddr(_decode_mime_header(hdr_msg.get("From")))[1].strip().lower()
-                    if from_addr in allowed_set:
-                        matched_uids.append(uid_str)
-                        if len(matched_uids) >= max_items:
-                            break
-                selected_uids = list(reversed(matched_uids))
-
-            results: list[RawDotMail] = []
-            for uid_str in selected_uids:
-                if not uid_str:
-                    continue
-                fetch_typ, fetch_data = client.uid("FETCH", uid_str, "(BODY.PEEK[])")
-                if fetch_typ != "OK" or not fetch_data:
-                    continue
-                raw_bytes = self._extract_fetch_bytes(fetch_data)
-                if not raw_bytes:
-                    continue
-                msg = email.message_from_bytes(raw_bytes)
-                results.append(
-                    RawDotMail(
-                        uid=uid_str,
-                        from_header=_decode_mime_header(msg.get("From")),
-                        subject=_decode_mime_header(msg.get("Subject")),
-                        body=_extract_email_body(msg),
-                        message_id=str(msg.get("Message-ID") or "").strip(),
-                        in_reply_to=str(msg.get("In-Reply-To") or "").strip(),
-                        references=str(msg.get("References") or "").strip(),
-                        received_at=str(msg.get("Date") or "").strip(),
-                    )
-                )
-            return results
-        finally:
-            self._close_client(client)
+                except (imaplib.IMAP4.error, OSError) as exc:
+                    last_exc = exc
+                    self._close_client(self._conn)
+                    self._conn = None
+                    if attempt == 1:
+                        raise
+            if last_exc is not None:
+                raise last_exc
+            return []
 
     def mark_seen(self, uid: str) -> None:
         uid_str = str(uid or "").strip()
         if not uid_str:
             return
-        client = self._connect()
-        try:
-            client.uid("STORE", uid_str, "+FLAGS", r"(\Seen)")
-        finally:
-            self._close_client(client)
+        with self._lock:
+            self._unmatched_cooldowns.pop(uid_str, None)
+            for attempt in range(2):
+                client = self._get_or_connect()
+                try:
+                    client.uid("STORE", uid_str, "+FLAGS", r"(\Seen)")
+                    return
+                except (imaplib.IMAP4.error, OSError):
+                    self._close_client(self._conn)
+                    self._conn = None
+                    if attempt == 1:
+                        raise
 
 
 class DryRunImapMailClient:
-    def __init__(self, *, configured: bool = True):
+    def __init__(self, *, configured: bool = True, unmatched_cooldown_seconds: float = 300.0):
         self._configured = configured
         self.inbox: list[RawDotMail] = []
         self.seen_uids: set[str] = set()
         self._seq = 0
+        self.unmatched_cooldown_seconds = max(0.0, float(unmatched_cooldown_seconds))
+        self._unmatched_cooldowns: dict[str, float] = {}
 
     @property
     def is_configured(self) -> bool:
         return self._configured
+
+    def close(self) -> None:
+        return None
+
+    def mark_unmatched(self, uid: str, *, cooldown_seconds: Optional[float] = None) -> None:
+        uid_str = str(uid or "").strip()
+        if not uid_str:
+            return
+        ttl = self.unmatched_cooldown_seconds if cooldown_seconds is None else max(0.0, float(cooldown_seconds))
+        if ttl > 0:
+            self._unmatched_cooldowns[uid_str] = time.monotonic() + ttl
+
+    def clear_unmatched(self, uid: str) -> None:
+        if uid:
+            self._unmatched_cooldowns.pop(str(uid), None)
+
+    def is_uid_in_cooldown(self, uid: str) -> bool:
+        uid_str = str(uid or "").strip()
+        until = self._unmatched_cooldowns.get(uid_str)
+        if until is None:
+            return False
+        if until <= time.monotonic():
+            self._unmatched_cooldowns.pop(uid_str, None)
+            return False
+        return True
 
     def push_reply(
         self,
@@ -1114,18 +1250,25 @@ class DryRunImapMailClient:
         limit: int = 30,
     ) -> list[RawDotMail]:
         del allowed_senders, since_days
-        unseen = [mail for mail in self.inbox if mail.uid not in self.seen_uids]
+        unseen = [
+            mail
+            for mail in self.inbox
+            if mail.uid not in self.seen_uids and not self.is_uid_in_cooldown(mail.uid)
+        ]
         return unseen[-max(1, int(limit)) :]
 
     def mark_seen(self, uid: str) -> None:
         if uid:
-            self.seen_uids.add(str(uid))
+            uid_str = str(uid)
+            self.seen_uids.add(uid_str)
+            self._unmatched_cooldowns.pop(uid_str, None)
 
 
 _BLOCKED_STATUS_API_NETWORKS = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("100.64.0.0/10"),
 )
+_TUN_FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
 
 
 def _is_forbidden_status_api_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -1146,7 +1289,7 @@ def _is_forbidden_status_api_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Ad
     return False
 
 
-def validate_status_api_url(url_template: str) -> bool:
+def validate_status_api_url(url_template: str, *, fail_closed_on_dns_error: bool = False) -> bool:
     raw = (url_template or "").strip()
     if not raw or any(ch.isspace() for ch in raw):
         return False
@@ -1174,6 +1317,27 @@ def validate_status_api_url(url_template: str) -> bool:
         ip_obj = None
     if ip_obj is not None and _is_forbidden_status_api_ip(ip_obj):
         return False
+    if ip_obj is None:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        try:
+            addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError:
+            if fail_closed_on_dns_error:
+                return False
+            addr_infos = []
+        for info in addr_infos:
+            sockaddr = info[4]
+            if not sockaddr:
+                continue
+            resolved_host = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(resolved_host)
+            except ValueError:
+                continue
+            if resolved_ip.version == 4 and resolved_ip in _TUN_FAKE_IP_NETWORK:
+                continue
+            if _is_forbidden_status_api_ip(resolved_ip):
+                return False
     return True
 
 
@@ -1193,15 +1357,22 @@ class DotOrderStatusClient:
 
     @property
     def is_configured(self) -> bool:
-        return validate_status_api_url(self.url_template)
+        return validate_status_api_url(
+            self.url_template,
+            fail_closed_on_dns_error=(self._transport is None),
+        )
 
     def build_url(self, order_code: str, redeem_code: str = "") -> str:
-        if not self.is_configured:
+        raw = self.url_template
+        if not raw or any(ch.isspace() for ch in raw):
             raise ValueError("Invalid dot status API URL")
         encoded_order = quote(str(order_code or "").strip(), safe="")
         encoded_code = quote(str(redeem_code or "").strip(), safe="")
-        url = self.url_template.replace("{order_code}", encoded_order).replace("{code}", encoded_code)
-        if not validate_status_api_url(url):
+        url = raw.replace("{order_code}", encoded_order).replace("{code}", encoded_code)
+        if not validate_status_api_url(
+            url,
+            fail_closed_on_dns_error=(self._transport is None),
+        ):
             raise ValueError("Resolved dot status API URL failed validation")
         return url
 
@@ -1311,6 +1482,8 @@ def build_public_dot_progress(
         return empty
 
     state = dot_state if isinstance(dot_state, dict) else parse_dot_state(row.get("dot_fulfillment_json"))
+    if state.get("provider") == "canboso" or state.get("switched_from_dot"):
+        state = {}
     dot_stage = str(state.get("stage") or "").strip().lower()
     updated_at = (
         state.get("last_updated_at")

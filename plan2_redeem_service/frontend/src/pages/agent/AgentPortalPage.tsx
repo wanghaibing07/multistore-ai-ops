@@ -25,6 +25,7 @@ import { CastoriceIcon, type CastoriceIconName } from "../../components/Castoric
 import { CopyButton } from "../../components/CopyButton";
 import { ToneBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
+import { WallpaperMotionToggle } from "../../components/BuyerWallpaper";
 import type {
   AgentAccount,
   AgentCatalogItem,
@@ -101,6 +102,98 @@ function getDeliveryModeLabel(item: AgentCatalogItem): string {
   if (productType === "account") return "自动发码 · 成品账号";
   return "自动发码 · 自助提货";
 }
+
+function getSkuReferenceSla(item: AgentCatalogItem): string {
+  if (item.sku_key === "ultra_exclusive_admin") {
+    return "极速直连通道 · 通常 10~30 分钟（最晚 24h）";
+  }
+  const profile = SKU_PROFILES[item.sku_key];
+  const fallbackEta =
+    profile?.slotConfig?.waitingFallbackEta || profile?.directConfig?.waitingFallbackEta;
+  if (fallbackEta) return fallbackEta;
+  const format = item.delivery_format || profile?.deliveryFormat;
+  const productType = item.product_type || profile?.productType;
+  if (format === "api_relay") return "现货秒出 API Key · 1 分钟内";
+  if (format === "voucher") return "现货秒出券码 · 1 分钟内";
+  if (productType === "account") return "成品号现货秒发 · 1 分钟内";
+  return "自动排队履约 · 实时更新进度";
+}
+
+const PUBLIC_SHOWCASE_BENEFITS: Array<{
+  icon: CastoriceIconName;
+  title: string;
+  desc: string;
+}> = [
+  {
+    icon: "zap",
+    title: "零压货按需开码",
+    desc: "预存钱包按单扣费，现货与直连渠道秒出可发买家兑换码与标准话术，免去囤货资金占用。",
+  },
+  {
+    icon: "refresh",
+    title: "未用码原路退款",
+    desc: "买家取消订单或平台调价时，未核销的兑换码可一键作废，按原单拿货价即时退回钱包余额。",
+  },
+  {
+    icon: "shield",
+    title: "独立白标提货页",
+    desc: "代理订单全程展示中性白标自助核销页，支持自定义售后提示语，不透出主站品牌与私人引流。",
+  },
+  {
+    icon: "terminal",
+    title: "全套 OpenAPI 对接",
+    desc: "原生适配阿奇索 91 卡券、链动小铺直粘格式、REST OpenAPI 及免费 Dry-Run 沙箱联调。",
+  },
+];
+
+const PUBLIC_CATEGORY_SLA: Array<{
+  category: string;
+  mode: string;
+  sla: string;
+}> = [
+  {
+    category: "Google AI Ultra 共享车位 / 独享整组",
+    mode: "邮箱拉组 / 极速直连优先通道",
+    sla: "独享优先 10~30 分钟 · 共享 3~7 小时（最晚 24h）",
+  },
+  {
+    category: "ChatGPT Plus / Business 成品号与席位",
+    mode: "直登成品号 / 官方团队席位",
+    sla: "成品号现货秒发 · 席位通常 30 分钟内",
+  },
+  {
+    category: "Claude API / Codex API 额度包",
+    mode: "自动发码 · 即取 API Key",
+    sla: "现货秒发 · 内置多终端配置脚本",
+  },
+  {
+    category: "Gmail 优质老号 / 语音与创意 AI 会员",
+    mode: "直登号 / 兑换券码",
+    sla: "现货秒发 · 支持批量拿卡与导出",
+  },
+];
+
+const PUBLIC_ONBOARD_STEPS: Array<{
+  step: string;
+  title: string;
+  desc: string;
+}> = [
+  {
+    step: "1",
+    title: "联系渠道开户",
+    desc: "确认主营品类与代理等级，开通专属分销账号与开放目录。",
+  },
+  {
+    step: "2",
+    title: "小额预存试单",
+    desc: "支持按需预存备用金，钱包流水与未用码退款全程透明可查。",
+  },
+  {
+    step: "3",
+    title: "秒提货或接 API",
+    desc: "手动提货秒出成品话术，或接入阿奇索、链动小铺与自建机器人。",
+  },
+];
 
 function resolveCatalogStockMeta(item: AgentCatalogItem): {
   label: string;
@@ -190,6 +283,8 @@ export function AgentPortalPage() {
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderResult, setOrderResult] = useState<AgentCreateOrderResponse | null>(null);
   const [deliveryPreviewTab, setDeliveryPreviewTab] = useState<DeliveryPreviewFormat>("speech");
+  const [calcRetailYuan, setCalcRetailYuan] = useState("");
+  const [calcFeeRatePct, setCalcFeeRatePct] = useState("3");
 
   useEffect(() => {
     setActiveTab(resolveAgentTab(location.pathname));
@@ -435,6 +530,42 @@ export function AgentPortalPage() {
     : null;
 
   useEffect(() => {
+    if (!selectedCatalogItem) {
+      setCalcRetailYuan("");
+      return;
+    }
+    const suggested =
+      selectedCatalogItem.suggested_retail_fen > 0
+        ? selectedCatalogItem.suggested_retail_fen
+        : Math.round(selectedCatalogItem.price_fen * 1.25);
+    setCalcRetailYuan((suggested / 100).toFixed(2));
+  }, [selectedCatalogItem?.sku_key]);
+
+  const profitCalc = useMemo(() => {
+    if (!selectedCatalogItem) return null;
+    const unitCostYuan = selectedCatalogItem.price_fen / 100;
+    const retailYuan = Number.parseFloat(calcRetailYuan);
+    const parsedFeePct = Number.parseFloat(calcFeeRatePct);
+    const safeFeePct = Number.isFinite(parsedFeePct)
+      ? Math.max(0, Math.min(50, parsedFeePct))
+      : 0;
+    const validRetail = Number.isFinite(retailYuan) && retailYuan > 0;
+    const feeYuan = validRetail ? retailYuan * (safeFeePct / 100) : 0;
+    const unitNetYuan = validRetail ? retailYuan - feeYuan - unitCostYuan : 0;
+    const marginPct = validRetail && retailYuan > 0 ? (unitNetYuan / retailYuan) * 100 : 0;
+    const batchNetYuan = unitNetYuan * clampedQty;
+    return {
+      validRetail,
+      unitCostYuan,
+      feeYuan,
+      unitNetYuan,
+      marginPct,
+      batchNetYuan,
+      safeFeePct,
+    };
+  }, [selectedCatalogItem, calcRetailYuan, calcFeeRatePct, clampedQty]);
+
+  useEffect(() => {
     if (parsedDraftQty !== null && parsedDraftQty > maxOrderQty) {
       setOrderQtyInput(String(maxOrderQty));
     }
@@ -527,119 +658,197 @@ export function AgentPortalPage() {
             </div>
           </div>
         ) : (
-          <div className="login-shell">
-            <div className="login-card stack">
+          <div className="agent-public-shell">
+            <div className="agent-public-topbar">
               <div className="row-between">
                 <Link to="/" className="btn btn-ghost btn-sm">
                   <CastoriceIcon name="arrow-left" size={17} />
                   <span>返回自助提货首页</span>
                 </Link>
-                <span className="agent-portal-identity-badge">Partner Portal</span>
+                <div className="row" style={{ gap: 8 }}>
+                  <WallpaperMotionToggle surface="light" />
+                  <span className="agent-portal-identity-badge">分销合作门户</span>
+                </div>
               </div>
+            </div>
 
-              <form
-                className="card admin-login-panel stack"
-                onSubmit={handleLoginSubmit}
-                noValidate
-              >
-                <div className="admin-login-head">
-                  <span className="admin-login-emblem agent-portal-emblem" aria-hidden="true">
-                    <CastoriceIcon name="admin-wallet" size={38} />
-                  </span>
-                  <div>
-                    <h1 className="card-title">小猫 AI 代理分销工作台</h1>
-                    <p className="card-subtitle">
-                      登录专属代理账号，自助秒提货、对账与配置自动发货 API
-                    </p>
+            <div className="agent-public-grid">
+              <section className="card agent-showcase-panel stack" aria-label="分销合作优势与品类一览">
+                <div className="stack-xs">
+                  <h1 className="agent-showcase-title">全品类 AI 货源分销合作工作台</h1>
+                  <p className="card-subtitle">
+                    面向电商卖家、闲鱼/链动小铺商家与自动化发卡团队：预存按单秒出码、独立白标核销页，支持阿奇索与全套 OpenAPI。
+                  </p>
+                </div>
+
+                <div className="agent-benefit-grid">
+                  {PUBLIC_SHOWCASE_BENEFITS.map((item) => (
+                    <div key={item.title} className="agent-benefit-item">
+                      <div className="agent-benefit-head">
+                        <span className="agent-benefit-icon" aria-hidden="true">
+                          <CastoriceIcon name={item.icon} size={18} />
+                        </span>
+                        <strong>{item.title}</strong>
+                      </div>
+                      <p className="agent-benefit-desc">{item.desc}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="stack-xs">
+                  <h2 className="agent-showcase-subhead">热门供货品类与参考交付时效</h2>
+                  <div className="agent-showcase-table-wrap">
+                    <table className="data-table agent-showcase-table">
+                      <thead>
+                        <tr>
+                          <th>主营品类</th>
+                          <th>履约模式</th>
+                          <th>参考交付时效</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {PUBLIC_CATEGORY_SLA.map((row) => (
+                          <tr key={row.category}>
+                            <td>
+                              <strong>{row.category}</strong>
+                            </td>
+                            <td>{row.mode}</td>
+                            <td>{row.sla}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
-                <div className="field-group">
-                  <label htmlFor={usernameId} className="field-label">
-                    <span>代理账号</span>
-                    <span className="field-hint">由渠道管理员开户发放</span>
-                  </label>
-                  <input
-                    id={usernameId}
-                    type="text"
-                    className={`input ${loginError ? "input-error" : ""}`}
-                    placeholder="请输入代理登录账号"
-                    autoComplete="username"
-                    enterKeyHint="next"
-                    value={loginUsername}
-                    disabled={loggingIn}
-                    onChange={(event) => {
-                      setLoginUsername(event.target.value);
-                      if (loginError) setLoginError(null);
-                    }}
-                    onKeyDown={handleLoginKeyDown}
-                  />
+                <div className="stack-xs">
+                  <h2 className="agent-showcase-subhead">3 步开启自动化分销</h2>
+                  <ol className="agent-onboard-steps">
+                    {PUBLIC_ONBOARD_STEPS.map((step) => (
+                      <li key={step.step} className="agent-onboard-step">
+                        <span className="agent-onboard-num" aria-hidden="true">
+                          {step.step}
+                        </span>
+                        <div>
+                          <strong>{step.title}</strong>
+                          <p className="field-hint">{step.desc}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
                 </div>
+              </section>
 
-                <div className="field-group">
-                  <label htmlFor={passwordId} className="field-label">
-                    <span>登录密码</span>
-                    <span className="field-hint">仅当前浏览器会话有效</span>
-                  </label>
-                  <div className="input-wrap">
+              <div className="agent-login-column">
+                <form
+                  className="card admin-login-panel stack"
+                  onSubmit={handleLoginSubmit}
+                  noValidate
+                >
+                  <div className="admin-login-head">
+                    <span className="admin-login-emblem agent-portal-emblem" aria-hidden="true">
+                      <CastoriceIcon name="admin-wallet" size={38} />
+                    </span>
+                    <div>
+                      <h2 className="card-title">登录代理分销工作台</h2>
+                      <p className="card-subtitle">
+                        输入专属代理账号，自助秒提货、对账与联调自动发货 API
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor={usernameId} className="field-label">
+                      <span>代理账号</span>
+                      <span className="field-hint">由渠道管理员开户发放</span>
+                    </label>
                     <input
-                      id={passwordId}
-                      type={showLoginPassword ? "text" : "password"}
-                      className={`input input-with-action ${loginError ? "input-error" : ""}`}
-                      placeholder="请输入代理登录密码"
-                      autoComplete="current-password"
-                      enterKeyHint="go"
-                      value={loginPassword}
+                      id={usernameId}
+                      type="text"
+                      className={`input ${loginError ? "input-error" : ""}`}
+                      placeholder="请输入代理登录账号"
+                      autoComplete="username"
+                      enterKeyHint="next"
+                      value={loginUsername}
                       disabled={loggingIn}
-                      aria-invalid={Boolean(loginError)}
-                      aria-describedby={loginError ? loginErrorId : undefined}
                       onChange={(event) => {
-                        setLoginPassword(event.target.value);
+                        setLoginUsername(event.target.value);
                         if (loginError) setLoginError(null);
                       }}
                       onKeyDown={handleLoginKeyDown}
                     />
-                    <button
-                      type="button"
-                      className="input-action-btn"
-                      aria-label={showLoginPassword ? "隐藏密码" : "显示密码"}
-                      title={showLoginPassword ? "隐藏密码" : "显示密码"}
-                      onClick={() => setShowLoginPassword((prev) => !prev)}
-                    >
-                      <CastoriceIcon
-                        name={showLoginPassword ? "admin-happy" : "chibi-peek"}
-                        size={24}
-                      />
-                    </button>
                   </div>
-                  {loginError && (
-                    <p id={loginErrorId} className="field-error" role="alert">
-                      <CastoriceIcon name="alert" size={16} />
-                      <span>{loginError}</span>
+
+                  <div className="field-group">
+                    <label htmlFor={passwordId} className="field-label">
+                      <span>登录密码</span>
+                      <span className="field-hint">仅当前浏览器会话有效</span>
+                    </label>
+                    <div className="input-wrap">
+                      <input
+                        id={passwordId}
+                        type={showLoginPassword ? "text" : "password"}
+                        className={`input input-with-action ${loginError ? "input-error" : ""}`}
+                        placeholder="请输入代理登录密码"
+                        autoComplete="current-password"
+                        enterKeyHint="go"
+                        value={loginPassword}
+                        disabled={loggingIn}
+                        aria-invalid={Boolean(loginError)}
+                        aria-describedby={loginError ? loginErrorId : undefined}
+                        onChange={(event) => {
+                          setLoginPassword(event.target.value);
+                          if (loginError) setLoginError(null);
+                        }}
+                        onKeyDown={handleLoginKeyDown}
+                      />
+                      <button
+                        type="button"
+                        className="input-action-btn"
+                        aria-label={showLoginPassword ? "隐藏密码" : "显示密码"}
+                        title={showLoginPassword ? "隐藏密码" : "显示密码"}
+                        onClick={() => setShowLoginPassword((prev) => !prev)}
+                      >
+                        <CastoriceIcon
+                          name={showLoginPassword ? "admin-happy" : "chibi-peek"}
+                          size={24}
+                        />
+                      </button>
+                    </div>
+                    {loginError && (
+                      <p id={loginErrorId} className="field-error" role="alert">
+                        <CastoriceIcon name="alert" size={16} />
+                        <span>{loginError}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className={`btn btn-primary btn-lg btn-block ${loggingIn ? "is-loading" : ""}`}
+                    disabled={loggingIn}
+                    aria-busy={loggingIn}
+                  >
+                    {loggingIn ? (
+                      <>
+                        <CastoriceIcon name="refresh" size={17} spin />
+                        <span>正在验证账号...</span>
+                      </>
+                    ) : (
+                      <span>进入代理工作台</span>
+                    )}
+                  </button>
+
+                  <div className="agent-login-foot-note">
+                    <p className="field-hint">
+                      需要开通代理合作账号、获取最新拿货价表或重置密码，请联系渠道管理员处理。
                     </p>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  className={`btn btn-primary btn-lg btn-block ${loggingIn ? "is-loading" : ""}`}
-                  disabled={loggingIn}
-                  aria-busy={loggingIn}
-                >
-                  {loggingIn ? (
-                    <>
-                      <CastoriceIcon name="refresh" size={17} spin />
-                      <span>正在验证账号...</span>
-                    </>
-                  ) : (
-                    <span>进入代理工作台</span>
-                  )}
-                </button>
-
-                <p className="field-hint">
-                  忘记密码或需要开通代理账户，请联系渠道管理员协助重置。关闭标签页将自动登出。
-                </p>
-              </form>
+                    <p className="field-hint">
+                      安全提示：登录凭证仅保留在当前标签页会话，关闭页面自动登出。
+                    </p>
+                  </div>
+                </form>
+              </div>
             </div>
           </div>
         )}
@@ -691,7 +900,7 @@ export function AgentPortalPage() {
                 <CastoriceIcon name="admin-wallet" size={30} />
               </span>
               <div>
-                <div className="admin-rail-title">小猫 AI 代理台</div>
+                <div className="admin-rail-title">瑕蝶 AI 代理台</div>
                 <div className="admin-rail-sub">
                   {agentName} · {getAgentTierLabel(agent.tier)}
                 </div>
@@ -753,6 +962,9 @@ export function AgentPortalPage() {
           </nav>
 
           <div className="admin-rail-footer">
+            <div className="admin-rail-motion-row">
+              <WallpaperMotionToggle surface="light" />
+            </div>
             <button type="button" className="rail-nav-btn" onClick={handleRefreshAll}>
               <span className="rail-nav-left">
                 <CastoriceIcon name="refresh" size={18} />
@@ -1221,6 +1433,9 @@ export function AgentPortalPage() {
                               <span className="agent-mini-chip">{getDeliveryModeLabel(item)}</span>
                               <code className="agent-catalog-code mono">{item.sku_key}</code>
                             </div>
+                            <div className="agent-catalog-sla">
+                              参考时效：{getSkuReferenceSla(item)}
+                            </div>
                             <div className="agent-catalog-pricing">
                               <div>
                                 <span className="agent-catalog-price-label">代理拿货价</span>
@@ -1275,6 +1490,10 @@ export function AgentPortalPage() {
                         <div className="row-between field-hint">
                           <span>{getDeliveryModeLabel(selectedCatalogItem)}</span>
                           <code className="mono">{selectedCatalogItem.sku_key}</code>
+                        </div>
+                        <div className="row-between field-hint">
+                          <span>参考交付时效</span>
+                          <span>{getSkuReferenceSla(selectedCatalogItem)}</span>
                         </div>
                         <div className="row-between">
                           <span className="field-hint">单张拿货价</span>
@@ -1354,6 +1573,106 @@ export function AgentPortalPage() {
                           onChange={(event) => setOrderNote(event.target.value)}
                         />
                       </div>
+
+                      {profitCalc && (
+                        <div className="agent-profit-calc stack-xs">
+                          <div className="row-between">
+                            <strong className="agent-profit-calc-title">利润试算器</strong>
+                            <span className="field-hint">
+                              拿货成本 ¥{profitCalc.unitCostYuan.toFixed(2)}/张
+                            </span>
+                          </div>
+                          <div className="agent-profit-calc-inputs">
+                            <label className="field-group" htmlFor="agent-calc-retail">
+                              <span className="field-hint">预计零售价 (元)</span>
+                              <input
+                                id="agent-calc-retail"
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                className="input"
+                                value={calcRetailYuan}
+                                onChange={(event) => setCalcRetailYuan(event.target.value)}
+                              />
+                            </label>
+                            <label className="field-group" htmlFor="agent-calc-fee">
+                              <span className="field-hint">平台费率 (%)</span>
+                              <input
+                                id="agent-calc-fee"
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                max="50"
+                                className="input"
+                                value={calcFeeRatePct}
+                                onChange={(event) => setCalcFeeRatePct(event.target.value)}
+                              />
+                            </label>
+                          </div>
+                          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                            {["0", "2", "3", "5"].map((rate) => (
+                              <button
+                                key={rate}
+                                type="button"
+                                className={`filter-pill ${calcFeeRatePct === rate ? "is-active" : ""}`}
+                                onClick={() => setCalcFeeRatePct(rate)}
+                              >
+                                费率 {rate}%
+                              </button>
+                            ))}
+                          </div>
+                          {profitCalc.validRetail ? (
+                            <div className="agent-profit-calc-summary">
+                              <div className="row-between">
+                                <span className="field-hint">
+                                  预计单笔净利（扣费 ¥{profitCalc.feeYuan.toFixed(2)}）
+                                </span>
+                                <strong
+                                  className={
+                                    profitCalc.unitNetYuan >= 0
+                                      ? "agent-delta-pos"
+                                      : "agent-delta-neg"
+                                  }
+                                >
+                                  {profitCalc.unitNetYuan >= 0 ? "+" : ""}¥
+                                  {profitCalc.unitNetYuan.toFixed(2)}
+                                </strong>
+                              </div>
+                              <div className="row-between field-hint">
+                                <span>预估毛利率</span>
+                                <strong
+                                  className={
+                                    profitCalc.marginPct >= 15
+                                      ? "agent-delta-pos"
+                                      : profitCalc.marginPct < 0
+                                        ? "agent-delta-neg"
+                                        : ""
+                                  }
+                                >
+                                  {profitCalc.marginPct.toFixed(1)}%
+                                </strong>
+                              </div>
+                              {clampedQty > 1 && (
+                                <div className="row-between field-hint">
+                                  <span>本单 {clampedQty} 张预计总净利</span>
+                                  <strong
+                                    className={
+                                      profitCalc.batchNetYuan >= 0
+                                        ? "agent-delta-pos"
+                                        : "agent-delta-neg"
+                                    }
+                                  >
+                                    {profitCalc.batchNetYuan >= 0 ? "+" : ""}¥
+                                    {profitCalc.batchNetYuan.toFixed(2)}
+                                  </strong>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="field-hint">输入有效零售价后自动计算净利与毛利率</div>
+                          )}
+                        </div>
+                      )}
 
                       <div
                         className={`agent-balance-preview ${

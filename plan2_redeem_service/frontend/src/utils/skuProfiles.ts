@@ -111,8 +111,8 @@ const GOOGLE_ULTRA_TEA_TIPS = [
 ];
 
 const EXCLUSIVE_ADMIN_TEA_TIPS = [
-  "管理员邮箱已进入队列，正在排队安排店铺会员邮箱进组，不用重复操作",
-  "一般 3-7 小时内进组生效，最晚 24 小时；关掉页面也会继续排",
+  "管理员邮箱已接入极速直连优先通道，正在自动安排会员邮箱进组，不用重复操作",
+  "优先通道通常较快完成（高峰期最晚 24 小时内），关掉页面也会持续自动推进",
   "进组生效后本页会自动变绿，去家庭组页面就能看到成员已加入",
 ];
 
@@ -150,15 +150,6 @@ function makeGmailDirectConfig(opts: {
       url: "https://mail.google.com",
       variant: "primary",
     },
-    ...(has2fa
-      ? [
-          {
-            label: "打开 2FA 取码工具 (2fa.live)",
-            url: "https://2fa.live",
-            variant: "secondary" as const,
-          },
-        ]
-      : []),
   ];
 
   const securityOrderText = has2fa
@@ -174,10 +165,7 @@ function makeGmailDirectConfig(opts: {
         ? [
             {
               lead: "老号 2FA 与辅助邮箱验证：",
-              text: "本款 201X–202X 老号附带 32 位 2FA 密钥（部分批次含辅助邮箱）。若提示双重验证，请选「Google 身份验证器应用」并用 ",
-              linkLabel: "2fa.live",
-              linkUrl: "https://2fa.live",
-              tail: " 粘贴密钥取末 6 位数字（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
+              text: "本款老号附带 32 位 2FA 密钥（部分批次含辅助邮箱）。若提示双重验证，请选「Google 身份验证器应用」，直接使用本页内置的实时 6 位动态码或扫码导入验证器（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
             },
           ]
         : []),
@@ -229,10 +217,7 @@ function makeGmailDirectConfig(opts: {
         ? [
             {
               lead: "老号 2FA / 辅助邮箱验证：",
-              text: "若提示双重验证，请选「Google 身份验证器应用」并将上方 32 位 2FA 密钥粘贴到 ",
-              linkLabel: "2fa.live",
-              linkUrl: "https://2fa.live",
-              tail: " 取末 6 位数字（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
+              text: "若提示双重验证，请选「Google 身份验证器应用」，直接点击上方本页内置的「一键复制 6 位码」或用手机身份验证器扫描本页二维码导入（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
             },
           ]
         : []),
@@ -260,9 +245,9 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
   const unusedSubtitle = isPro100
     ? "Pro 100 10x 升级版（额度大幅提升 · Work/Codex 无 5h 限额 · GPT-6.3 Astra & GPT-6 Pro），下单确认后 24 小时内人工现配交付，请收藏本页查收账密。"
     : isPro200
-      ? "Pro 200 20x 进阶旗舰（Work/Codex 无 5h 限额 · 部分模型支持 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 1 天仅保掉包规则再提交。"
+      ? "Pro 200 20x 进阶旗舰（Work/Codex 无 5h 限额 · 部分模型支持 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 24h 套餐首登保规则再提交。"
       : isPro500
-        ? "Pro 500 50x 满血顶配（个人最高周配额 · 原生全量 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 1 天仅保掉包规则再提交。"
+        ? "Pro 500 50x 满血顶配（个人最高周配额 · 原生全量 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 24h 套餐首登保规则再提交。"
         : "现货秒发，点击确认后数秒内自动展示完整账号密码与 2FA 密钥，并支持在本页直接实时生成 6 位动态验证码。";
 
   const noticeItems = isPro100
@@ -277,10 +262,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
         },
         {
           lead: "登录方式与本页内置 2FA：",
-          text: "请使用邮箱+密码登录（Continue with password），切勿点击 Continue with Google / Apple；本页内置 2FA 6 位动态码（同时保留原始密钥与 ",
-          linkLabel: "2fa.live",
-          linkUrl: "https://2fa.live",
-          tail: " 备用）。",
+          text: "请使用邮箱+密码登录（Continue with password），切勿点击 Continue with Google / Apple；本页内置纯本地 2FA 实时 6 位动态码与身份验证器二维码，出号后直接复制或扫码即可。",
         },
         {
           lead: "独立使用与设备提醒：",
@@ -297,18 +279,15 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
           },
           {
             lead: "24 小时现配 · 1 天质保边界（必看）：",
-            text: "提交后进入 24 小时人工现配队列，排单处理中不支持中途取消，如遇缺货系统会自动全额退；交付起享 1 天质保，仅保掉包/掉订阅，不保风控封号或账号死亡。",
+            text: "提交后进入 24 小时人工现配队列，排单处理中不支持中途取消，如遇缺货系统会自动全额退；交付起享 1 天质保，仅保掉订阅，不保风控封号或账号异常不可用。",
           },
           {
             lead: "登录方式与本页内置 2FA：",
-            text: "请使用邮箱+密码登录（Continue with password），切勿点击 Continue with Google / Apple；本页内置 2FA 6 位动态码（同时保留原始密钥与 ",
-            linkLabel: "2fa.live",
-            linkUrl: "https://2fa.live",
-            tail: " 备用）。",
+            text: "请使用邮箱+密码登录（Continue with password），切勿点击 Continue with Google / Apple；本页内置纯本地 2FA 实时 6 位动态码与身份验证器二维码，出号后直接复制或扫码即可。",
           },
           {
             lead: "高客单防风控稳用提醒：",
-            text: "强烈建议固定干净网络环境单人独用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方中转/9Router/自动化工具）；遇 Device Limit Reached 换设备重登即可，请勿点 Cancel Subscription；Codex 短信验证可自行解决或联系客服包过（5元）。",
+            text: "强烈建议固定干净网络环境单人独用（不含原邮箱收信权限，请勿改密、改 2FA、多人共享或接入第三方代理/中转/自动化工具）；遇 Device Limit Reached 换设备重登即可，请勿点 Cancel Subscription；Codex 短信验证可自行解决或联系客服包过（5元）。",
           },
         ]
       : [
@@ -318,10 +297,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
           },
           {
             lead: "请用密码登录（勿点 Google / Apple）：",
-            text: "登录时请选择邮箱+密码（Continue with password），请勿点击 Continue with Google 或 Apple；页面内置 2FA 6 位动态码，点击复制即可填入（也提供原始密钥与 ",
-            linkLabel: "2fa.live",
-            linkUrl: "https://2fa.live",
-            tail: " 备用）。",
+            text: "登录时请选择邮箱+密码（Continue with password），请勿点击 Continue with Google 或 Apple；页面内置纯本地 2FA 6 位动态码与二维码，点击即可一键复制或扫码绑定验证器。",
           },
           {
             lead: "独立使用与账号保护：",
@@ -332,9 +308,9 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
   const checkboxText = isPro100
     ? "我已了解 10x 升级版规则、24 小时现配（排单中不可取消）与 7 天双保说明，确认提交配号"
     : isPro200
-      ? "我已了解 Pro 200（20x进阶旗舰）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉包、不保封号），确认提交配号"
+      ? "我已了解 Pro 200（20x进阶旗舰）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉订阅、不保封号），确认提交配号"
       : isPro500
-        ? "我已了解 Pro 500（50x满血顶配）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉包、不保封号），确认提交配号"
+        ? "我已了解 Pro 500（50x满血顶配）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉订阅、不保封号），确认提交配号"
         : "我已了解密码登录方式、独立使用提醒与 30 天全保规则，确认立即提货（一经出号不支持无理由退换）";
 
   const warrantyStep = isPro100
@@ -344,8 +320,8 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
       }
     : isPro200 || isPro500
       ? {
-          lead: "1 天掉包质保与防风控说明：",
-          text: "交付起 1 天内如遇掉包/掉订阅，请带兑换码与完整截图联系客服核实；本款不保风控封号或死号，请务必固定干净网络单人使用，不含 API Credits。",
+          lead: "1 天订阅质保与防风控说明：",
+          text: "交付起 1 天内如遇掉订阅，请带兑换码与完整截图联系客服核实；本款不保风控封号或账号异常不可用，请务必固定干净网络单人使用，不含 API Credits。",
         }
       : {
           lead: "30 天全保：",
@@ -365,7 +341,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
     waitingFallbackEta: isPro100
       ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），配好后本页自动展示账密与 2FA 密钥。"
       : isPro
-        ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉包、不保封号），配好后本页自动展示账密与 2FA 密钥。"
+        ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉订阅、不保封号），配好后本页自动展示账密与 2FA 密钥。"
         : "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）。",
     waitingNote: "关掉页面也不会掉队，随时回到本页都能查到最新状态。",
     completedBannerTitle: "已出号，请按下方指引登录",
@@ -375,7 +351,6 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
       "点击右侧按钮可逐项复制，建议妥善保存本页信息；若含 2FA 密钥，下方已内置实时 6 位动态验证码生成器（纯本地计算，不上传密钥）。",
     primaryCtas: [
       { label: "去 ChatGPT 官网登录", url: "https://chatgpt.com", variant: "primary" },
-      { label: "备用 2FA 取码页 (2fa.live)", url: "https://2fa.live", variant: "secondary" },
     ],
     guideTitle: "接下来怎么登录？",
     guideSteps: [
@@ -388,10 +363,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
       },
       {
         lead: "填入 6 位动态验证码：",
-        text: "如提示双重验证（2FA），可直接点击上方本页内置的「一键复制 6 位码」填入；也可把「2FA 密钥」粘贴到 ",
-        linkLabel: "2fa.live",
-        linkUrl: "https://2fa.live",
-        tail: " 或任意 Authenticator 应用备用取码。",
+        text: "如提示双重验证（2FA），直接点击上方本页内置的「一键复制 6 位码」填入即可；也可扫描本页二维码导入任意 Authenticator 身份验证器应用长期保存。",
       },
       {
         lead: "设备与账号保护：",
@@ -578,8 +550,8 @@ function makeChatGptBusinessSlotProfile(renewable: boolean): SkuUiProfile {
       emailPlaceholder: "例如：yourname@example.com",
       emailHelper: "请填写你可以正常收邮件、用于登录 chatgpt.com 的个人邮箱，并在下方手动再次输入核对。",
       emailWarning: renewable
-        ? "请务必两次核对邮箱拼写无误后再提交！提交后将排队开通可续费席位，若不慎错填请在提交后尽快联系客服核查。"
-        : "请务必两次核对邮箱拼写无误后再提交！提交后系统将立即自动占座发邀请，错填邮箱可能无法修改或退换。",
+        ? "请务必两次核对邮箱拼写无误后再提交！若不慎错填邮箱，提交后 2 小时内可联系客服核查纠错，逾期可能无法更改。"
+        : "请务必两次核对邮箱拼写无误后再提交！提交后将自动占座发邀请，如不慎错填请在 2 小时内联系客服核查纠错。",
       submitLabel: "核对无误 · 提交开通申请",
       submittingLabel: "正在提交开通申请，请稍等…",
       submitSuccessToast: renewable
@@ -588,10 +560,10 @@ function makeChatGptBusinessSlotProfile(renewable: boolean): SkuUiProfile {
       checks: [
         {
           id: "valid_email",
-          lead: "已核对邮箱拼写且可正常收信：",
+          lead: "已核对邮箱拼写且可正常收信（2 小时错邮纠错）：",
           text: renewable
-            ? "任意常用邮箱均可使用（不限 Gmail）；提交前请仔细核对拼写，若不慎错填请在提交后尽快联系客服核查。"
-            : "任意常用邮箱均可使用（不限 Gmail）；提交后系统立即自动占座发邀请，错填邮箱可能无法修改或退换。",
+            ? "任意常用邮箱均可使用（不限 Gmail）；请仔细核对拼写，若不慎填错邮箱请在提交后 2 小时内联系客服核查纠错。"
+            : "任意常用邮箱均可使用（不限 Gmail）；提交后自动发邀请，若不慎填错邮箱请在提交后 2 小时内联系客服核查纠错。",
         },
         {
           id: "no_merge_workspace",
@@ -600,10 +572,10 @@ function makeChatGptBusinessSlotProfile(renewable: boolean): SkuUiProfile {
         },
         {
           id: "warranty_and_backup",
-          lead: renewable ? "可续费说明与 30 天全保：" : "单月席位边界与 30 天全保：",
+          lead: renewable ? "可续费说明、手动备份与 30 天全保：" : "单月席位边界、手动备份与 30 天全保：",
           text: renewable
-            ? "本款支持到期前联系客服按月续费保留工作区；不含 API Credits，不续费时请在到期前自行备份重要对话；30 天内账号实际异常或封禁可带截图核实保障。"
-            : "本款为单月席位（不支持延月），不含 API Credits，到期前请自行备份重要对话；30 天内如遇账号实际异常或封禁请带截图核实保障，触及官方速率上限时需等待重置。",
+            ? "本款支持到期前联系客服按月续费保留工作区；不含 API Credits，且官方工作区不支持一键导出聊天记录，不续费时请提前手动备份重要对话；30 天内账号实际异常或封禁可带截图核实保障。"
+            : "本款为单月席位（不支持延月），不含 API Credits，且官方工作区不支持一键导出聊天记录，到期前请提前手动备份重要对话；30 天内如遇账号实际异常或封禁请带截图核实保障，触及官方速率上限时需等待重置。",
         },
       ],
       rules: [
@@ -612,14 +584,14 @@ function makeChatGptBusinessSlotProfile(renewable: boolean): SkuUiProfile {
           text: "在你自己的 ChatGPT 账号下启用独立 Business 工作区，对话数据默认不用于模型训练。",
         },
         {
-          lead: "查收官方邀请邮件：",
-          text: "留意主题包含「Invitation to join ChatGPT Business」的邮件，点 Join 加入即可（记得检查垃圾箱/推广邮件）。",
+          lead: "查收官方邀请邮件（2 小时错邮纠错）：",
+          text: "留意主题包含「Invitation to join ChatGPT Business」的邮件，点 Join 加入即可（记得检查垃圾箱/推广邮件）；如误填邮箱请于提交后 2 小时内联系客服纠错。",
         },
         {
-          lead: "重要使用提醒：",
+          lead: "重要使用提醒（不支持一键导出记录）：",
           text: renewable
-            ? "请勿点击「合并个人空间」，请勿自行退出工作区或多人共享；本商品不含 API Credits，到期前可联系客服续月或自行备份对话。"
-            : "请勿点击「合并个人空间」，请勿自行退出工作区或多人共享；本商品不含 API Credits，单月到期前请自行备份重要对话。",
+            ? "请勿点击「合并个人空间」，请勿自行退出工作区或多人共享；官方工作区不支持一键导出聊天记录且不含 API Credits，到期前可联系客服续月或提前手动备份重要对话。"
+            : "请勿点击「合并个人空间」，请勿自行退出工作区或多人共享；官方工作区不支持一键导出聊天记录且不含 API Credits，单月到期前请提前手动备份重要对话。",
         },
       ],
       waitingTitle: renewable
@@ -863,7 +835,7 @@ function makeElevenLabsProfile(
 ): SkuUiProfile {
   return {
     skuKey,
-    title: `ElevenLabs 语音 ${credits} 积分（Vibi.Pro兑换·永不过期）`,
+    title: `ElevenLabs 语音 ${credits} 积分（Vibi.Pro兑换·长期有效）`,
     shortLabel: `ElevenLabs ${credits}`,
     category: "voice_ai",
     productType: "account",
@@ -1042,18 +1014,18 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     productType: "account",
     fulfillmentFlow: "exclusive_admin",
     deliveryFormat: "store_email",
-    buyerProcessingStatusLabel: "正在提交排队",
-    buyerWaitingStatusLabel: "排队进组中",
+    buyerProcessingStatusLabel: "正在接入优先通道",
+    buyerWaitingStatusLabel: "极速通道进组中",
     buyerCompletedStatusLabel: "已完成",
     stepperSteps: ["关资料建组", "邀店铺邮箱", "填邮箱排队", "进组生效"],
-    chibiUnusedBubble: "按 4 步关付款资料、建组并邀请店铺邮箱，填常用 Gmail 即可自动提交进组！",
-    chibiWaitingBubble: "管理员邮箱已进入进组队列，关掉页面也不会掉队哦",
+    chibiUnusedBubble: "按 4 步关付款资料、建组并邀请店铺邮箱，填常用 Gmail 即可接入极速直连通道！",
+    chibiWaitingBubble: "已接入极速直连优先通道，关掉页面也会自动完成进组哦",
     chibiCompletedBubble: "独享家庭组已进组生效，还能再拉 4 位家人一起用！",
-    courierNodes: ["核对兑换码", "提交管理员邮箱", "排队进组生效"],
-    courierValidatingCaption: "正在核对兑换码，马上为你提交管理员邮箱…",
-    courierPurchasingCaption: "正在提交管理员 Gmail 进入进组队列，请稍等片刻",
-    courierWaitingCaption: "已进入进组队列，请留意家庭组成员状态 · 一般 3-7 小时，最晚 24 小时",
-    courierWaitingPill: "排队进组中",
+    courierNodes: ["核对兑换码", "接入优先通道", "自动进组生效"],
+    courierValidatingCaption: "正在核对兑换码，马上为你接入极速直连通道…",
+    courierPurchasingCaption: "正在为管理员 Gmail 分配极速直连优先通道，请稍等片刻",
+    courierWaitingCaption: "已接入极速直连优先通道 · 正在自动安排进组（高峰期最晚 24 小时内）",
+    courierWaitingPill: "优先通道处理中",
     waitingTips: EXCLUSIVE_ADMIN_TEA_TIPS,
     pokeLines: GOOGLE_ULTRA_POKE_LINES,
     bloomTitle: "独享家庭组已生效！",
@@ -1159,7 +1131,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
 
   gpt_pro_200: {
     skuKey: "gpt_pro_200",
-    title: "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保）",
+    title: "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保）",
     shortLabel: "GPT Pro 200（20x进阶旗舰）",
     category: "chatgpt",
     productType: "account",
@@ -1169,7 +1141,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerWaitingStatusLabel: "24h 人工配号中",
     buyerCompletedStatusLabel: "已出号，直接登录",
     stepperSteps: ["确认须知", "24h 人工配号", "登录使用"],
-    chibiUnusedBubble: "ChatGPT Pro 200（20x进阶旗舰）24 小时内人工现配，请先看 1 天掉包保说明哦",
+    chibiUnusedBubble: "ChatGPT Pro 200（20x进阶旗舰）24 小时内人工现配，请先看 24h 套餐首登保说明哦",
     chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账密",
     chibiCompletedBubble: "Pro 200 账号配好啦，固定干净网络按下方步骤登录就行！",
     courierNodes: ["核对兑换码", "24h人工配号", "提取账密"],
@@ -1180,7 +1152,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     waitingTips: [
       "已进入 24 小时人工配号队列，配好后本页自动刷新展示账密",
       "关掉页面也不会掉队，随时重新打开本链接就能查看",
-      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码（1 天仅保掉包，请固定干净环境独用）",
+      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码（24h 套餐首登保，请固定干净环境独用）",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",
@@ -1191,7 +1163,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
 
   gpt_pro_500: {
     skuKey: "gpt_pro_500",
-    title: "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保）",
+    title: "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·24h套餐首登保）",
     shortLabel: "GPT Pro 500（50x满血顶配）",
     category: "chatgpt",
     productType: "account",
@@ -1201,7 +1173,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerWaitingStatusLabel: "24h 人工配号中",
     buyerCompletedStatusLabel: "已出号，直接登录",
     stepperSteps: ["确认须知", "24h 人工配号", "登录使用"],
-    chibiUnusedBubble: "ChatGPT Pro 500（50x满血顶配）24 小时内人工现配，请先看 1 天掉包保说明哦",
+    chibiUnusedBubble: "ChatGPT Pro 500（50x满血顶配）24 小时内人工现配，请先看 24h 套餐首登保说明哦",
     chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账密",
     chibiCompletedBubble: "Pro 500 顶配账号配好啦，固定干净网络按下方步骤登录就行！",
     courierNodes: ["核对兑换码", "24h人工配号", "提取账密"],
@@ -1212,7 +1184,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     waitingTips: [
       "已进入 24 小时人工配号队列，配好后本页自动刷新展示账密",
       "关掉页面也不会掉队，随时重新打开本链接就能查看",
-      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码（1 天仅保掉包，请固定干净环境独用）",
+      "配号完成后本页将直接展示账密与内置 2FA 6 位动态码（24h 套餐首登保，请固定干净环境独用）",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "账号已就绪！",

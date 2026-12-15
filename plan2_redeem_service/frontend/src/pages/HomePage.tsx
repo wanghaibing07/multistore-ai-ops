@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { getPublicCode } from "../api/publicClient";
-import { triggerButterflyBurst } from "../components/ButterflyBurstFX";
 import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
 import { CastoriceIcon } from "../components/CastoriceIcon";
 import { ChibiSticker } from "../components/ChibiSticker";
 import { useToast } from "../components/ToastProvider";
+import { SELF_BRAND_NAME, SELF_BRAND_SHORT } from "../utils/brand";
+import { triggerButterflyBurst } from "../utils/butterflyEvents";
 import { isImeComposing } from "../utils/ime";
+import { clearRecentCodes, readRecentCodes } from "../utils/recentCodes";
 import { extractRedeemCode } from "../utils/validation";
 import { prefersReducedMotion, runRedeemViewTransition } from "../utils/viewTransition";
+
+const SUPPORTED_BRAND_GROUPS = [
+  {
+    label: "AI 会员与 API",
+    items: ["Google AI Ultra", "ChatGPT", "Codex API", "Claude API"],
+  },
+  {
+    label: "创意工具与账号",
+    items: ["Canva", "Adobe", "CapCut", "ElevenLabs", "Gmail"],
+  },
+] as const;
 
 export function HomePage() {
   const [rawInput, setRawInput] = useState("");
@@ -18,6 +31,7 @@ export function HomePage() {
   const [pasteDone, setPasteDone] = useState(false);
   const [bursting, setBursting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [recentCodes, setRecentCodes] = useState<string[]>(() => readRecentCodes());
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const submitBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -30,6 +44,7 @@ export function HomePage() {
 
   useEffect(() => {
     mountedRef.current = true;
+    document.title = `${SELF_BRAND_NAME} — 兑换码提货与进度查询`;
     return () => {
       mountedRef.current = false;
       if (wiggleTimerRef.current !== null) window.clearTimeout(wiggleTimerRef.current);
@@ -48,7 +63,7 @@ export function HomePage() {
     }, 480);
   };
 
-  const handleQuickPaste = async () => {
+  const handleQuickPaste = async (autoSubmit = false) => {
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
       inputRef.current?.focus();
       pushToast("当前环境不支持自动读取剪贴板，请长按输入框粘贴", "info");
@@ -72,6 +87,14 @@ export function HomePage() {
       pasteTimerRef.current = window.setTimeout(() => {
         setPasteDone(false);
       }, 1800);
+      if (autoSubmit) {
+        const extracted = extractRedeemCode(trimmed);
+        if (extracted && extracted.length >= 4) {
+          void submitLookup(trimmed);
+          return;
+        }
+        setError("剪贴板内容未识别到有效兑换码，请检查后手动点击查询");
+      }
       inputRef.current?.focus();
     } catch {
       inputRef.current?.focus();
@@ -79,9 +102,9 @@ export function HomePage() {
     }
   };
 
-  const submitLookup = async () => {
+  const submitLookup = async (overrideInput?: string) => {
     if (submitting) return;
-    const extracted = extractRedeemCode(rawInput);
+    const extracted = extractRedeemCode(overrideInput ?? rawInput);
     if (!extracted || extracted.length < 4) {
       setError("请输入有效的兑换码，或者直接粘贴客服发给你的提货链接");
       inputRef.current?.focus();
@@ -127,6 +150,11 @@ export function HomePage() {
     }, "forward");
   };
 
+  const handleClearRecentCodes = () => {
+    setRecentCodes([]);
+    clearRecentCodes();
+  };
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     void submitLookup();
@@ -153,7 +181,7 @@ export function HomePage() {
               className="zzz-brand-emblem"
             />
             <span className="zzz-brand-copy">
-              <span className="zzz-brand-title">小猫 AI</span>
+              <span className="zzz-brand-title">{SELF_BRAND_SHORT}</span>
               <span className="zzz-brand-sub">自助提货</span>
             </span>
           </Link>
@@ -174,12 +202,23 @@ export function HomePage() {
 
               <div className="zzz-heading-block">
                 <h1 id="home-hero-heading" className="zzz-hero-title">
-                  小猫 AI 自助提货
+                  {SELF_BRAND_NAME}
                 </h1>
                 <p className="zzz-hero-subhead">输入兑换码，提货或查进度</p>
-                <p className="zzz-hero-lead">
-                  支持 Google AI Ultra、ChatGPT、Codex API、Claude API、Canva、Adobe、CapCut、ElevenLabs 与 Gmail 等兑换码，粘贴即自动识别。
-                </p>
+                <div className="zzz-brand-groups" aria-label="支持兑换品类">
+                  {SUPPORTED_BRAND_GROUPS.map((group) => (
+                    <div key={group.label} className="zzz-brand-group-row">
+                      <span className="zzz-brand-group-label">{group.label}</span>
+                      <div className="zzz-brand-chip-list">
+                        {group.items.map((item) => (
+                          <span key={item} className="zzz-brand-chip">
+                            {item}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <form onSubmit={handleSubmit} className="zzz-form" noValidate>
@@ -198,6 +237,7 @@ export function HomePage() {
                       autoComplete="off"
                       spellCheck={false}
                       disabled={submitting}
+                      placeholder="输入兑换码或粘贴客服发来的提货链接"
                       aria-invalid={Boolean(error) || undefined}
                       aria-describedby={error ? "redeem-code-error" : undefined}
                       className={`zzz-input mono ${error ? "is-error" : ""}`}
@@ -215,23 +255,34 @@ export function HomePage() {
                       type="button"
                       disabled={submitting}
                       className={`zzz-paste-btn ${pasteDone ? "is-pasted" : ""}`}
-                      onClick={() => void handleQuickPaste()}
+                      onClick={() => void handleQuickPaste(false)}
                       aria-label="一键粘贴剪贴板中的兑换码或链接"
                     >
                       <CastoriceIcon name={pasteDone ? "check" : "paste"} size={15} />
-                      <span>{pasteDone ? "✓ 已粘贴" : "粘贴"}</span>
+                      <span>{pasteDone ? "已粘贴" : "粘贴"}</span>
                     </button>
                   </div>
 
-                  <button
-                    ref={submitBtnRef}
-                    type="submit"
-                    disabled={submitting}
-                    className={`zzz-submit-btn ${bursting ? "is-bursting" : ""}`}
-                  >
-                    <span>查进度 / 去提货</span>
-                    <CastoriceIcon name="arrow-right" size={18} />
-                  </button>
+                  <div className="zzz-action-row">
+                    <button
+                      ref={submitBtnRef}
+                      type="submit"
+                      disabled={submitting}
+                      className={`zzz-submit-btn ${bursting ? "is-bursting" : ""}`}
+                    >
+                      <span>查进度 / 去提货</span>
+                      <CastoriceIcon name="arrow-right" size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      className="zzz-paste-go-btn"
+                      onClick={() => void handleQuickPaste(true)}
+                    >
+                      <CastoriceIcon name="paste" size={16} />
+                      <span>粘贴并查询</span>
+                    </button>
+                  </div>
                 </div>
 
                 {error ? (
@@ -240,6 +291,38 @@ export function HomePage() {
                   </div>
                 ) : null}
               </form>
+
+              {recentCodes.length > 0 ? (
+                <div className="zzz-recent-box" aria-label="最近查询的兑换码">
+                  <div className="zzz-recent-head">
+                    <span className="zzz-recent-title">最近查询</span>
+                    <button
+                      type="button"
+                      className="zzz-recent-clear"
+                      onClick={handleClearRecentCodes}
+                    >
+                      清除
+                    </button>
+                  </div>
+                  <div className="zzz-recent-pills">
+                    {recentCodes.map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        className="zzz-recent-pill mono"
+                        disabled={submitting}
+                        onClick={() => {
+                          setRawInput(code);
+                          void submitLookup(code);
+                        }}
+                      >
+                        <span>{code}</span>
+                        <CastoriceIcon name="arrow-right" size={13} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               <p className="zzz-card-note">提货后收藏链接，随时查进度</p>
             </section>

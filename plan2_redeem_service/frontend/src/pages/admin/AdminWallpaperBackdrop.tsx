@@ -1,61 +1,76 @@
 import { useEffect, useRef, useState } from "react";
-
-const WALLPAPER_VIDEO_URL = "/media/%E7%91%95%E8%9D%B6.mp4";
-const WALLPAPER_POSTER_URL = "/media/preview.jpg";
+import {
+  WALLPAPER_POSTER_URL,
+  WALLPAPER_VIDEO_URL,
+  useWallpaperMotionState,
+} from "../../components/BuyerWallpaper";
 
 interface AdminWallpaperBackdropProps {
   variant?: "login" | "workspace";
 }
 
-function readReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 export function AdminWallpaperBackdrop({ variant = "workspace" }: AdminWallpaperBackdropProps) {
-  const [reducedMotion, setReducedMotion] = useState<boolean>(readReducedMotion);
+  const { dynamicEnabled } = useWallpaperMotionState();
+  const [videoReady, setVideoReady] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    if (!dynamicEnabled || videoFailed) {
+      setVideoReady(false);
       return;
     }
-    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const handleChange = () => {
-      setReducedMotion(mediaQuery.matches);
+    let cancelled = false;
+    const activate = () => {
+      if (!cancelled) setVideoReady(true);
     };
-    handleChange();
-    if (typeof mediaQuery.addEventListener === "function") {
-      mediaQuery.addEventListener("change", handleChange);
-      return () => mediaQuery.removeEventListener("change", handleChange);
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
     }
-    mediaQuery.addListener(handleChange);
-    return () => mediaQuery.removeListener(handleChange);
-  }, []);
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      const idleId = idleWindow.requestIdleCallback(activate, { timeout: 400 });
+      return () => {
+        cancelled = true;
+        idleWindow.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(activate, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [dynamicEnabled, videoFailed]);
 
   useEffect(() => {
-    if (reducedMotion || videoFailed) return;
     const videoEl = videoRef.current;
-    if (!videoEl) return;
+    if (!dynamicEnabled || !videoReady || videoFailed || !videoEl) return;
 
     videoEl.muted = true;
     videoEl.defaultMuted = true;
-    const playPromise = videoEl.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {
-        // Keep poster fallback gracefully visible if autoplay is restricted
-      });
-    }
-  }, [reducedMotion, videoFailed]);
+    const syncPlay = () => {
+      if (document.hidden) {
+        videoEl.pause();
+      } else {
+        const playPromise = videoEl.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(() => {});
+        }
+      }
+    };
+    syncPlay();
+    document.addEventListener("visibilitychange", syncPlay);
+    return () => {
+      document.removeEventListener("visibilitychange", syncPlay);
+    };
+  }, [dynamicEnabled, videoReady, videoFailed]);
 
-  const shouldRenderVideo = !reducedMotion && !videoFailed;
+  const shouldRenderVideo = dynamicEnabled && videoReady && !videoFailed;
 
   return (
     <div
       className={`admin-wallpaper admin-wallpaper--${variant}`}
+      data-wallpaper-mode={dynamicEnabled ? "dynamic" : "static"}
       aria-hidden="true"
     >
       <div className="admin-wallpaper-poster" />
@@ -69,7 +84,7 @@ export function AdminWallpaperBackdrop({ variant = "workspace" }: AdminWallpaper
           muted
           loop
           playsInline
-          preload="auto"
+          preload="none"
           tabIndex={-1}
           disablePictureInPicture
           disableRemotePlayback

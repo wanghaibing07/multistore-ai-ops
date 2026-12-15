@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ApiError, getAdminOverview } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import type { AdminOverviewResponse } from "../../types/api";
+import { ADMIN_WORKSPACE_NAME } from "../../utils/brand";
 import { isImeComposing } from "../../utils/ime";
 import "../../styles/admin-glass.css";
 import { AdminWallpaperBackdrop } from "./AdminWallpaperBackdrop";
@@ -67,7 +68,7 @@ export function AdminLoginPage({ onAuthenticated, embeddedBackdrop = false }: Ad
             </span>
             <div>
               <h1 className="card-title">商家后台登录</h1>
-              <p className="card-subtitle">输入管理口令进入 Ultra 20x 自助提货后台</p>
+              <p className="card-subtitle">输入管理口令进入{ADMIN_WORKSPACE_NAME}</p>
             </div>
           </div>
 

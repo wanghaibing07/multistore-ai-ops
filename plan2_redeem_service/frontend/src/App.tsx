@@ -1,11 +1,20 @@
-import { Suspense, lazy, type MouseEvent } from "react";
-import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { ButterflyBurstFX } from "./components/ButterflyBurstFX";
-import { BuyerWallpaper } from "./components/BuyerWallpaper";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { CastoriceIcon } from "./components/CastoriceIcon";
 import { HomePage } from "./pages/HomePage";
-import { RedeemPage } from "./pages/RedeemPage";
-import { runRedeemViewTransition } from "./utils/viewTransition";
+import { AGENT_WHITELABEL_NAME } from "./utils/brand";
+
+const ButterflyBurstFX = lazy(() =>
+  import("./components/ButterflyBurstFX").then((mod) => ({
+    default: mod.ButterflyBurstFX,
+  }))
+);
+
+const RedeemPage = lazy(() =>
+  import("./pages/RedeemPage").then((mod) => ({
+    default: mod.RedeemPage,
+  }))
+);
 
 const AdminPage = lazy(() =>
   import("./pages/admin/AdminPage").then((mod) => ({ default: mod.AdminPage }))
@@ -17,53 +26,69 @@ const AgentPortalPage = lazy(() =>
   }))
 );
 
-function AdminRouteFallback() {
+function DeferredButterflyBurst() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const activate = () => {
+      if (!cancelled) setMounted(true);
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      const id = idleWindow.requestIdleCallback(activate, { timeout: 1200 });
+      return () => {
+        cancelled = true;
+        idleWindow.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(activate, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  if (!mounted) return null;
   return (
-    <div className="admin-loading-shell" role="status" aria-live="polite">
-      <CastoriceIcon name="refresh" size={20} spin />
-      <span>正在加载管理后台...</span>
-    </div>
+    <Suspense fallback={null}>
+      <ButterflyBurstFX />
+    </Suspense>
   );
 }
 
-function AgentRouteFallback() {
+function PorcelainRouteFallback({ label }: { label: string }) {
   return (
-    <div className="admin-loading-shell" role="status" aria-live="polite">
-      <CastoriceIcon name="refresh" size={20} spin />
-      <span>正在加载代理分销工作台...</span>
+    <div className="admin-loading-shell porcelain-route-fallback" role="status" aria-live="polite">
+      <div className="porcelain-fallback-card">
+        <div className="porcelain-fallback-row">
+          <CastoriceIcon name="refresh" size={18} spin />
+          <span>{label}</span>
+        </div>
+        <div className="porcelain-skeleton-line porcelain-skeleton-line--wide" aria-hidden="true" />
+        <div className="porcelain-skeleton-line porcelain-skeleton-line--mid" aria-hidden="true" />
+      </div>
     </div>
   );
 }
 
 function NotFoundPage() {
-  const navigate = useNavigate();
-
-  const handleBackHome = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.shiftKey
-    ) {
-      return;
-    }
-    event.preventDefault();
-    runRedeemViewTransition(() => navigate("/"), "back");
-  };
+  useEffect(() => {
+    document.title = AGENT_WHITELABEL_NAME;
+  }, []);
 
   return (
     <div className="buyer-page">
-      <BuyerWallpaper variant="detail" />
       <div className="buyer-container">
         <header className="buyer-topbar">
-          <Link to="/" className="brand-lockup" onClick={handleBackHome}>
+          <div className="brand-lockup">
             <span className="brand-mark" aria-hidden="true">
-              <CastoriceIcon name="emblem" size={30} />
+              <CastoriceIcon name="shield" size={24} />
             </span>
-            <span>小猫 AI 自助提货</span>
-          </Link>
+            <span>{AGENT_WHITELABEL_NAME}</span>
+          </div>
         </header>
 
         <main className="card stack redeem-card-morph">
@@ -72,14 +97,8 @@ function NotFoundPage() {
             <h1 className="card-title">找不到这个页面</h1>
           </div>
           <p className="card-subtitle">
-            链接可能不完整或输错了，回首页重新输兑换码试试。
+            提货链接可能不完整或输入有误，请核对原始提货链接后重新打开，或联系购买渠道客服确认。
           </p>
-          <div className="row">
-            <Link to="/" className="btn btn-primary" onClick={handleBackHome}>
-              <CastoriceIcon name="arrow-left" size={16} />
-              <span>回首页输兑换码</span>
-            </Link>
-          </div>
         </main>
       </div>
     </div>
@@ -87,16 +106,29 @@ function NotFoundPage() {
 }
 
 export function App() {
+  const location = useLocation();
+  const showBrandBurst =
+    location.pathname === "/" ||
+    location.pathname === "/admin" ||
+    location.pathname.startsWith("/admin/");
+
   return (
     <div className="app-shell">
-      <ButterflyBurstFX />
+      {showBrandBurst ? <DeferredButterflyBurst /> : null}
       <Routes>
         <Route path="/" element={<HomePage />} />
-        <Route path="/r/:code" element={<RedeemPage />} />
+        <Route
+          path="/r/:code"
+          element={
+            <Suspense fallback={<PorcelainRouteFallback label="正在加载提货进度..." />}>
+              <RedeemPage />
+            </Suspense>
+          }
+        />
         <Route
           path="/admin"
           element={
-            <Suspense fallback={<AdminRouteFallback />}>
+            <Suspense fallback={<PorcelainRouteFallback label="正在加载管理后台..." />}>
               <AdminPage />
             </Suspense>
           }
@@ -104,7 +136,7 @@ export function App() {
         <Route
           path="/admin/*"
           element={
-            <Suspense fallback={<AdminRouteFallback />}>
+            <Suspense fallback={<PorcelainRouteFallback label="正在加载管理后台..." />}>
               <AdminPage />
             </Suspense>
           }
@@ -112,7 +144,7 @@ export function App() {
         <Route
           path="/agent"
           element={
-            <Suspense fallback={<AgentRouteFallback />}>
+            <Suspense fallback={<PorcelainRouteFallback label="正在加载代理分销工作台..." />}>
               <AgentPortalPage />
             </Suspense>
           }
@@ -120,7 +152,7 @@ export function App() {
         <Route
           path="/agent/*"
           element={
-            <Suspense fallback={<AgentRouteFallback />}>
+            <Suspense fallback={<PorcelainRouteFallback label="正在加载代理分销工作台..." />}>
               <AgentPortalPage />
             </Suspense>
           }

@@ -19,36 +19,36 @@
 | `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
 |---|---|---|---|---|---|---|---:|---:|---:|---|
 | `ultra_shared_slot` | `U20S` | Google Ultra x20 共享车位 | `slot` | `google_ultra_slot` | `slot_invite` | `6ac26aaeec73a42d6430a837` | — | `$13.47` | `$16.00` | `true` |
-| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `google_ultra_slot` | `slot_invite` | `6aa13981fcf511ee841365b2` | — | `$17.02` | `$20.00` | `true` |
+| `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `google_ultra_slot` | `slot_invite` | `6b20106bc3fc8a99a255b9e7` | — | `$17.02` | `$20.00` | `true` |
 | `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `slot` | `google_ultra_slot` | `slot_invite` | `6b1103e116018071fe89a263` | — | `$49.38` | `$55.00` | `false` |
-| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6b1698e604feb2c14e743f59` | — | `$68.24` | `$72.00` | `false` |
+| `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6b1698e604feb2c14e743f59` | `G80111131` | `$68.60` | `$74.00` | `false` |
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.75` | `$7.00` | `false` |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | `false` |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | `false` |
-| `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·1天掉包保） | `account` | `direct_account` | `email_pass` | `6af5b74797bebbcda854bbac` | — | `$87.39` | `$98.00` | `false` |
-| `gpt_pro_500` | `GP5H` | ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·1天掉包保） | `account` | `direct_account` | `email_pass` | `6af5b78c97bebbcda854db3f` | — | `$141.71` | `$158.00` | `false` |
+| `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保） | `account` | `direct_account` | `email_pass` | `6af5b74797bebbcda854bbac` | `G31635133` | `$87.39` | `$98.00` | `false` |
+| `gpt_pro_500` | `GP5H` | ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·24h套餐首登保） | `account` | `direct_account` | `email_pass` | `6af5b78c97bebbcda854db3f` | `G51169465` | `$141.71` | `$158.00` | `false` |
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | `false` |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | `false` |
-| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b05b9119363e03673ecb940` | `G77693778` | `$1.22` | `$1.60` | `false` |
+| `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b1711233c147a05e8ec67b3` | `G77693778` | `$1.22` | `$1.60` | `false` |
 | `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b17111e3c147a05e8ec655d` | `G90854840` | `$1.82` | `$2.50` | `false` |
-| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | `G14859982` | `$1.33` | `$1.80` | `false` |
+| `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `direct_account` | `email_pass` | `6b202306c3fc8a99a25ed103` | `G14859982` | `$1.33` | `$1.80` | `false` |
 | `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `account` | `direct_account` | `invite_link` | `6b1708b83c147a05e8ea2e75` | — | `$0.38` | `$0.70` | `false` |
-| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b170a063c147a05e8ea8096` | — | `$11.37` | `$13.50` | `false` |
-| `gpt_business_slot_renewable` | `GPTR` | ChatGPT Business 旗舰可续费席位（自己邮箱·可延月·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b1d8b03160111bfb6917e0c` | — | `$17.05` | `$20.00` | `false` |
+| `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b170a063c147a05e8ea8096` | `G53821208` | `$11.37` | `$13.50` | `false` |
+| `gpt_business_slot_renewable` | `GPTR` | ChatGPT Business 旗舰可续费席位（自己邮箱·可延月·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b1d8b03160111bfb6917e0c` | `G91799825` | `$17.05` | `$20.00` | `false` |
 | `adobe_cc_account_1m` | `ADBA` | Adobe Creative Cloud 全套成品号（1个月全保·100GB） | `account` | `direct_account` | `adobe_3field` | `6b02b72a50b74633a57b789c` | — | `$11.37` | `$12.50` | `false` |
 | `adobe_cc_slot_1m` | `ADBS` | Adobe Creative Cloud 全套席位（1个月全保·自己邮箱直充） | `slot` | `generic_slot` | `slot_invite` | `6b0908ffdd968f5f7c7f040d` | — | `$10.10` | `$12.00` | `false` |
 | `claude_api_10m` | `CL10` | Claude API 10M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b170a7c3c147a05e8ea96f8` | — | `$1.48` | `$1.90` | `false` |
 | `claude_api_50m` | `CL50` | Claude API 50M 额度（1个月全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b170ac03c147a05e8eaa86e` | — | `$3.22` | `$3.80` | `false` |
 | `claude_api_100m` | `CL1H` | Claude API 100M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6b170be03c147a05e8eaee37` | — | `$6.63` | `$8.00` | `false` |
 | `claude_api_200m` | `CL2H` | Claude API 200M 额度（1个月全保·VIP3秒发） | `account` | `direct_account` | `api_relay` | `6b170c0b3c147a05e8eaf8c9` | — | `$10.95` | `$12.00` | `false` |
-| `codex_api_10m` | `CX10` | Codex API 10M 开发者额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1704f03c147a05e8e93f7c` | — | `$1.71` | `$2.20` | `false` |
-| `codex_api_50m` | `CX50` | Codex API 50M 开发者额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17054e3c147a05e8e95a20` | — | `$3.22` | `$4.00` | `false` |
-| `codex_api_100m` | `CX1H` | Codex API 100M 高阶额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1705763c147a05e8e96639` | — | `$5.12` | `$6.20` | `false` |
-| `codex_api_200m` | `CX2H` | Codex API 200M 重度开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1705f63c147a05e8e98764` | — | `$9.66` | `$11.50` | `false` |
-| `codex_api_500m` | `CX5H` | Codex API 500M 旗舰开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17066e3c147a05e8e99f05` | — | `$16.25` | `$19.00` | `false` |
-| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6b170f473c147a05e8ebc886` | — | `$2.66` | `$2.90` | `false` |
-| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6b170f513c147a05e8ebcbda` | — | `$5.65` | `$6.30` | `false` |
-| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·永不过期） | `account` | `direct_account` | `voucher` | `6ab51740675d4138eb8764a5` | — | `$10.25` | `$12.20` | `false` |
+| `codex_api_10m` | `CX10` | Codex API 10M 开发者额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1704f03c147a05e8e93f7c` | `G92798949` | `$1.71` | `$2.20` | `false` |
+| `codex_api_50m` | `CX50` | Codex API 50M 开发者额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17054e3c147a05e8e95a20` | `G38521433` | `$3.22` | `$4.00` | `false` |
+| `codex_api_100m` | `CX1H` | Codex API 100M 高阶额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1705763c147a05e8e96639` | `G85115512` | `$5.12` | `$6.20` | `false` |
+| `codex_api_200m` | `CX2H` | Codex API 200M 重度开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b1705f63c147a05e8e98764` | `G21892203` | `$9.66` | `$11.50` | `false` |
+| `codex_api_500m` | `CX5H` | Codex API 500M 旗舰开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17066e3c147a05e8e99f05` | `G44342808` | `$16.25` | `$19.00` | `false` |
+| `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbe27160111bfb64cde78` | — | `$2.66` | `$2.90` | `false` |
+| `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbde0160111bfb64cc517` | — | `$5.65` | `$6.30` | `false` |
+| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbf7d160111bfb64d4a64` | — | `$10.25` | `$12.20` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
@@ -65,7 +65,7 @@
 - `unused`：未使用，等待买家提交核销
 - `validating`：枚举保留态（`backend/db.py` 已定义，当前运行期由 `claim_for_purchase()` 通过 CAS 从 `unused` 直接原子跃迁至 `purchasing`）
 - `purchasing`：正在调用 Canboso 下单（`Idempotency-Key` 已落库，防双花）
-- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h）、独享整组新机制直连进组排队中（前端显示「排队进组中」，3-7h，最晚 24h），或异步现配成品号（如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500`，其中 200/500 交付起 1 天质保仅保掉包、不保封号）等待配号交付
+- `waiting_fulfillment`：上游已受理（`paid` / `waiting_seller`），共享车位排队拉人中（3-7h，最晚 24h）、独享整组新机制直连进组排队中（前端显示「排队进组中」，3-7h，最晚 24h），或异步现配成品号（如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500`，其中 200/500 交付起 1 天质保仅保掉订阅、不保封号）等待配号交付
 - `delivered_pending_warranty`：（历史与过渡兼容态）独享整组旧机制下已发商店套餐邮箱且未携带/未提交保修邮箱，待买家建家庭组邀请并回填保修信息
 - `completed`：履约完成（共享车位上游状态变为 `completed`/`delivered`；独享整组新机制上游进组完成 `exclusive_fulfillment_completed`，或过渡期/旧单已完成保修登记含自动保修 `exclusive_auto_warranty_submitted`；成品号直发已返回非空交付凭据）
 - `needs_manual_review`：触发异常需商家人工介入（价格熔断、余额不足、上游断货/报错、成品号空交付 `UPSTREAM_EMPTY_DELIVERY`、24h 超时等；对买家隐藏内部敏感原因）。其中尚未生成上游单号的 `LOW_BALANCE` 预检失败单，在 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（默认开启，后台每 60 秒轮询 + 买家刷新触发）且余额、价格与库存校验通过后，会自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它无上游单号的预检失败单也可手动通过 `reset-unused` 退回 `unused`。
@@ -644,7 +644,7 @@
 - `200 OK`：`{ "trigger": "manual", "dry_check", "checked", "restocked", "total_pushed", "sync_sold", "errors", "items" }`。
 
 ## 7. 健康检查
-`GET /api/v1/health` -> `{ "status": "ok", "execution_mode": "dry_run" }`
+`GET /api/v1/health` -> `{ "status": "ok", "execution_mode": "dry_run", "poller_health": { "alive", "last_tick_at", "last_fast_tick_at", "last_error", "consecutive_errors" } }`
 
 ## 8. 老客续费与升级运营接口 (`/api/v1/admin/retention/*`，需管理员鉴权)
 
@@ -742,3 +742,72 @@
   - 严格前置条件：仅限 `dot_email` 通道、`status == "needs_manual_review"`、错误码属于 `DOT_PAYMENT_PROFILE_OPEN` 或 `DOT_INVITE_MISSING`、`confirmed == true`、未超 2 次上限且距上次重核满 600 秒。
   - 行为：原子更新为 `waiting_fulfillment`（`dot_stage="rechecking"`）并发送 `ACTION: RECHECK_ONLY` 邮件（绝不触发新下单）；若 SMTP 失败则原子回滚并不消耗重核次数。
   - 错误码：`400 RECHECK_CONFIRM_REQUIRED`、`404 CODE_NOT_FOUND`、`409 RECHECK_NOT_AVAILABLE`、`409 RECHECK_LIMIT_REACHED`、`429 RECHECK_COOLDOWN`（附 `retry_after_seconds`）、`503 SERVICE_TEMPORARILY_UNAVAILABLE`。
+
+## 10. 10x 架构升级接口（梯队直连、上游自检、批量操作与安全护栏）
+
+### 10.1 管理员登录校验与限流/安全响应头
+- `POST /api/v1/admin/login`
+  - 请求体：`{ "token": "<admin_token>" }`（或通过 `Authorization: Bearer <token>` 校验）。
+  - 内存滑动窗口限流（默认每分钟 15 次/IP；`/api/v1/public/codes/*` 默认每分钟 60 次/IP，超限返回 `429 RATE_LIMITED` + `Retry-After`）。
+  - 全站启用 `GZipMiddleware(minimum_size=500)` 及安全响应头（`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`）；`live` 模式下拒绝使用默认 `admin_token="change-me"` 启动。
+
+### 10.2 独享整组 Canboso 智能梯队直连与运行时配置
+- `GET /api/v1/admin/settings` / `PATCH /api/v1/admin/settings`（与 `/api/v1/admin/settings/exclusive` 等价，向后兼容）：
+  - 默认 `exclusive_admin_fulfillment_provider = "canboso"`（仅显式切为 `"dot_email"` 时走历史 Dot 邮件通道，历史 `dot_fulfillment_json` 完全兼容可读）。
+  - 新增 7 项梯队路由配置（写入 `runtime_settings`）：
+    - `exclusive_admin_tier_strategy`：`"vip_first"`（默认）| `"standard_only"` | `"standard_then_vip"` | `"vip_pro_first"`
+    - `exclusive_admin_standard_product_id`（默认 `6b1698e604feb2c14e743f59`）、`exclusive_admin_standard_max_cost_usd`（默认 `74.0`）
+    - `exclusive_admin_vip_product_id`（默认 `6b1b706772c369a98dd224b9`）、`exclusive_admin_vip_max_cost_usd`（默认 `85.0`）
+    - `exclusive_admin_vip_pro_product_id`（默认 `6b1d4081160111bfb675e511`）、`exclusive_admin_vip_pro_max_cost_usd`（默认 `102.0`）
+  - 下单时结合 `list_products()` 实时库存与单价上限择优直连（如 `vip_first` 在 VIP 缺货或超上限时自动无缝降级到 `standard`，严格禁止自动选 2 个月或超上限商品）；并在 `request_payload_json` 与 `audit_events` 记录 `selected_tier`、`selected_product_id`、`routing_reason`。
+- `POST /api/v1/admin/codes/{code}/retry`：
+  - 支持可选 JSON 请求体 `{ "force_provider": "canboso" | "dot_email", "tier_override": "vip" | "standard" | "vip_pro" }`（空请求体保持原行为 100% 兼容）；支持将卡死的旧 `dot_email` 单一键切换为 Canboso 梯队直连重下。
+
+### 10.3 上游目录健康巡检与一键换绑
+- `GET /api/v1/admin/upstream/catalog-health`（可选查询参数 `refresh=true` / `force_refresh=true`）
+  - 实时核对全部 31 个 SKU 的 `product_id`、`max_cost_usd` 与 Canboso 目录，返回：`{ "ok", "checked_at", "total_skus", "healthy_count", "out_of_stock_count", "over_cap_count", "missing_id_count", "error", "items": [{ "sku_key", "title", "configured_product_id", "max_cost_usd", "health", "live_price_usd", "live_available", "live_name", "candidates" }] }`。
+  - 对 `missing_id` / `out_of_stock` 的 SKU 基于确定性关键词、`productType` 与价格接近度推荐 Top 3 `candidates`。
+- `POST /api/v1/admin/upstream/rebind-sku`
+  - 请求体：`{ "sku_key": "...", "product_id": "...", "max_cost_usd": 1.80 }`（`max_cost_usd` 可选）。
+  - 校验后更新 SQLite `sku_settings` 并写入审计事件，返回 `{ "ok", "sku_key", "old_product_id", "new_product_id", "max_cost_usd" }`。
+
+### 10.4 总览聚合、优雅降级、批次列表、服务端筛选与批量操作
+- `GET /api/v1/admin/overview`：
+  - 纯只读聚合查询（移除 GET 写副作用；显式低余额恢复通过 `POST /api/v1/admin/upstream/refresh` 或后台调度执行）；
+  - 上游 Canboso 异常/超时时返回 `200 OK` + `canboso_degraded: true` + `canboso_error` + 本地统计数据，不整页 503；
+  - 增量高管字段：`sla_metrics`、`finance_summary`、`error_top`、`urgent_orders`、`poller_health`、`upstream_health_summary`。
+- `GET /api/v1/admin/batches`：返回历史制码批次列表。
+- `GET /api/v1/admin/codes`：新增 `quick_filter` 参数，支持 `overdue_24h`、`dot_timeout`、`buyer_action`、`stuck_purchasing`、`needs_review`、`exclusive_vip`。
+- `POST /api/v1/admin/codes/batch-action`：
+  - 请求体：`{ "codes": ["..."], "action": "retry" | "recheck" | "revoke" | "switch_to_canboso", "tier_override": "vip" | "standard" | "vip_pro" | null, "reason": "..." }`
+  - 批量执行并返回 `{ "ok", "action", "total", "succeeded", "failed", "results": [{ "code", "ok", "status", "error_code", "message", "error" }] }`（顶层 `ok` 为 `failed == 0`；失败项同时返回 `error_code`、`message` 与向后兼容字段 `error`）。
+  - `recheck` 仅对 `purchasing` / `waiting_fulfillment` 订单生效；`unused` / `completed` / `revoked` / `needs_manual_review` 直接记为失败 `error_code="RECHECK_NOT_APPLICABLE"`；若复查过程触发上游异常或落入错误状态则记为失败（`UPSTREAM_ERROR` 或实际 `last_error_code`）。
+
+## 11. 代理管理接口 (`/api/v1/admin/agents/*`，管理员鉴权)
+- `GET /api/v1/admin/agents/summary`：代理渠道总览指标与钱包余额汇总。
+- `GET /api/v1/admin/agents` / `POST /api/v1/admin/agents`：列出/新建代理账号并返回初始凭证。
+- `PATCH /api/v1/admin/agents/{agent_id}`：修改代理状态、等级、费率、签名要求、售后提示或内部备注。
+- `POST /api/v1/admin/agents/{agent_id}/reset-credentials`：重置代理后台密码或轮换 API 密钥。
+- `POST /api/v1/admin/agents/{agent_id}/wallet-adjust`：人工充值、扣款或调账（幂等 `reference_no`）。
+- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 31 SKU 默认代理价目与等级折扣。
+- `GET /api/v1/admin/agents/{agent_id}/prices` / `PUT /api/v1/admin/agents/{agent_id}/prices`：读取/设置单个代理的专属改价（受防倒挂成本护栏保护，上游价格缺失时 fail-closed 返回 `503 UPSTREAM_PRICE_UNAVAILABLE`）。
+- `GET /api/v1/admin/agents/orders` / `POST /api/v1/admin/agents/orders/{agent_order_id}/refund-unused`：查询代理订单并对未核销兑换码执行退回退款。
+- `GET /api/v1/admin/agents/ledger`：查询代理钱包资金流水。
+- `GET /api/v1/admin/agents/api-logs`：查询代理/合作方 API 审计日志。
+
+## 12. 代理工作台 (`/api/v1/agent/*`) 与开放合作方接口 (`/api/v1/partner/*`)
+- 代理工作台（`Authorization: Bearer <agent_jwt>`）：
+  - `POST /api/v1/agent/auth/login`：代理账号密码登录签发访问令牌。
+  - `GET /api/v1/agent/me` / `PATCH /api/v1/agent/me/settings`：查看当前代理档案、余额与配置，修改联系方式/回调/售后提示。
+  - `POST /api/v1/agent/me/rotate-api-keys`：轮换合作方 `X-Api-Key` / `api_secret`。
+  - `GET /api/v1/agent/catalog`：获取该代理可售 31 SKU 目录、实时库存与有效拿货价。
+  - `GET /api/v1/agent/orders` / `POST /api/v1/agent/orders`：查询/下单批量提取兑换码（幂等 `external_order_id`）。
+  - `POST /api/v1/agent/orders/{agent_order_id}/refund-unused`：退回未使用兑换码并按原价退款至代理钱包。
+  - `GET /api/v1/agent/ledger`：查看本人资金变动流水。
+  - `POST /api/v1/agent/sandbox/test-deliver`：联调沙箱发卡验证（不扣实款）。
+- 开放合作方 API（`X-Api-Key` + 可选 HMAC `X-Timestamp`/`X-Signature`）：
+  - `GET /api/v1/partner/balance`：查询合作方钱包余额。
+  - `GET /api/v1/partner/catalog`：查询合作方可售 SKU 目录与库存状态。
+  - `POST /api/v1/partner/orders` / `GET /api/v1/partner/orders/{order_no}`：创建/查询合作方发卡订单。
+  - `POST /api/v1/partner/orders/{order_no}/refund-unused`：对指定订单未核销卡密执行退卡退款。
+  - `POST /api/v1/partner/adapters/agiso-custom`：代理自建阿奇索自定义发卡适配入口。
