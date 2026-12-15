@@ -32,7 +32,11 @@ POLICY_BLOCK_PATTERN = re.compile(
 )
 DEFAULT_HOST = "plan2-prod"
 DEFAULT_REMOTE_DIR = "/opt/plan2_redeem_service"
-DEFAULT_EGO_BASE_DIR = Path(r"C:\Users\whaib\ego")
+DEFAULT_EGO_BASE_DIR = Path(
+    os.environ.get("PLAN2_EGO_BASE_DIR")
+    or os.environ.get("EGO_BASE_DIR")
+    or r"C:\Users\whaib\ego"
+)
 LOW_BALANCE_WARN_USD = 150.0
 LOW_BALANCE_URGENT_USD = 80.0
 EXCLUSIVE_ADMIN_SKU_KEYS = frozenset({"ultra_exclusive_admin"})
@@ -774,9 +778,10 @@ try:
                 entry["c16688_pending_by_gid"][gid] = int(row["cnt"])
 
     now_utc = datetime.now(timezone.utc)
-    one_hour_ago = (now_utc - timedelta(hours=1)).isoformat()
     shanghai_now = now_utc.astimezone(timezone(timedelta(hours=8)))
-    today_start_utc = shanghai_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+    one_hour_ago = (shanghai_now - timedelta(hours=1)).isoformat(timespec="seconds")
+    today_start_shanghai = shanghai_now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+    ago_24h_shanghai = (shanghai_now - timedelta(hours=24)).isoformat(timespec="seconds")
 
     recent_1h = dict(
         conn.execute(
@@ -784,7 +789,7 @@ try:
                  COALESCE(SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END), 0) AS completed_1h,
                  COALESCE(SUM(CASE WHEN status='waiting_fulfillment' THEN 1 ELSE 0 END), 0) AS waiting_1h,
                  ROUND(COALESCE(SUM(cost_usd), 0), 2) AS cost_usd_1h
-               FROM codes WHERE submitted_at >= ?''',
+               FROM codes WHERE submitted_at IS NOT NULL AND julianday(submitted_at) >= julianday(?)''',
             (one_hour_ago,),
         ).fetchone()
     )
@@ -794,8 +799,8 @@ try:
                  COUNT(*) AS submitted_today,
                  COALESCE(SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END), 0) AS completed_today,
                  ROUND(COALESCE(SUM(cost_usd), 0), 2) AS cost_usd_today
-               FROM codes WHERE submitted_at >= ?''',
-            (today_start_utc,),
+               FROM codes WHERE submitted_at IS NOT NULL AND julianday(submitted_at) >= julianday(?)''',
+            (today_start_shanghai,),
         ).fetchone()
     )
 
@@ -838,8 +843,8 @@ try:
         ],
         "agiso_24h_errors": int(
             conn.execute(
-                "SELECT COUNT(*) FROM agiso_deliveries WHERE updated_at >= ? AND COALESCE(last_error, '') != ''",
-                ((now_utc - timedelta(hours=24)).isoformat(),),
+                "SELECT COUNT(*) FROM agiso_deliveries WHERE updated_at IS NOT NULL AND julianday(updated_at) >= julianday(?) AND COALESCE(last_error, '') != ''",
+                (ago_24h_shanghai,),
             ).fetchone()[0]
         ),
     }

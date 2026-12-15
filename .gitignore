@@ -47,5 +47,6 @@ exports/
 /history/
 /work/
 .finesse/
+.codex-attachments/
 .DS_Store
 Thumbs.db

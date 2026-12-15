@@ -537,10 +537,25 @@ tar -xzf "$remote_archive" -C "$remote_dir"
 fix_app_permissions "$remote_dir"
 
 if ! restart_and_verify_health "$service_name" "$health_file"; then
-  echo "Deploy failed health verification. Run quick rollback:" >&2
-  echo "  .\\scripts\\plan2-cloud.ps1 -Action rollback" >&2
-  if [ -n "$CREATED_BACKUP_NAME" ]; then
-    echo "  (or target pre-deploy snapshot: .\\scripts\\plan2-cloud.ps1 -Action rollback -BackupName $CREATED_BACKUP_NAME)" >&2
+  echo "Deploy failed health verification." >&2
+  if [ -n "$CREATED_BACKUP_DIR" ] && [ -f "$CREATED_BACKUP_DIR/app-snapshot.tar.gz" ]; then
+    echo "Auto-rolling back application code and frontend/dist from pre-deploy snapshot: $CREATED_BACKUP_NAME ..." >&2
+    if ! tar -tzf "$CREATED_BACKUP_DIR/app-snapshot.tar.gz" >/dev/null; then
+      echo "ERROR: Pre-deploy snapshot archive is corrupted or unreadable: $CREATED_BACKUP_DIR/app-snapshot.tar.gz; aborting auto-rollback without wiping application files." >&2
+      exit 1
+    fi
+    cd "$remote_dir"
+    rm -rf backend tests frontend/dist
+    tar -xzf "$CREATED_BACKUP_DIR/app-snapshot.tar.gz" -C "$remote_dir"
+    fix_app_permissions "$remote_dir"
+    if restart_and_verify_health "$service_name" "$health_file"; then
+      echo "Auto-rollback succeeded: service restored to pre-deploy snapshot ($CREATED_BACKUP_NAME); database untouched." >&2
+    else
+      echo "ERROR: Auto-rollback also failed health verification! Inspect service logs immediately." >&2
+    fi
+  else
+    echo "No pre-deploy app-snapshot.tar.gz available for auto-rollback. Run manual rollback:" >&2
+    echo "  .\\scripts\\plan2-cloud.ps1 -Action rollback" >&2
   fi
   exit 1
 fi

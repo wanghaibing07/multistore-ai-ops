@@ -53,7 +53,7 @@ while IFS= read -r file; do
       report_error "禁止提交私钥或证书文件: $file"
       continue
       ;;
-    private/*|*/private/*|.local_data/*|*/.local_data/*|exports/*|*/exports/*|data/*|*/data/*|history/*|work/*)
+    private/*|*/private/*|.local_data/*|*/.local_data/*|.codex-attachments/*|*/.codex-attachments/*|exports/*|*/exports/*|data/*|*/data/*|history/*|work/*)
       report_error "禁止提交本地运行数据或草稿目录文件: $file"
       continue
       ;;
