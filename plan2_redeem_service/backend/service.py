@@ -9,7 +9,8 @@ import secrets
 import threading
 import time
 import uuid
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.message import EmailMessage
@@ -77,6 +78,8 @@ CHANNEL16688_OPENAPI_PAUSED_RE = re.compile(
     re.IGNORECASE,
 )
 CHANNEL16688_TRADE_NO_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
+CHANNEL16688_STOCK_MAX_WORKERS = 4
+CHANNEL16688_STOCK_REQUEST_TIMEOUT_SECONDS = 8.0
 CANBOSO_CANCELLED_STATUSES = {"cancelled", "canceled", "refunded"}
 EXCLUSIVE_ADMIN_TIERS = ("standard", "vip", "vip_pro")
 EXCLUSIVE_ADMIN_TIER_STRATEGIES = ("vip_first", "standard_only", "standard_then_vip", "vip_pro_first")
@@ -8727,12 +8730,20 @@ class Service:
             return 0, "upstream_capacity_full", meta
         return headroom, None, meta
 
-    def channel16688_restock_rules(self, enabled_only: bool = False) -> list[dict[str, Any]]:
+    def channel16688_restock_rules(
+        self,
+        enabled_only: bool = False,
+        *,
+        sku_map: Optional[dict[str, dict[str, Any]]] = None,
+    ) -> list[dict[str, Any]]:
         try:
             rules = parse_env_channel16688_restock_rules(self.settings.channel16688_restock_rules_json)
         except ValueError as exc:
             logger.warning("invalid PLAN2_CHANNEL16688_RESTOCK_RULES_JSON: %s", exc)
             return []
+        if not rules:
+            return []
+        resolved_sku_map = sku_map if sku_map is not None else self.ledger.get_all_skus()
         valid: list[dict[str, Any]] = []
         seen_resolved_goods: set[str] = set()
         for rule in rules:
@@ -8742,7 +8753,7 @@ class Service:
                 continue
             if enabled_only and not rule.get("enabled"):
                 continue
-            sku_row = self.ledger.get_sku(sku_key) or {}
+            sku_row = resolved_sku_map.get(sku_key) or {}
             resolved_goods = (rule.get("goods_no") or "").strip() or (sku_row.get("goods_no") or "").strip()
             if resolved_goods:
                 if resolved_goods in seen_resolved_goods:
@@ -8885,10 +8896,104 @@ class Service:
             "items": per_sku,
         }
 
+    def _channel16688_stock_timeout_context(self):
+        timeout_override = getattr(self.channel, "timeout_override", None)
+        if not callable(timeout_override):
+            return nullcontext()
+        raw_timeout = getattr(self.channel, "timeout", None)
+        try:
+            base_timeout = float(raw_timeout) if raw_timeout is not None else 0.0
+        except (TypeError, ValueError):
+            base_timeout = 0.0
+        effective = (
+            min(base_timeout, CHANNEL16688_STOCK_REQUEST_TIMEOUT_SECONDS)
+            if base_timeout > 0
+            else CHANNEL16688_STOCK_REQUEST_TIMEOUT_SECONDS
+        )
+        return timeout_override(effective)
+
+    def _fetch_channel16688_rule_stock(
+        self,
+        rule: dict[str, Any],
+    ) -> tuple[Optional[int], Optional[int], Optional[int], bool, Optional[str]]:
+        sku_key = rule["sku_key"]
+        goods_no = (rule.get("goods_no") or "").strip()
+        if not goods_no:
+            return None, None, None, False, "GOODS_NO_REQUIRED"
+        try:
+            with self._channel16688_stock_timeout_context():
+                stock = self.channel.stock_secret_list(goods_no, status=0, page_no=1, page_size=1)
+            current_qty = self._extract_16688_available_qty(stock)
+            locked_qty = self._parse_16688_int(stock.get("locked_quantity")) or 0
+            sold_qty = self._parse_16688_int(stock.get("sold_quantity")) or 0
+            if current_qty is None:
+                return current_qty, locked_qty, sold_qty, False, "INVALID_STOCK_RESPONSE"
+            return current_qty, locked_qty, sold_qty, True, None
+        except UpstreamTimeout:
+            logger.warning("channel16688 stock lookup timeout sku=%s goods_no=%s", sku_key, goods_no)
+            return None, None, None, False, "UPSTREAM_TIMEOUT"
+        except UpstreamError as exc:
+            logger.warning(
+                "channel16688 stock lookup failed sku=%s goods_no=%s status=%s detail=%s",
+                sku_key,
+                goods_no,
+                exc.status_code,
+                exc.message,
+            )
+            return None, None, None, False, exc.message or f"UPSTREAM_ERROR_{exc.status_code}"
+        except Exception as exc:
+            logger.warning(
+                "channel16688 stock lookup error sku=%s goods_no=%s error=%s",
+                sku_key,
+                goods_no,
+                type(exc).__name__,
+            )
+            return None, None, None, False, str(exc) or type(exc).__name__
+
+    def _get_channel16688_local_unused_counts(
+        self,
+        sku_keys: set[str],
+    ) -> tuple[dict[tuple[str, str], tuple[int, int, int]], dict[str, tuple[int, int, int]]]:
+        by_goods: dict[tuple[str, str], tuple[int, int, int]] = {}
+        by_sku: dict[str, tuple[int, int, int]] = {}
+        if not sku_keys:
+            return by_goods, by_sku
+        placeholders = ",".join("?" for _ in sku_keys)
+        params = tuple(sorted(sku_keys))
+        with closing(self.ledger.connect()) as c:
+            rows = c.execute(
+                f"""
+                SELECT sku_key,
+                       COALESCE(goods_no, '') AS goods_no,
+                       COUNT(*) AS unused_cnt,
+                       COALESCE(SUM(CASE WHEN {IN_STOCK_SQL} THEN 1 ELSE 0 END), 0) AS in_stock_cnt,
+                       COALESCE(SUM(CASE WHEN {DISPATCHED_UNUSED_SQL} THEN 1 ELSE 0 END), 0) AS dispatched_cnt
+                FROM codes
+                WHERE channel='16688' AND status='unused' AND sku_key IN ({placeholders})
+                GROUP BY sku_key, COALESCE(goods_no, '')
+                """,
+                params,
+            ).fetchall()
+        for row in rows:
+            sku_key = str(row["sku_key"])
+            goods_no = str(row["goods_no"])
+            unused_cnt = int(row["unused_cnt"] or 0)
+            in_stock_cnt = int(row["in_stock_cnt"] or 0)
+            dispatched_cnt = int(row["dispatched_cnt"] or 0)
+            by_goods[(sku_key, goods_no)] = (unused_cnt, in_stock_cnt, dispatched_cnt)
+            prev_unused, prev_in_stock, prev_dispatched = by_sku.get(sku_key, (0, 0, 0))
+            by_sku[sku_key] = (
+                prev_unused + unused_cnt,
+                prev_in_stock + in_stock_cnt,
+                prev_dispatched + dispatched_cnt,
+            )
+        return by_goods, by_sku
+
     def get_channel16688_stock(self, sku_keys: Optional[list[str]] = None) -> dict[str, Any]:
         if not self._channel16688_ready():
             raise UpstreamError(503, "16688 API credentials are not configured", rejected=True)
-        rules = self.channel16688_restock_rules(enabled_only=False)
+        sku_map = self.ledger.get_all_skus()
+        rules = self.channel16688_restock_rules(enabled_only=False, sku_map=sku_map)
         if sku_keys:
             wanted = {item.strip() for item in sku_keys if item and item.strip()}
             rules = [rule for rule in rules if rule["sku_key"] in wanted]
@@ -8898,53 +9003,36 @@ class Service:
                 "restock_interval_seconds": self.settings.channel16688_restock_interval_seconds,
                 "items": [],
             }
-        sku_map = self.ledger.get_all_skus()
         cached_catalog = self.get_cached_upstream_catalog(allow_stale=True)
+        lookup_results: dict[int, tuple[Optional[int], Optional[int], Optional[int], bool, Optional[str]]] = {}
+        lookup_indices = [idx for idx, rule in enumerate(rules) if (rule.get("goods_no") or "").strip()]
+        if len(lookup_indices) == 1:
+            idx = lookup_indices[0]
+            lookup_results[idx] = self._fetch_channel16688_rule_stock(rules[idx])
+        elif len(lookup_indices) > 1:
+            max_workers = min(CHANNEL16688_STOCK_MAX_WORKERS, len(lookup_indices))
+            with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ch16688-stock") as executor:
+                futures = {
+                    executor.submit(self._fetch_channel16688_rule_stock, rules[idx]): idx
+                    for idx in lookup_indices
+                }
+                for future in as_completed(futures):
+                    idx = futures[future]
+                    try:
+                        lookup_results[idx] = future.result()
+                    except Exception as exc:
+                        lookup_results[idx] = (None, None, None, False, str(exc) or type(exc).__name__)
+        local_counts_by_goods, local_counts_by_sku = self._get_channel16688_local_unused_counts(
+            {rule["sku_key"] for rule in rules}
+        )
         items: list[dict[str, Any]] = []
-        for rule in rules:
+        for idx, rule in enumerate(rules):
             sku_key = rule["sku_key"]
             goods_no = (rule.get("goods_no") or "").strip()
-            current_qty: Optional[int] = None
-            locked_qty: Optional[int] = None
-            sold_qty: Optional[int] = None
-            stock_found = False
-            item_error: Optional[str] = None
             if not goods_no:
-                item_error = "GOODS_NO_REQUIRED"
+                current_qty, locked_qty, sold_qty, stock_found, item_error = None, None, None, False, "GOODS_NO_REQUIRED"
             else:
-                try:
-                    stock = self.channel.stock_secret_list(goods_no, status=0, page_no=1, page_size=1)
-                    current_qty = self._extract_16688_available_qty(stock)
-                    locked_qty = self._parse_16688_int(stock.get("locked_quantity")) or 0
-                    sold_qty = self._parse_16688_int(stock.get("sold_quantity")) or 0
-                    if current_qty is None:
-                        item_error = "INVALID_STOCK_RESPONSE"
-                        stock_found = False
-                    else:
-                        stock_found = True
-                except UpstreamTimeout:
-                    logger.warning("channel16688 stock lookup timeout sku=%s goods_no=%s", sku_key, goods_no)
-                    item_error = "UPSTREAM_TIMEOUT"
-                    stock_found = False
-                except UpstreamError as exc:
-                    logger.warning(
-                        "channel16688 stock lookup failed sku=%s goods_no=%s status=%s detail=%s",
-                        sku_key,
-                        goods_no,
-                        exc.status_code,
-                        exc.message,
-                    )
-                    item_error = exc.message or f"UPSTREAM_ERROR_{exc.status_code}"
-                    stock_found = False
-                except Exception as exc:
-                    logger.warning(
-                        "channel16688 stock lookup error sku=%s goods_no=%s error=%s",
-                        sku_key,
-                        goods_no,
-                        type(exc).__name__,
-                    )
-                    item_error = str(exc) or type(exc).__name__
-                    stock_found = False
+                current_qty, locked_qty, sold_qty, stock_found, item_error = lookup_results[idx]
             upstream_info = self.get_cached_upstream_sku_info(
                 sku_key,
                 sku_map=sku_map,
@@ -8953,8 +9041,11 @@ class Service:
             planned_push = 0
             if stock_found and current_qty is not None and rule["enabled"] and current_qty <= rule["min_stock"]:
                 planned_push = min(max(0, rule["target_stock"] - current_qty), rule["max_push"])
-            goods_clause = " AND goods_no=?" if goods_no else ""
-            count_params: tuple[Any, ...] = (sku_key, goods_no) if goods_no else (sku_key,)
+            local_unused, local_in_stock, local_dispatched = (
+                local_counts_by_goods.get((sku_key, goods_no), (0, 0, 0))
+                if goods_no
+                else local_counts_by_sku.get(sku_key, (0, 0, 0))
+            )
             items.append(
                 {
                     "sku_key": sku_key,
@@ -8974,18 +9065,9 @@ class Service:
                     "upstream_available": upstream_info["upstream_available"],
                     "upstream_price_usd": upstream_info["upstream_price_usd"],
                     "max_cost_usd": upstream_info["max_cost_usd"],
-                    "local_unused_16688": self._count(
-                        f"sku_key=?{goods_clause} AND channel='16688' AND status='unused'",
-                        count_params,
-                    ),
-                    "local_in_stock_16688": self._count(
-                        f"sku_key=?{goods_clause} AND channel='16688' AND {IN_STOCK_SQL}",
-                        count_params,
-                    ),
-                    "local_dispatched_unused_16688": self._count(
-                        f"sku_key=?{goods_clause} AND channel='16688' AND {DISPATCHED_UNUSED_SQL}",
-                        count_params,
-                    ),
+                    "local_unused_16688": local_unused,
+                    "local_in_stock_16688": local_in_stock,
+                    "local_dispatched_unused_16688": local_dispatched,
                 }
             )
         return {

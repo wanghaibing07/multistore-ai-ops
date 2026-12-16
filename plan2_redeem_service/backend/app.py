@@ -536,12 +536,13 @@ def create_app(
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            try:
-                close_fn = getattr(service.imap_client, "close", None)
-                if callable(close_fn):
-                    close_fn()
-            except Exception:
-                pass
+            for client in (service.imap_client, service.channel):
+                try:
+                    close_fn = getattr(client, "close", None)
+                    if callable(close_fn):
+                        close_fn()
+                except Exception:
+                    pass
 
     app = FastAPI(title="Plan 2 Redeem Service", version="1.0.0", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=500)

@@ -553,26 +553,53 @@ def _clean_placeholder(value: Optional[str]) -> Optional[str]:
     return text
 
 
+def _clean_identifier(value: Optional[str]) -> Optional[str]:
+    text = _clean_placeholder(value)
+    if not text:
+        return None
+    unfolded = re.sub(r"[\r\n]+", "", text).strip()
+    return unfolded or None
+
+
+def _clean_status_value(value: Optional[str]) -> Optional[str]:
+    text = _clean_placeholder(value)
+    if not text:
+        return None
+    if "\r" in text or "\n" in text:
+        unfolded = re.sub(r"[\r\n]+", "", text).strip()
+        if unfolded and (unfolded.lower() == "test_ok" or normalize_dot_status(unfolded) is not None):
+            return unfolded
+        text = re.sub(r"[\r\n]+", " ", text).strip()
+    return text or None
+
+
+def _loads_json_dict(raw: str) -> Optional[dict[str, Any]]:
+    for strict in (True, False):
+        try:
+            loaded = json.loads(raw, strict=strict)
+        except ValueError:
+            continue
+        if isinstance(loaded, dict):
+            return loaded
+    return None
+
+
 def _parse_kv_or_json_block(block: str) -> Optional[dict[str, Any]]:
     content = block.strip()
     if not content:
         return None
     if content.startswith("{"):
-        try:
-            loaded = json.loads(content)
-            if isinstance(loaded, dict):
-                return loaded
-        except ValueError:
-            pass
+        loaded = _loads_json_dict(content)
+        if loaded is not None:
+            return loaded
     first_brace = content.find("{")
     last_brace = content.rfind("}")
     if first_brace != -1 and last_brace > first_brace:
-        try:
-            loaded = json.loads(content[first_brace : last_brace + 1])
-            if isinstance(loaded, dict):
+        candidate = content[first_brace : last_brace + 1]
+        if candidate != content:
+            loaded = _loads_json_dict(candidate)
+            if loaded is not None:
                 return loaded
-        except ValueError:
-            pass
     parsed: dict[str, Any] = {}
     for raw_line in content.splitlines():
         line = raw_line.strip()
@@ -588,23 +615,24 @@ def _parse_kv_or_json_block(block: str) -> Optional[dict[str, Any]]:
 def _normalize_payload_dict(data: dict[str, Any]) -> dict[str, Any]:
     lowered: dict[str, Any] = {}
     for key, value in data.items():
-        norm_key = re.sub(r"[\s-]+", "_", str(key).strip().lower()).strip("_")
+        unfolded_key = re.sub(r"[\r\n]+", "", str(key))
+        norm_key = re.sub(r"[\s-]+", "_", unfolded_key.strip().lower()).strip("_")
         if norm_key:
             lowered[norm_key] = value
-    code_raw = _clean_placeholder(
+    code_raw = _clean_identifier(
         lowered.get("code") or lowered.get("redeem_code") or lowered.get("voucher_code")
     )
-    order_raw = _clean_placeholder(
+    order_raw = _clean_identifier(
         lowered.get("upstream_order_code")
         or lowered.get("order_code")
         or lowered.get("order_id")
         or lowered.get("upstream_order_id")
     )
-    status_raw = _clean_placeholder(lowered.get("status") or lowered.get("state"))
+    status_raw = _clean_status_value(lowered.get("status") or lowered.get("state"))
     note_raw = _clean_placeholder(lowered.get("note") or lowered.get("summary") or lowered.get("message"))
     hint_raw = _clean_placeholder(lowered.get("buyer_hint") or lowered.get("buyer_action_hint"))
-    error_raw = _clean_placeholder(lowered.get("error_code"))
-    event_raw = _clean_placeholder(lowered.get("event_id"))
+    error_raw = _clean_identifier(lowered.get("error_code"))
+    event_raw = _clean_identifier(lowered.get("event_id"))
     return {
         "code": code_raw.upper() if code_raw else None,
         "status": status_raw.lower() if status_raw else None,

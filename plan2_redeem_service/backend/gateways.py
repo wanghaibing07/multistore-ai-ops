@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -18,6 +19,7 @@ from . import agiso as _agiso
 
 
 logger = logging.getLogger(__name__)
+_DEFAULT_HTTPX_POST = httpx.post
 TRANSIENT_HTTP_STATUSES = {500, 502, 503, 504}
 _KEY_PARAM_RE = re.compile(r"(key=)[^&\s\"']+", re.IGNORECASE)
 CANBOSO_RATE_LIMIT_WINDOW_SECONDS = 61.0
@@ -424,10 +426,46 @@ class Channel16688Client:
 
     def __init__(self, base_url: str, api_key: str, api_secret: str, timeout: float = 15):
         self.base_url, self.api_key, self.api_secret, self.timeout = base_url.rstrip("/"), api_key, api_secret, timeout
+        self._http_client: Optional[httpx.Client] = None
+        self._http_client_lock = threading.Lock()
+        self._timeout_local = threading.local()
 
     @property
     def is_ready(self) -> bool:
         return bool(self.base_url and self.api_key.strip() and self.api_secret.strip())
+
+    def _get_http_client(self) -> httpx.Client:
+        with self._http_client_lock:
+            if self._http_client is None or self._http_client.is_closed:
+                self._http_client = httpx.Client(
+                    limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+                )
+            return self._http_client
+
+    def close(self) -> None:
+        with self._http_client_lock:
+            client = self._http_client
+            self._http_client = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    @contextmanager
+    def timeout_override(self, timeout: Optional[float]):
+        prev = getattr(self._timeout_local, "timeout", None)
+        self._timeout_local.timeout = timeout
+        try:
+            yield
+        finally:
+            if prev is None:
+                try:
+                    delattr(self._timeout_local, "timeout")
+                except AttributeError:
+                    pass
+            else:
+                self._timeout_local.timeout = prev
 
     def _call(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
         nonce = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(24))
@@ -441,8 +479,13 @@ class Channel16688Client:
             url = self.base_url + "/" + normalized_path[len("openapi/"):]
         else:
             url = self.base_url + "/" + normalized_path
+        override_timeout = getattr(self._timeout_local, "timeout", None)
+        effective_timeout = self.timeout if override_timeout is None else override_timeout
         try:
-            r = httpx.post(url, json=params, timeout=self.timeout)
+            if httpx.post is not _DEFAULT_HTTPX_POST:
+                r = httpx.post(url, json=params, timeout=effective_timeout)
+            else:
+                r = self._get_http_client().post(url, json=params, timeout=effective_timeout)
         except httpx.TimeoutException as e:
             detail = _sanitize_error_text(str(e) or "16688 request timed out", self.api_secret, self.api_key)
             raise UpstreamTimeout(detail or "16688 request timed out") from e

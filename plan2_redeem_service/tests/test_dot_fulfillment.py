@@ -16,6 +16,7 @@ from backend.dot_fulfillment import (
     DotOrderStatusClient,
     DryRunImapMailClient,
     ImapMailClient,
+    _parse_kv_or_json_block,
     build_dot_dispatch_email,
     parse_dot_reply,
     sanitize_buyer_hint,
@@ -2648,3 +2649,100 @@ def test_unlimited_max_cost_usd_sku_patch_preflight_and_dot_email(tmp_path):
     assert "MAX_COST_USD: UNLIMITED" in sent_mail["body"]
     assert "且实时售价须 <= MAX_COST_USD" not in sent_mail["body"]
     assert "严禁自动升档" in sent_mail["body"]
+
+
+def test_parse_kv_or_json_block_handles_gmail_hard_wrapped_json():
+    wrapped_crlf = (
+        '{"code": "P2-GMAIL01", "status": "pm_sent", '
+        '"upstream_order_code": "ORDER-20261216-0001", '
+        '"cost_usd": 68.6, "pm_sent": true, '
+        '"event_id": "P2-GMAIL01-seq1-pm_sent", '
+        '"note": "已在4号平台成功下单，等待管理员发送家庭组邀请，\r\n如买家未收到邮件请核对垃圾箱。"}'
+    )
+    parsed = _parse_kv_or_json_block(wrapped_crlf)
+    assert parsed is not None
+    assert parsed["code"] == "P2-GMAIL01"
+    assert parsed["status"] == "pm_sent"
+    assert parsed["upstream_order_code"] == "ORDER-20261216-0001"
+    assert parsed["cost_usd"] == pytest.approx(68.6)
+    assert parsed["pm_sent"] is True
+    assert parsed["event_id"] == "P2-GMAIL01-seq1-pm_sent"
+    assert "已在4号平台成功下单" in parsed["note"]
+    assert "核对垃圾箱" in parsed["note"]
+
+    wrapped_with_surrounding_text = (
+        "回执如下：\n"
+        '{"code": "P2-GMAIL02", "status": "completed", "note": "已完成交付，\n买家已确认可用"}\n'
+        "以上"
+    )
+    parsed_embedded = _parse_kv_or_json_block(wrapped_with_surrounding_text)
+    assert parsed_embedded is not None
+    assert parsed_embedded["code"] == "P2-GMAIL02"
+    assert parsed_embedded["status"] == "completed"
+    assert "已完成交付" in parsed_embedded["note"]
+    assert "买家已确认可用" in parsed_embedded["note"]
+
+    normal_json = _parse_kv_or_json_block('{"code": "P2-NORM01", "status": "ordered", "note": "line1\\nline2"}')
+    assert normal_json == {"code": "P2-NORM01", "status": "ordered", "note": "line1\nline2"}
+
+    kv_block = _parse_kv_or_json_block(
+        "REDEEM_CODE: P2-KV01\nSTATUS: processing\nNOTE: detail {raw: brace}\n"
+    )
+    assert kv_block == {
+        "redeem_code": "P2-KV01",
+        "status": "processing",
+        "note": "detail {raw: brace}",
+    }
+
+
+def test_parse_dot_reply_handles_gmail_hard_wrapped_json_result_and_fence():
+    wrapped_block_body = (
+        "PLAN2_DOT_RESULT_BEGIN\r\n"
+        '{"code": "P2-GMAIL01", "status": "payment_profile_\r\nopen", '
+        '"upstream_order_code": "ORDER-20261216-\r\n9988", '
+        '"cost_usd": 68.6, "pm_sent": true, '
+        '"event_id": "P2-GMAIL01-seq1-\r\naction", '
+        '"note": "上游反馈买家账号仍有未关闭付款资料，\r\n已提醒处理后可自助发起复核。", '
+        '"buyer_hint": "请先关闭旧的 Google 付款资料，\r\n完成后点击页面复核按钮。"}\r\n'
+        "PLAN2_DOT_RESULT_END\r\n"
+    )
+    parsed = parse_dot_reply(
+        from_header="Dot Bot <dot-bot@example.com>",
+        subject="Re: [PLAN2-DOT][P2-GMAIL01] 独享整车管理员自动派单 #1",
+        body=wrapped_block_body,
+        allowed_senders={"dot-bot@example.com"},
+    )
+    assert parsed.ignored is False
+    assert parsed.parse_mode == "structured_block"
+    assert parsed.code == "P2-GMAIL01"
+    assert parsed.status == "payment_profile_open"
+    assert parsed.upstream_order_code == "ORDER-20261216-9988"
+    assert parsed.cost_usd == pytest.approx(68.6)
+    assert parsed.pm_sent is True
+    assert parsed.event_id == "P2-GMAIL01-seq1-action"
+    assert parsed.note == "上游反馈买家账号仍有未关闭付款资料， 已提醒处理后可自助发起复核。"
+    assert parsed.buyer_hint == "请先关闭旧的 Google 付款资料， 完成后点击页面复核按钮。"
+
+    wrapped_fence_body = (
+        "处理完成，回执如下：\n"
+        "```json\n"
+        '{"code": "P2-GMAIL03", "status": "pm_sent", '
+        '"upstream_order_code": "ORDER-20261216-7766", '
+        '"cost_usd": 74.0, "pm_sent": true, '
+        '"note": "Order placed on platform and\nDM sent to upstream admin."}\n'
+        "```\n"
+    )
+    parsed_fence = parse_dot_reply(
+        from_header="dot-bot@example.com",
+        subject="Re: [PLAN2-DOT][P2-GMAIL03] 独享整车管理员自动派单 #1",
+        body=wrapped_fence_body,
+        allowed_senders={"dot-bot@example.com"},
+    )
+    assert parsed_fence.ignored is False
+    assert parsed_fence.parse_mode == "json_fence"
+    assert parsed_fence.code == "P2-GMAIL03"
+    assert parsed_fence.status == "pm_sent"
+    assert parsed_fence.upstream_order_code == "ORDER-20261216-7766"
+    assert parsed_fence.cost_usd == pytest.approx(74.0)
+    assert parsed_fence.pm_sent is True
+    assert parsed_fence.note == "Order placed on platform and DM sent to upstream admin."

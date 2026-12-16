@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,9 +17,14 @@ from backend.gateways import (
     DryRun16688,
     DryRunCanboso,
     UpstreamError,
+    UpstreamTimeout,
     parse_env_channel16688_restock_rules,
 )
-from backend.service import Mailer
+from backend.service import (
+    CHANNEL16688_STOCK_MAX_WORKERS,
+    CHANNEL16688_STOCK_REQUEST_TIMEOUT_SECONDS,
+    Mailer,
+)
 
 
 ADMIN = {"Authorization": "Bearer test-admin"}
@@ -519,3 +528,191 @@ def test_channel16688_multi_goods_per_sku_restock_sync_and_redeem(tmp_path: Path
         assert redeem_res.json()["status"] == "waiting_fulfillment"
         assert chan.verify_calls == [(sold_code, "G10000003")]
         assert canboso.charge_count == 1
+
+
+def test_channel16688_stock_concurrent_lookup_preserves_order_and_isolates_errors(tmp_path: Path):
+    class ConcurrentTracking16688(DryRun16688):
+        def __init__(self):
+            super().__init__()
+            self.timeout = 25.0
+            self._lock = threading.Lock()
+            self._local = threading.local()
+            self.in_flight = 0
+            self.max_in_flight = 0
+            self.seen_goods: list[str] = []
+            self.seen_timeouts: list[float | None] = []
+            self.closed = False
+
+        @contextmanager
+        def timeout_override(self, timeout: float | None):
+            prev = getattr(self._local, "timeout", None)
+            self._local.timeout = timeout
+            try:
+                yield
+            finally:
+                self._local.timeout = prev
+
+        def close(self) -> None:
+            self.closed = True
+
+        def stock_secret_list(self, goods_no, *, status=None, keywords="", page_no=1, page_size=20):
+            with self._lock:
+                self.seen_goods.append(goods_no)
+                self.seen_timeouts.append(getattr(self._local, "timeout", None))
+                self.in_flight += 1
+                self.max_in_flight = max(self.max_in_flight, self.in_flight)
+            try:
+                time.sleep(0.06)
+                if goods_no == "G_TIMEOUT":
+                    raise UpstreamTimeout("16688 stock timed out")
+                if goods_no == "G_ERROR":
+                    raise UpstreamError(502, "商品不存在", rejected=True)
+                return {
+                    "goods_no": goods_no,
+                    "available_quantity": 7,
+                    "locked_quantity": 1,
+                    "sold_quantity": 3,
+                    "list": [],
+                }
+            finally:
+                with self._lock:
+                    self.in_flight -= 1
+
+    rules = [
+        {"sku_key": "ultra_shared_slot", "goods_no": "G_OK_1", "min_stock": 2, "target_stock": 10, "enabled": True},
+        {"sku_key": "ultra_exclusive_admin", "goods_no": "G_TIMEOUT", "min_stock": 2, "target_stock": 10, "enabled": True},
+        {"sku_key": "gpt_plus_ggpay", "goods_no": "G_ERROR", "min_stock": 2, "target_stock": 10, "enabled": True},
+        {"sku_key": "codex_api_10m", "goods_no": "G_DISABLED", "min_stock": 2, "target_stock": 10, "enabled": False},
+        {"sku_key": "claude_api_10m", "goods_no": "G_OK_2", "min_stock": 10, "target_stock": 20, "enabled": True},
+        {"sku_key": "ultra_shared_slot_random", "min_stock": 2, "target_stock": 5, "enabled": True},
+    ]
+    chan = ConcurrentTracking16688()
+    app, _, _, _, _ = _make_app(tmp_path, rules=rules, enabled=True, channel=chan)
+    with TestClient(app) as c:
+        # Ensure ultra_shared_slot_random has no DB goods_no so the last rule exercises empty goods_no skip & aggregate count
+        with app.state.ledger.transaction(immediate=True) as conn:
+            conn.execute("UPDATE sku_settings SET goods_no='' WHERE sku_key='ultra_shared_slot_random'")
+
+        # Seed local 16688 unused codes: 2 in-stock + 1 dispatched for G_OK_1, and 1 in-stock + 1 dispatched for empty-goods SKU
+        for idx in range(3):
+            r = c.post(
+                "/api/v1/admin/codes/issue",
+                headers=ADMIN,
+                json={"sku_key": "ultra_shared_slot", "channel": "16688", "goods_no": "G_OK_1"},
+            )
+            assert r.status_code == 201
+            if idx == 0:
+                with app.state.ledger.transaction(immediate=True) as conn:
+                    conn.execute("UPDATE codes SET external_order_id='T-DISP-1' WHERE code=?", (r.json()["code"],))
+        for idx, gno in enumerate(("G_LEGACY_A", "")):
+            r = c.post(
+                "/api/v1/admin/codes/issue",
+                headers=ADMIN,
+                json={"sku_key": "ultra_shared_slot_random", "channel": "16688", "goods_no": gno},
+            )
+            assert r.status_code == 201
+            if idx == 0:
+                with app.state.ledger.transaction(immediate=True) as conn:
+                    conn.execute("UPDATE codes SET external_order_id='T-DISP-2' WHERE code=?", (r.json()["code"],))
+
+        resp = c.get("/api/v1/admin/channel16688/stock", headers=ADMIN)
+        assert resp.status_code == 200, resp.text
+        items = resp.json()["items"]
+
+        assert [(item["sku_key"], item["goods_no"]) for item in items] == [
+            ("ultra_shared_slot", "G_OK_1"),
+            ("ultra_exclusive_admin", "G_TIMEOUT"),
+            ("gpt_plus_ggpay", "G_ERROR"),
+            ("codex_api_10m", "G_DISABLED"),
+            ("claude_api_10m", "G_OK_2"),
+            ("ultra_shared_slot_random", ""),
+        ]
+        assert 2 <= chan.max_in_flight <= CHANNEL16688_STOCK_MAX_WORKERS
+        assert set(chan.seen_goods) == {"G_OK_1", "G_TIMEOUT", "G_ERROR", "G_DISABLED", "G_OK_2"}
+        assert all(t == pytest.approx(CHANNEL16688_STOCK_REQUEST_TIMEOUT_SECONDS) for t in chan.seen_timeouts)
+
+        assert items[0]["stock_found"] is True
+        assert items[0]["current_qty"] == 7
+        assert items[0]["local_unused_16688"] == 3
+        assert items[0]["local_in_stock_16688"] == 2
+        assert items[0]["local_dispatched_unused_16688"] == 1
+
+        assert items[1]["stock_found"] is False
+        assert items[1]["error"] == "UPSTREAM_TIMEOUT"
+
+        assert items[2]["stock_found"] is False
+        assert items[2]["error"] == "商品不存在"
+
+        # Disabled rule is still queried for live stock but never plans restock push
+        assert items[3]["enabled"] is False
+        assert items[3]["stock_found"] is True
+        assert items[3]["current_qty"] == 7
+        assert items[3]["planned_push"] == 0
+
+        assert items[4]["stock_found"] is True
+        assert items[4]["needs_restock"] is True
+        assert items[4]["planned_push"] == 13
+
+        # Empty goods_no rule skips upstream call and aggregates local counts across the SKU
+        assert items[5]["stock_found"] is False
+        assert items[5]["error"] == "GOODS_NO_REQUIRED"
+        assert items[5]["local_unused_16688"] == 2
+        assert items[5]["local_in_stock_16688"] == 1
+        assert items[5]["local_dispatched_unused_16688"] == 1
+
+    assert chan.closed is True
+
+
+def test_channel16688_client_reuses_http_client_and_respects_timeout_override(monkeypatch):
+    created_clients: list[object] = []
+    post_timeouts: list[float] = []
+
+    class FakeResp:
+        status_code = 200
+        headers: dict[str, str] = {}
+
+        def json(self):
+            return {"code": 1, "data": {"available_quantity": 5}}
+
+    class FakeHttpxClient:
+        def __init__(self, **kwargs):
+            self.init_kwargs = kwargs
+            self.is_closed = False
+            self.post_calls = 0
+            created_clients.append(self)
+
+        def post(self, url, *, json=None, timeout=None):
+            self.post_calls += 1
+            post_timeouts.append(timeout)
+            return FakeResp()
+
+        def close(self):
+            self.is_closed = True
+
+    monkeypatch.setattr(httpx, "Client", FakeHttpxClient)
+    client = Channel16688Client("https://16688.example", "app-id", "secret", timeout=25.0)
+
+    assert client.stock_secret_list("G1", status=0, page_no=1, page_size=1) == {"available_quantity": 5}
+    with client.timeout_override(8.0):
+        assert client.stock_secret_list("G2", status=0, page_no=1, page_size=1) == {"available_quantity": 5}
+    assert client.stock_secret_list("G3", status=0, page_no=1, page_size=1) == {"available_quantity": 5}
+
+    assert len(created_clients) == 1
+    assert created_clients[0].post_calls == 3
+    assert post_timeouts == [25.0, 8.0, 25.0]
+    assert client.timeout == 25.0
+
+    client.close()
+    assert created_clients[0].is_closed is True
+
+    # Monkeypatching httpx.post still intercepts _call and sees timeout_override
+    fallback_timeouts: list[float] = []
+
+    def fake_post(url, *, json=None, timeout=None):
+        fallback_timeouts.append(timeout)
+        return FakeResp()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    with client.timeout_override(6.5):
+        assert client.stock_secret_list("G4", status=0, page_no=1, page_size=1) == {"available_quantity": 5}
+    assert fallback_timeouts == [6.5]
