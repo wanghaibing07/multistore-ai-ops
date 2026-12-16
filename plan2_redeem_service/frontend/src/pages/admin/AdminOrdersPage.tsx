@@ -36,7 +36,11 @@ import {
   isDirectAccountSku,
   isExclusiveUltraSku,
 } from "../../utils/format";
-import { formatOrderErrorMessage, getDotStageLabel } from "../../utils/adminFormat";
+import {
+  formatOrderErrorMessage,
+  getDotStageLabel,
+  getExclusiveTierMeta,
+} from "../../utils/adminFormat";
 import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 import { isImeComposing } from "../../utils/ime";
 import { OrderDisplayStatusBadge } from "./AdminStatusBadge";
@@ -226,6 +230,35 @@ function renderSkuTag(skuKey: AdminCodeSummary["sku_key"]) {
     <span className={`sku-tag ${isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"}`}>
       {getSkuShortLabel(skuKey)}
     </span>
+  );
+}
+
+function renderExclusiveTierBadges(item: AdminCodeSummary) {
+  if (!isExclusiveUltraSku(item.sku_key)) return null;
+  const lockedMeta = getExclusiveTierMeta(item.exclusive_tier);
+  const selectedMeta = getExclusiveTierMeta(item.selected_tier);
+  if (!lockedMeta && !selectedMeta) return null;
+  const showSelected =
+    selectedMeta !== null && (!lockedMeta || selectedMeta.tier !== lockedMeta.tier);
+  return (
+    <>
+      {lockedMeta && (
+        <span
+          className={`tier-mini-badge tier-mini-badge--${lockedMeta.tone}`}
+          title={`发码锁定档位：${lockedMeta.label}`}
+        >
+          锁·{lockedMeta.shortLabel}
+        </span>
+      )}
+      {showSelected && selectedMeta && (
+        <span
+          className={`tier-mini-badge tier-mini-badge--${selectedMeta.tone}`}
+          title={`实际路由档位：${selectedMeta.label}`}
+        >
+          走·{selectedMeta.shortLabel}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -1000,7 +1033,10 @@ export function AdminOrdersPage({
                     </td>
                     <td>
                       <div className="stack-sm" style={{ gap: 4, alignItems: "flex-start" }}>
-                        {renderSkuTag(item.sku_key)}
+                        <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
+                          {renderSkuTag(item.sku_key)}
+                          {renderExclusiveTierBadges(item)}
+                        </div>
                         <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
                           {getChannelLabel(item.channel)}
                           {item.goods_no ? ` · ${item.goods_no}` : ""}
@@ -1137,8 +1173,9 @@ export function AdminOrdersPage({
                 </div>
 
                 <div className="row-between" style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-                  <span className="row" style={{ gap: 6 }}>
+                  <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                     {renderSkuTag(item.sku_key)}
+                    {renderExclusiveTierBadges(item)}
                     <span>{getChannelLabel(item.channel)}</span>
                   </span>
                   <span className="mono">

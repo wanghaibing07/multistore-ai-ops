@@ -191,6 +191,17 @@ export interface AdminCanbosoStatus {
   };
 }
 
+export interface AdminExclusiveTierStatus {
+  tier: ExclusiveTierOverride;
+  product_id: string;
+  product_name: string;
+  current_price_usd: number | null;
+  max_cost_usd: number;
+  available: number | null;
+  is_available: boolean;
+  price_exceeded: boolean;
+}
+
 export interface AdminSkuStatus {
   sku_key: SkuKey;
   title: string;
@@ -204,6 +215,9 @@ export interface AdminSkuStatus {
   available: number | null;
   is_available: boolean;
   price_exceeded: boolean;
+  exclusive_tier_strategy?: string | null;
+  exclusive_fulfillment_provider?: string | null;
+  exclusive_tiers?: AdminExclusiveTierStatus[] | null;
   unused_codes_taobao: number;
   unused_codes_16688: number;
   unused_codes_ldxp?: number;
@@ -372,6 +386,8 @@ export interface AdminCodeSummary {
   fulfillment_provider?: string | null;
   dot_stage?: string | null;
   dot_timeout_alerted_at?: string | null;
+  exclusive_tier?: ExclusiveTierOverride | null;
+  selected_tier?: ExclusiveTierOverride | null;
   last_error_code: string | null;
   last_error_message: string | null;
   is_overdue_24h: boolean;
@@ -440,6 +456,7 @@ export interface AdminDotFulfillment {
 }
 
 export interface AdminCodeDetail extends AdminCodeSummary {
+  can_override_tier_before_purchase?: boolean;
   redeem_url: string;
   batch_id: string | null;
   buyer_email: string | null;
@@ -462,6 +479,7 @@ export interface AdminIssueCodeRequest {
   channel: Channel;
   external_order_id: string;
   remark?: string;
+  exclusive_tier?: ExclusiveTierOverride | null;
 }
 
 export interface AdminIssueCodeResponse {
@@ -478,6 +496,7 @@ export interface AdminBatchCodeRequest {
   goods_no?: string;
   batch_label?: string;
   skip_channel_push?: boolean;
+  exclusive_tier?: ExclusiveTierOverride | null;
 }
 
 export interface AdminBatchCodeResponse {
@@ -491,6 +510,7 @@ export interface AdminBatchCodeResponse {
   export_lines_16688_multiline?: string;
   import_confirmed?: boolean;
   channel_push_skipped?: boolean;
+  exclusive_tier?: ExclusiveTierOverride | null;
 }
 
 export interface AdminBatchSummary {
@@ -500,6 +520,7 @@ export interface AdminBatchSummary {
   channel: Channel;
   goods_no?: string | null;
   batch_label?: string | null;
+  exclusive_tier?: ExclusiveTierOverride | null;
   count?: number;
   total_count?: number;
   unused_count: number;

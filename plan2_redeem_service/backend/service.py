@@ -1003,16 +1003,80 @@ class Service:
         self._clear_tg_bot_delivery_state(upstream_order_code)
         return delivery, None, attempt_count
 
-    def issue(self, sku_key: str, channel: str, external_order_id: str = "", remark: str = "", batch_id: Optional[str] = None, goods_no: Optional[str] = None) -> dict[str, Any]:
+    @staticmethod
+    def _normalize_exclusive_tier(sku_key: str, exclusive_tier: Optional[str]) -> Optional[str]:
+        if exclusive_tier is None:
+            return None
+        clean = str(exclusive_tier).strip().lower()
+        if not clean:
+            return None
+        if clean not in EXCLUSIVE_ADMIN_TIERS:
+            raise ValueError("INVALID_EXCLUSIVE_TIER")
+        if not is_exclusive_admin_sku(sku_key):
+            raise ValueError("EXCLUSIVE_TIER_NOT_SUPPORTED")
+        return clean
+
+    @staticmethod
+    def _row_exclusive_tier(row: Optional[dict[str, Any]]) -> Optional[str]:
+        if not isinstance(row, dict):
+            return None
+        raw = row.get("exclusive_tier")
+        if raw is None:
+            return None
+        clean = str(raw).strip().lower()
+        return clean if clean in EXCLUSIVE_ADMIN_TIERS else None
+
+    @staticmethod
+    def _row_selected_tier(row: Optional[dict[str, Any]]) -> Optional[str]:
+        if not isinstance(row, dict):
+            return None
+        raw_payload = row.get("request_payload_json")
+        if not raw_payload:
+            return None
+        try:
+            payload = json.loads(raw_payload)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        raw_tier = payload.get("selected_tier")
+        if raw_tier is None:
+            return None
+        clean = str(raw_tier).strip().lower()
+        return clean if clean in EXCLUSIVE_ADMIN_TIERS else None
+
+    def issue(
+        self,
+        sku_key: str,
+        channel: str,
+        external_order_id: str = "",
+        remark: str = "",
+        batch_id: Optional[str] = None,
+        goods_no: Optional[str] = None,
+        exclusive_tier: Optional[str] = None,
+    ) -> dict[str, Any]:
         sku = self.ledger.get_sku(sku_key)
         if not sku:
             raise ValueError("UNKNOWN_SKU")
+        resolved_tier = self._normalize_exclusive_tier(sku_key, exclusive_tier)
         code = self._new_code(sku_key)
         t = now_iso()
         trimmed_goods = (goods_no or "").strip() or None
         sku_goods = (sku.get("goods_no") or "").strip() or None
         resolved_goods = trimmed_goods or (sku_goods if channel == "16688" else None)
-        self.ledger.insert_code({"code": code, "sku_key": sku_key, "channel": channel, "batch_id": batch_id, "goods_no": resolved_goods, "external_order_id": external_order_id, "remark": remark, "status": "unused", "created_at": t, "updated_at": t})
+        self.ledger.insert_code({
+            "code": code,
+            "sku_key": sku_key,
+            "channel": channel,
+            "batch_id": batch_id,
+            "goods_no": resolved_goods,
+            "exclusive_tier": resolved_tier,
+            "external_order_id": external_order_id,
+            "remark": remark,
+            "status": "unused",
+            "created_at": t,
+            "updated_at": t,
+        })
         return self._code_row(code)
 
     def _generate_unique_codes(self, sku_key: str, count: int) -> list[str]:
@@ -1050,16 +1114,17 @@ class Service:
         codes: list[str],
         remark: str = "",
         audit_reason: str = "issued",
+        exclusive_tier: Optional[str] = None,
     ) -> None:
         timestamp = now_iso()
         with self.ledger.transaction(immediate=True) as conn:
             conn.executemany(
                 """INSERT INTO codes(
-                    code, sku_key, channel, batch_id, goods_no,
+                    code, sku_key, channel, batch_id, goods_no, exclusive_tier,
                     external_order_id, remark, status, created_at, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                 [
-                    (code, sku_key, channel, batch_id, goods_no, "", remark, "unused", timestamp, timestamp)
+                    (code, sku_key, channel, batch_id, goods_no, exclusive_tier, "", remark, "unused", timestamp, timestamp)
                     for code in codes
                 ],
             )
@@ -1068,8 +1133,8 @@ class Service:
                 [(code, None, "unused", audit_reason, timestamp) for code in codes],
             )
             conn.execute(
-                "INSERT INTO batches(batch_id,sku_key,channel,goods_no,batch_label,count,created_at) VALUES(?,?,?,?,?,?,?)",
-                (batch_id, sku_key, channel, goods_no, label, len(codes), timestamp),
+                "INSERT INTO batches(batch_id,sku_key,channel,goods_no,exclusive_tier,batch_label,count,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (batch_id, sku_key, channel, goods_no, exclusive_tier, label, len(codes), timestamp),
             )
 
     def batch(
@@ -1081,12 +1146,14 @@ class Service:
         label: str,
         *,
         skip_channel_push: bool = False,
+        exclusive_tier: Optional[str] = None,
     ) -> dict[str, Any]:
         if count < 1 or count > 500:
             raise ValueError("COUNT_OUT_OF_RANGE")
         sku = self.ledger.get_sku(sku_key)
         if not sku:
             raise ValueError("UNKNOWN_SKU")
+        resolved_tier = self._normalize_exclusive_tier(sku_key, exclusive_tier)
         batch_id = "B" + datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(2).upper()
         trimmed_goods = (goods_no or "").strip() or None
         sku_goods = (sku.get("goods_no") or "").strip() or None
@@ -1101,12 +1168,14 @@ class Service:
                         batch_id, sku_key, channel, resolved_goods, label, codes,
                         remark=f"16688 浏览器导入待确认(batch={batch_id})",
                         audit_reason="issued_16688_import_uncertain",
+                        exclusive_tier=resolved_tier,
                     )
                 else:
                     self._persist_batch(
                         batch_id, sku_key, channel, resolved_goods, label, codes,
                         remark=f"16688 导入待核对库存(batch={batch_id})",
                         audit_reason="issued_16688_import_uncertain",
+                        exclusive_tier=resolved_tier,
                     )
                     content = "\n\n".join(
                         f"提货链接：{build_redeem_url(self.settings.public_base_url, code)}\n兑换码：{code}"
@@ -1134,7 +1203,10 @@ class Service:
                         raise
                     self._mark_channel16688_batch_import(batch_id, "")
             else:
-                self._persist_batch(batch_id, sku_key, channel, resolved_goods, label, codes)
+                self._persist_batch(
+                    batch_id, sku_key, channel, resolved_goods, label, codes,
+                    exclusive_tier=resolved_tier,
+                )
         # Live 16688 batches pushed via OpenAPI are delivered exclusively by the platform;
         # explicit browser-import batches return multiline export lines and stay unconfirmed until verified.
         export_codes = [] if (channel == "16688" and self.settings.execution_mode == "live" and not skip_channel_push) else codes
@@ -1147,8 +1219,10 @@ class Service:
             "sku_key": sku_key,
             "channel": channel,
             "goods_no": resolved_goods,
+            "exclusive_tier": resolved_tier,
             "count": count,
             "import_confirmed": not (channel == "16688" and skip_channel_push),
+            "channel_push_skipped": bool(channel == "16688" and skip_channel_push),
             "codes": export_codes,
             "export_lines_code_only": "\n".join(export_codes),
             "export_lines_with_url": "\n".join(
@@ -1313,7 +1387,11 @@ class Service:
         routing_meta: Optional[dict[str, Any]] = None
         try:
             if is_exclusive:
-                preflight_ok, reason, cost, live_item, routing_meta = self._exclusive_admin_preflight(sku)
+                bound_tier = self._row_exclusive_tier(row)
+                preflight_ok, reason, cost, live_item, routing_meta = self._exclusive_admin_preflight(
+                    sku,
+                    tier_override=bound_tier,
+                )
                 effective_sku = {
                     **sku,
                     "product_id": routing_meta["selected_product_id"],
@@ -1473,6 +1551,7 @@ class Service:
         *,
         override: bool = False,
         tier_override: Optional[str] = None,
+        explicit_tier_override: bool = False,
         overrides: Optional[dict[str, str]] = None,
     ) -> tuple[bool, str, float, Optional[dict[str, Any]], dict[str, Any]]:
         effective_overrides = overrides if overrides is not None else self._runtime_settings()
@@ -1490,13 +1569,14 @@ class Service:
             if isinstance(prod, dict) and str(prod.get("productId") or "").strip()
         }
 
+        fallback_tier = tier_override if tier_override in tier_configs else "standard"
         skipped: list[str] = []
         balance: Optional[float] = None
         saw_oos = False
         saw_price_limit = False
         saw_low_balance = False
         last_over_cap_price = 0.0
-        last_over_cap_cap = tier_configs["standard"]["max_cost_usd"]
+        last_over_cap_cap = tier_configs[fallback_tier]["max_cost_usd"]
         last_low_balance_price = 0.0
 
         for tier in tier_order:
@@ -1507,7 +1587,7 @@ class Service:
             if not item:
                 skipped.append(f"{tier}:missing")
                 continue
-            if not (override and tier_override) and self._is_disallowed_exclusive_item(item):
+            if not (override and explicit_tier_override) and self._is_disallowed_exclusive_item(item):
                 skipped.append(f"{tier}:disallowed_duration")
                 saw_price_limit = True
                 last_over_cap_price = float((item.get("price") or {}).get("amount", 0) or 0)
@@ -1557,10 +1637,13 @@ class Service:
             fail_reason, fail_cost = "PRICE_LIMIT_EXCEEDED", last_over_cap_price
         else:
             fail_reason, fail_cost = "UPSTREAM_ERROR", 0.0
-        routing_reason = f"strategy:{strategy}:exhausted({','.join(skipped)})"
+        if tier_override:
+            routing_reason = f"tier_override:{tier_override}:exhausted({','.join(skipped)})"
+        else:
+            routing_reason = f"strategy:{strategy}:exhausted({','.join(skipped)})"
         return False, fail_reason, fail_cost, None, {
             "selected_tier": None,
-            "selected_product_id": tier_configs["standard"]["product_id"],
+            "selected_product_id": tier_configs[fallback_tier]["product_id"],
             "selected_max_cost_usd": last_over_cap_cap,
             "routing_reason": routing_reason,
             "strategy": strategy,
@@ -3150,6 +3233,20 @@ class Service:
                 self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
         return self.public_row(self.ledger.get_code(code))
 
+    def _is_pre_purchase_retry(self, row: dict[str, Any]) -> bool:
+        return (
+            not row.get("upstream_order_code")
+            and row.get("last_error_code") in {
+                "LOW_BALANCE",
+                "UPSTREAM_OUT_OF_STOCK",
+                "PRICE_LIMIT_EXCEEDED",
+                "UPSTREAM_ERROR",
+                "CHANNEL16688_UNAVAILABLE",
+                "CHANNEL16688_ORDER_UNVERIFIED",
+            }
+            and not self.ledger.has_purchase_attempt(row["code"])
+        )
+
     def replay(
         self, code: str, override: bool = False, note: str = "", merchant_verified_order_no: str = "",
         merchant_verified_recipient_email: str = "",
@@ -3205,21 +3302,7 @@ class Service:
         else:
             if row.get("upstream_order_code") or not row.get("idempotency_key") or not row.get("request_payload_json"):
                 return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
-        pre_purchase_only = (
-            (not row.get("upstream_order_code"))
-            and (not self.ledger.has_purchase_attempt(code))
-            and (
-                row.get("last_error_code")
-                in {
-                    "LOW_BALANCE",
-                    "UPSTREAM_OUT_OF_STOCK",
-                    "PRICE_LIMIT_EXCEEDED",
-                    "UPSTREAM_ERROR",
-                    "CHANNEL16688_UNAVAILABLE",
-                    "CHANNEL16688_ORDER_UNVERIFIED",
-                }
-            )
-        )
+        pre_purchase_only = self._is_pre_purchase_retry(row)
         if tier_override_norm is not None and not force_new_order and not pre_purchase_only:
             return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
         manual_trade_no = merchant_verified_order_no.strip()
@@ -3263,11 +3346,32 @@ class Service:
         routing_meta: Optional[dict[str, Any]] = None
         try:
             if is_exclusive:
+                bound_tier = self._row_exclusive_tier(row)
+                tier_settings = self._runtime_settings()
+                if not force_new_order and not pre_purchase_only:
+                    effective_tier_override = self._row_selected_tier(row) or bound_tier
+                    if not effective_tier_override:
+                        effective_tier_override = next((
+                            tier for tier, config in self._exclusive_tier_config(sku, tier_settings).items()
+                            if config["product_id"] == orig_payload.get("product_id")
+                        ), None)
+                        if not effective_tier_override:
+                            return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
+                else:
+                    effective_tier_override = tier_override_norm or bound_tier
                 ok, reason, cost, live_item, routing_meta = self._exclusive_admin_preflight(
                     sku,
                     override=override,
-                    tier_override=tier_override_norm,
+                    tier_override=effective_tier_override,
+                    explicit_tier_override=bool(tier_override_norm),
+                    overrides=tier_settings,
                 )
+                if (
+                    not force_new_order
+                    and not pre_purchase_only
+                    and orig_payload.get("product_id") != routing_meta["selected_product_id"]
+                ):
+                    return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
                 effective_sku = {
                     **sku,
                     "product_id": routing_meta["selected_product_id"],
@@ -4618,14 +4722,24 @@ class Service:
         }
         with self._low_balance_recovery_lock:
             candidates = self.ledger.list_auto_recoverable_low_balance_codes()
+            runtime_overrides = self._runtime_settings()
             remaining_balance = Decimal(str(resolved_balance))
             for row in candidates:
                 sku = self.ledger.get_sku(row["sku_key"])
                 if not sku:
                     skipped_count += 1
                     continue
-                item = products_by_id.get(sku["product_id"])
-                if not item:
+                target_product_id = sku["product_id"]
+                target_max_cost_usd = sku["max_cost_usd"]
+                if is_exclusive_admin_sku(row["sku_key"]):
+                    bound_tier = self._row_exclusive_tier(row)
+                    if bound_tier:
+                        tier_cfg = self._exclusive_tier_config(sku, runtime_overrides).get(bound_tier)
+                        if tier_cfg:
+                            target_product_id = tier_cfg["product_id"]
+                            target_max_cost_usd = tier_cfg["max_cost_usd"]
+                item = products_by_id.get(target_product_id)
+                if not item or (is_exclusive_admin_sku(row["sku_key"]) and self._is_disallowed_exclusive_item(item)):
                     skipped_count += 1
                     continue
                 available = (item.get("availability") or {}).get("available")
@@ -4637,7 +4751,7 @@ class Service:
                 except (TypeError, ValueError):
                     skipped_count += 1
                     continue
-                if not math.isfinite(price) or price <= 0 or self._is_price_limit_exceeded(price, sku["max_cost_usd"]):
+                if not math.isfinite(price) or price <= 0 or self._is_price_limit_exceeded(price, target_max_cost_usd):
                     skipped_count += 1
                     continue
                 price_decimal = Decimal(str(price))
@@ -5709,6 +5823,8 @@ class Service:
             "channel": row["channel"],
             "batch_id": row.get("batch_id"),
             "goods_no": row.get("goods_no"),
+            "exclusive_tier": self._row_exclusive_tier(row),
+            "selected_tier": self._row_selected_tier(row),
             "external_order_id": row.get("external_order_id"),
             "remark": row.get("remark") or "",
             "status": row["status"],
@@ -5742,6 +5858,13 @@ class Service:
 
     def admin_detail(self, row: dict[str, Any]) -> dict[str, Any]:
         result = self.admin_summary(row)
+        result["can_override_tier_before_purchase"] = bool(
+            is_exclusive_admin_sku(row["sku_key"])
+            and row["status"] == "needs_manual_review"
+            and row.get("idempotency_key")
+            and row.get("request_payload_json")
+            and self._is_pre_purchase_retry(row)
+        )
         if result["can_reorder"] and self.ledger.is_disputed_16688_code(row["code"], row.get("last_error_code")):
             result["can_reorder"] = False
         warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else None
@@ -6312,8 +6435,11 @@ class Service:
         if key == "exclusive_vip":
             return (
                 "sku_key='ultra_exclusive_admin' "
-                "AND request_payload_json IS NOT NULL AND json_valid(request_payload_json)=1 "
-                "AND json_extract(request_payload_json, '$.selected_tier') IN ('vip', 'vip_pro')",
+                "AND ("
+                "exclusive_tier IN ('vip', 'vip_pro') "
+                "OR (request_payload_json IS NOT NULL AND json_valid(request_payload_json)=1 "
+                "AND json_extract(request_payload_json, '$.selected_tier') IN ('vip', 'vip_pro'))"
+                ")",
                 (),
                 None,
             )
@@ -6674,6 +6800,7 @@ class Service:
             for prod in (catalog.get("products") or [])
             if isinstance(prod, dict) and str(prod.get("productId") or "").strip()
         }
+        runtime_overrides = self._runtime_settings()
         skus: list[dict[str, Any]] = []
         for key, default_meta in SKUS.items():
             s = sku_rows.get(key) or {**default_meta, "sku_key": key}
@@ -6685,7 +6812,7 @@ class Service:
             c16 = ch.get("16688", (0, 0, 0))
             ld = ch.get("ldxp", (0, 0, 0))
             ag = ch.get("agent", (0, 0, 0))
-            skus.append({
+            sku_entry: dict[str, Any] = {
                 "sku_key": key,
                 "title": s["title"],
                 "product_type": s["product_type"],
@@ -6708,7 +6835,55 @@ class Service:
                 "dispatched_unused_codes_ldxp": ld[2],
                 "in_stock_codes_agent": ag[1],
                 "dispatched_unused_codes_agent": ag[2],
-            })
+            }
+            if is_exclusive_admin_sku(key):
+                tier_configs = self._exclusive_tier_config(s, runtime_overrides)
+                exclusive_tiers: list[dict[str, Any]] = []
+                for tier_name in EXCLUSIVE_ADMIN_TIERS:
+                    tcfg = tier_configs[tier_name]
+                    tier_pid = str(tcfg.get("product_id") or "").strip()
+                    tier_cap = float(tcfg["max_cost_usd"])
+                    tier_item = products_by_id.get(tier_pid)
+                    tier_name_live = (
+                        str(tier_item.get("name") or tier_item.get("title") or "").strip()
+                        if isinstance(tier_item, dict)
+                        else ""
+                    )
+                    tier_price: Optional[float] = None
+                    if isinstance(tier_item, dict):
+                        raw_amount = (tier_item.get("price") or {}).get("amount")
+                        if raw_amount is not None:
+                            try:
+                                parsed_amount = float(raw_amount)
+                                if parsed_amount > 0:
+                                    tier_price = parsed_amount
+                            except (TypeError, ValueError):
+                                tier_price = None
+                    tier_available: Optional[int] = None
+                    if isinstance(tier_item, dict):
+                        raw_avail = (tier_item.get("availability") or {}).get("available")
+                        if raw_avail is not None:
+                            try:
+                                tier_available = int(raw_avail)
+                            except (TypeError, ValueError):
+                                tier_available = None
+                    exclusive_tiers.append({
+                        "tier": tier_name,
+                        "product_id": tier_pid,
+                        "product_name": tier_name_live,
+                        "current_price_usd": tier_price,
+                        "max_cost_usd": tier_cap,
+                        "available": tier_available,
+                        "is_available": bool(tier_item) and tier_available != 0,
+                        "price_exceeded": bool(
+                            tier_price is not None
+                            and self._is_price_limit_exceeded(tier_price, tier_cap)
+                        ),
+                    })
+                sku_entry["exclusive_tier_strategy"] = self._exclusive_tier_strategy(runtime_overrides)
+                sku_entry["exclusive_fulfillment_provider"] = self._exclusive_fulfillment_provider(runtime_overrides)
+                sku_entry["exclusive_tiers"] = exclusive_tiers
+            skus.append(sku_entry)
 
         counts = {
             "unused": int(agg["unused"] or 0),

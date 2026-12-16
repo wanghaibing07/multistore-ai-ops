@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -13,10 +13,12 @@ import { useToast } from "../../components/ToastProvider";
 import type {
   AdminBatchCodeResponse,
   AdminBatchSummary,
+  AdminExclusiveTierStatus,
   AdminIssueCodeResponse,
   AdminOverviewResponse,
   AdminSkuStatus,
   Channel,
+  ExclusiveTierOverride,
   SkuKey,
 } from "../../types/api";
 import {
@@ -30,6 +32,11 @@ import {
   groupBySkuCategory,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import {
+  getExclusiveTierMeta,
+  getExclusiveTierStrategyLabel,
+  getPrimaryExclusiveTierForStrategy,
+} from "../../utils/adminFormat";
 import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 import { isKnownSkuKey } from "../../utils/skuProfiles";
 
@@ -44,8 +51,158 @@ interface AdminIssuePageProps {
 type BatchExportFormat = "with_url" | "code_only" | "multiline_16688";
 
 const VALID_CHANNELS = new Set<Channel>(["taobao", "16688", "ldxp", "agent"]);
+const EXCLUSIVE_TIER_ORDER: ExclusiveTierOverride[] = ["standard", "vip", "vip_pro"];
+const VALID_EXCLUSIVE_TIERS = new Set<ExclusiveTierOverride>(EXCLUSIVE_TIER_ORDER);
 const BATCH_QTY_PRESETS = [5, 10, 20, 50] as const;
 const HIGH_TICKET_CONTROL_SKUS = new Set<SkuKey>(["gpt_pro_100", "gpt_pro_200", "gpt_pro_500"]);
+
+function formatCapUsd(maxCostUsd: number | null | undefined): string {
+  if (maxCostUsd === null || maxCostUsd === undefined) return "-";
+  if (maxCostUsd <= 0) return "不限";
+  return formatUsd(maxCostUsd);
+}
+
+function getIssueStock(available: number | null, listed: boolean) {
+  if (available === 0) return { label: "缺货", tone: "danger" } as const;
+  if (available === null) {
+    return listed
+      ? ({ label: "充足", tone: "success" } as const)
+      : ({ label: "未查到", tone: "neutral" } as const);
+  }
+  return { label: `${available} 件`, tone: available <= 5 ? "warning" : "success" } as const;
+}
+
+function getOrderedExclusiveTiers(
+  skuStatus: AdminSkuStatus | undefined
+): AdminExclusiveTierStatus[] {
+  const raw = skuStatus?.exclusive_tiers;
+  if (!raw || raw.length === 0) return [];
+  const byTier = new Map<ExclusiveTierOverride, AdminExclusiveTierStatus>();
+  for (const item of raw) {
+    byTier.set(item.tier, item);
+  }
+  const ordered: AdminExclusiveTierStatus[] = [];
+  for (const tier of EXCLUSIVE_TIER_ORDER) {
+    const found = byTier.get(tier);
+    if (found) ordered.push(found);
+  }
+  return ordered;
+}
+
+function ExclusiveTierSelector({
+  skuStatus,
+  value,
+  onChange,
+  name,
+}: {
+  skuStatus: AdminSkuStatus | undefined;
+  value: ExclusiveTierOverride | "";
+  onChange: (nextTier: ExclusiveTierOverride | "") => void;
+  name: string;
+}) {
+  const labelId = useId();
+  const orderedTiers = getOrderedExclusiveTiers(skuStatus);
+  const tierMap = new Map<ExclusiveTierOverride, AdminExclusiveTierStatus>(
+    orderedTiers.map((item) => [item.tier, item])
+  );
+  const primaryTier = getPrimaryExclusiveTierForStrategy(skuStatus?.exclusive_tier_strategy);
+  const primaryMeta = getExclusiveTierMeta(primaryTier);
+  const selectedMeta = getExclusiveTierMeta(value);
+  const strategyLabel = getExclusiveTierStrategyLabel(skuStatus?.exclusive_tier_strategy);
+
+  return (
+    <div className="field-group exclusive-tier-panel">
+      <div className="field-label">
+        <span id={labelId}>独享整组 · 加急档位</span>
+        <span className="field-hint">
+          {selectedMeta ? `发码锁定：${selectedMeta.label}` : "默认跟随全局策略"}
+        </span>
+      </div>
+
+      <div className="exclusive-tier-grid" role="radiogroup" aria-labelledby={labelId}>
+        <label className={`exclusive-tier-option${value === "" ? " is-selected" : ""}`}>
+          <input
+            type="radio"
+            className="sr-only"
+            name={name}
+            value=""
+            checked={value === ""}
+            onChange={() => onChange("")}
+          />
+          <div className="exclusive-tier-option-head">
+            <span className="exclusive-tier-option-title">跟随全局策略</span>
+            {primaryMeta && (
+              <span className={`tier-mini-badge tier-mini-badge--${primaryMeta.tone}`}>
+                首选 {primaryMeta.shortLabel}
+              </span>
+            )}
+          </div>
+          <div className="exclusive-tier-option-meta">当前全局：{strategyLabel}</div>
+        </label>
+
+        {EXCLUSIVE_TIER_ORDER.map((tierKey) => {
+          const meta = getExclusiveTierMeta(tierKey);
+          if (!meta) return null;
+          const tierStatus = tierMap.get(tierKey);
+          const isSelected = value === tierKey;
+          const stock = getIssueStock(tierStatus?.available ?? null, !!tierStatus?.is_available);
+          const isConfirmedOos = tierStatus?.available === 0;
+          const isOverCap = Boolean(tierStatus?.price_exceeded);
+
+          return (
+            <label
+              key={tierKey}
+              className={`exclusive-tier-option${isSelected ? " is-selected" : ""}${
+                isOverCap ? " is-warn" : ""
+              }${isConfirmedOos ? " is-oos" : ""}`}
+            >
+              <input
+                type="radio"
+                className="sr-only"
+                name={name}
+                value={tierKey}
+                checked={isSelected}
+                onChange={() => onChange(tierKey)}
+              />
+              <div className="exclusive-tier-option-head">
+                <span className="exclusive-tier-option-title">{meta.label}</span>
+                <span className="exclusive-tier-option-badges">
+                  {isOverCap && (
+                    <span className="tier-mini-badge tier-mini-badge--warning">超熔断</span>
+                  )}
+                  <span className={`tier-mini-badge tier-mini-badge--${stock.tone}`}>
+                    {stock.label}
+                  </span>
+                </span>
+              </div>
+              <div className="exclusive-tier-option-meta tabular">
+                {tierStatus ? (
+                  <>
+                    进价 <strong>{formatUsd(tierStatus.current_price_usd)}</strong> · 上限{" "}
+                    {formatCapUsd(tierStatus.max_cost_usd)}
+                  </>
+                ) : (
+                  "暂未同步实时价格与库存"
+                )}
+              </div>
+            </label>
+          );
+        })}
+      </div>
+
+      {selectedMeta && (
+        <small className="field-hint">
+          仅锁定档位，按提货时的进价采购。缺货或超出上限时转人工处理，不自动换档。
+        </small>
+      )}
+      {skuStatus?.exclusive_fulfillment_provider === "dot_email" && (
+        <div className="exclusive-tier-dot-note" role="note">
+          当前全局履约通道为 Dot 邮箱，发码锁定档位将在切回 Canboso 或人工改走 Canboso 时生效。
+        </div>
+      )}
+    </div>
+  );
+}
 
 function getSkuIssueHint(skuKey: SkuKey): string {
   return getAdminSkuMeta(skuKey).adminIssueHint;
@@ -87,20 +244,66 @@ function SkuIntelStrip({
   skuKey,
   skuStatus,
   requestedQty,
+  exclusiveTier,
 }: {
   skuKey: SkuKey;
   skuStatus: AdminSkuStatus | undefined;
   requestedQty?: number;
+  exclusiveTier?: ExclusiveTierOverride | "";
 }) {
-  const upstreamAvailable = skuStatus?.available ?? null;
+  const orderedTiers = isExclusiveUltraSku(skuKey) ? getOrderedExclusiveTiers(skuStatus) : [];
+  const effectiveTierKey: ExclusiveTierOverride | null =
+    orderedTiers.length > 0
+      ? exclusiveTier || getPrimaryExclusiveTierForStrategy(skuStatus?.exclusive_tier_strategy)
+      : null;
+  const effectiveTierStatus = effectiveTierKey
+    ? orderedTiers.find((item) => item.tier === effectiveTierKey) ?? orderedTiers[0]
+    : undefined;
+  const effectiveTierMeta = effectiveTierStatus
+    ? getExclusiveTierMeta(effectiveTierStatus.tier)
+    : null;
+
+  const upstreamAvailable = effectiveTierStatus
+    ? effectiveTierStatus.available
+    : (skuStatus?.available ?? null);
+  const currentPriceUsd = effectiveTierStatus
+    ? effectiveTierStatus.current_price_usd
+    : skuStatus?.current_price_usd;
+  const maxCostUsd = effectiveTierStatus
+    ? effectiveTierStatus.max_cost_usd
+    : skuStatus?.max_cost_usd;
+  const isPriceExceeded = effectiveTierStatus
+    ? effectiveTierStatus.price_exceeded
+    : Boolean(skuStatus?.price_exceeded);
+  const stock = getIssueStock(
+    upstreamAvailable,
+    effectiveTierStatus?.is_available ?? (skuStatus?.current_price_usd != null)
+  );
+  const strategyHasFallback =
+    !skuStatus?.exclusive_tier_strategy ||
+    !skuStatus.exclusive_tier_strategy.endsWith("_only");
   const localInStock = getLocalInStockCount(skuStatus);
   const warnings: string[] = [];
 
   if (HIGH_TICKET_CONTROL_SKUS.has(skuKey)) {
     warnings.push(`高客单人工控库规格（${skuKey}）：请先核对上游货源与资金余额，谨慎批量出码防超卖。`);
   }
-  if (upstreamAvailable !== null && upstreamAvailable === 0) {
-    warnings.push("上游实时库存为 0，买家提货时可能暂时无法自动履约。");
+  if (upstreamAvailable === 0) {
+    if (effectiveTierMeta) {
+      warnings.push(
+        `当前${exclusiveTier ? "锁定" : "首选"}档位（${effectiveTierMeta.label}）上游实时库存为 0，买家提货时可能暂时无法自动履约${
+          !exclusiveTier && strategyHasFallback ? "（将按全局策略尝试回退）" : ""
+        }。`
+      );
+    } else {
+      warnings.push("上游实时库存为 0，买家提货时可能暂时无法自动履约。");
+    }
+  } else if (effectiveTierMeta && !effectiveTierStatus?.is_available) {
+    warnings.push(
+      `当前${exclusiveTier ? "锁定" : "首选"}档位（${effectiveTierMeta.label}）暂未从上游目录查到实时报价/库存，可刷新后再核对${
+        !exclusiveTier && strategyHasFallback ? "（提货时将按全局策略尝试回退）" : ""
+      }。`
+    );
   } else if (
     requestedQty !== undefined &&
     requestedQty > 0 &&
@@ -108,43 +311,38 @@ function SkuIntelStrip({
     requestedQty > upstreamAvailable
   ) {
     warnings.push(
-      `本次批量数量（${requestedQty}）大于上游实时余量（${upstreamAvailable}），请注意控制上货节奏防超卖！`
+      effectiveTierMeta
+        ? `本次批量数量（${requestedQty}）大于 ${effectiveTierMeta.label} 上游实时余量（${upstreamAvailable}），请注意控制上货节奏防超卖！`
+        : `本次批量数量（${requestedQty}）大于上游实时余量（${upstreamAvailable}），请注意控制上货节奏防超卖！`
     );
   }
-  if (skuStatus?.price_exceeded) {
+  if (isPriceExceeded) {
     warnings.push(
-      `当前上游进价 ${formatUsd(skuStatus.current_price_usd)} 已超过熔断上限 ${formatUsd(
-        skuStatus.max_cost_usd
-      )}，买家提货将触发熔断保护。`
+      `${effectiveTierMeta ? `${effectiveTierMeta.label}当前` : "当前"}上游进价 ${formatUsd(
+        currentPriceUsd
+      )} 已超过熔断上限 ${formatCapUsd(
+        maxCostUsd
+      )}，${!exclusiveTier && effectiveTierMeta && strategyHasFallback ? "提货时将尝试其他可用档位" : "买家提货将触发熔断保护"}。`
     );
   }
   if (MAINTENANCE_SKU_KEYS.has(skuKey)) {
     warnings.push("该规格属于已停售/维护规格，仅建议用于定向补发或测试排查。");
   }
 
-  const stockTone =
-    upstreamAvailable === null
-      ? "neutral"
-      : upstreamAvailable === 0
-        ? "danger"
-        : upstreamAvailable <= 5
-          ? "warning"
-          : "success";
-
   return (
     <div className="issue-intel-strip stack-xs">
       <div className="issue-intel-metrics">
         <span className="issue-intel-pill">
-          <span>上游实时库存</span>
+          <span>{effectiveTierMeta ? `上游库存（${effectiveTierMeta.shortLabel}）` : "上游实时库存"}</span>
           <ToneBadge
-            label={upstreamAvailable === null ? "未查到" : `${upstreamAvailable} 件`}
-            tone={stockTone}
+            label={upstreamAvailable === 0 ? "0 件" : stock.label}
+            tone={stock.tone}
           />
         </span>
         <span className="issue-intel-pill">
-          <span>进价 / 熔断</span>
+          <span>{effectiveTierMeta ? `进价 / 熔断（${effectiveTierMeta.shortLabel}）` : "进价 / 熔断"}</span>
           <strong>
-            {formatUsd(skuStatus?.current_price_usd)} / {formatUsd(skuStatus?.max_cost_usd)}
+            {formatUsd(currentPriceUsd)} / {formatCapUsd(maxCostUsd)}
           </strong>
         </span>
         <span className="issue-intel-pill">
@@ -152,6 +350,33 @@ function SkuIntelStrip({
           <strong>{localInStock} 码</strong>
         </span>
       </div>
+      {orderedTiers.length > 0 && (
+        <div className="issue-tier-summary-row" aria-label="三档实时价位概览">
+          {orderedTiers.map((tierItem) => {
+            const meta = getExclusiveTierMeta(tierItem.tier);
+            if (!meta) return null;
+            const isActive = effectiveTierStatus?.tier === tierItem.tier;
+            const isTierOos = tierItem.available === 0;
+            const tierStock = getIssueStock(tierItem.available, tierItem.is_available);
+            return (
+              <span
+                key={tierItem.tier}
+                className={`issue-tier-summary-pill tabular${isActive ? " is-active" : ""}${
+                  tierItem.price_exceeded ? " is-warn" : ""
+                }${isTierOos ? " is-oos" : ""}`}
+              >
+                <strong>{meta.shortLabel}</strong>
+                <span>{formatUsd(tierItem.current_price_usd)}</span>
+                <span className="issue-tier-summary-sep">·</span>
+                <span>{tierStock.label}</span>
+                {tierItem.price_exceeded && (
+                  <span className="issue-tier-summary-flag">超熔断</span>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      )}
       <div className="issue-intel-hint">{getSkuIssueHint(skuKey)}</div>
       {warnings.map((warning) => (
         <div key={warning} className="issue-intel-warning" role="status">
@@ -214,6 +439,7 @@ export function AdminIssuePage({
 
   // Single issue state
   const [singleSku, setSingleSku] = useState<SkuKey>(defaultSku);
+  const [singleExclusiveTier, setSingleExclusiveTier] = useState<ExclusiveTierOverride | "">("");
   const [singleChannel, setSingleChannel] = useState<Channel>("ldxp");
   const [externalOrderId, setExternalOrderId] = useState("");
   const [remark, setRemark] = useState("");
@@ -223,6 +449,7 @@ export function AdminIssuePage({
 
   // Batch issue state
   const [batchSku, setBatchSku] = useState<SkuKey>(defaultSku);
+  const [batchExclusiveTier, setBatchExclusiveTier] = useState<ExclusiveTierOverride | "">("");
   const [batchChannel, setBatchChannel] = useState<Channel>("16688");
   const [batchCount, setBatchCount] = useState("10");
   const [batchGoodsNo, setBatchGoodsNo] = useState(() => {
@@ -246,25 +473,47 @@ export function AdminIssuePage({
   const singleChannelId = useId();
   const singleOrderId = useId();
   const singleRemarkId = useId();
+  const singleTierGroupName = useId();
   const batchSkuId = useId();
   const batchChannelId = useId();
   const batchCountId = useId();
   const batchGoodsId = useId();
   const batchLabelId = useId();
+  const batchTierGroupName = useId();
 
-  // URL Query prefill: /admin/issue?sku_key=...&channel=...&goods_no=...&count=...&mode=single|batch
+  const singleSkuRef = useRef<SkuKey>(singleSku);
+  const batchSkuRef = useRef<SkuKey>(batchSku);
+  const appliedQuery = useRef<string | null>(null);
+  singleSkuRef.current = singleSku;
+  batchSkuRef.current = batchSku;
+
+  // URL Query prefill: /admin/issue?sku_key=...&channel=...&goods_no=...&count=...&mode=single|batch&tier=...
   useEffect(() => {
+    const query = searchParams.toString();
+    if (appliedQuery.current === query) return;
+    appliedQuery.current = query;
     const qSku = searchParams.get("sku_key")?.trim() || "";
     const qChannel = searchParams.get("channel")?.trim() || "";
     const qGoodsNo = searchParams.get("goods_no")?.trim() || "";
     const qCount = searchParams.get("count")?.trim() || "";
     const qMode = searchParams.get("mode")?.trim().toLowerCase() || "";
+    const qTier = (
+      searchParams.get("exclusive_tier") ??
+      searchParams.get("tier") ??
+      ""
+    )
+      .trim()
+      .toLowerCase();
 
-    if (!qSku && !qChannel && !qGoodsNo && !qCount && !qMode) return;
+    if (!qSku && !qChannel && !qGoodsNo && !qCount && !qMode && !qTier) return;
 
     const validSku = qSku && isKnownSkuKey(qSku) ? qSku : null;
     const validChannel =
       qChannel && VALID_CHANNELS.has(qChannel as Channel) ? (qChannel as Channel) : null;
+    const validTier =
+      qTier && VALID_EXCLUSIVE_TIERS.has(qTier as ExclusiveTierOverride)
+        ? (qTier as ExclusiveTierOverride)
+        : null;
 
     if (validSku && MAINTENANCE_SKU_KEYS.has(validSku)) {
       setShowMaintenanceSkus(true);
@@ -272,16 +521,28 @@ export function AdminIssuePage({
 
     if (qMode === "single") {
       setFocusedMode("single");
+      const targetSingleSku = validSku ?? singleSkuRef.current;
       if (validSku) setSingleSku(validSku);
+      if (isExclusiveUltraSku(targetSingleSku)) {
+        if (validTier) setSingleExclusiveTier(validTier);
+      } else if (validSku) {
+        setSingleExclusiveTier("");
+      }
       if (validChannel) setSingleChannel(validChannel);
     } else if (qMode === "batch") {
       setFocusedMode("batch");
+      const targetBatchSku = validSku ?? batchSkuRef.current;
       if (validSku) {
         setBatchSku(validSku);
         const matched = skuStatusMap.get(validSku);
         setBatchGoodsNo(qGoodsNo || matched?.goods_no || "");
       } else if (qGoodsNo) {
         setBatchGoodsNo(qGoodsNo);
+      }
+      if (isExclusiveUltraSku(targetBatchSku)) {
+        if (validTier) setBatchExclusiveTier(validTier);
+      } else if (validSku) {
+        setBatchExclusiveTier("");
       }
       if (validChannel) setBatchChannel(validChannel);
       if (qCount) {
@@ -292,6 +553,8 @@ export function AdminIssuePage({
       }
     } else {
       setFocusedMode(null);
+      const targetSingleSku = validSku ?? singleSkuRef.current;
+      const targetBatchSku = validSku ?? batchSkuRef.current;
       if (validSku) {
         setSingleSku(validSku);
         setBatchSku(validSku);
@@ -299,6 +562,16 @@ export function AdminIssuePage({
         setBatchGoodsNo(qGoodsNo || matched?.goods_no || "");
       } else if (qGoodsNo) {
         setBatchGoodsNo(qGoodsNo);
+      }
+      if (isExclusiveUltraSku(targetSingleSku)) {
+        if (validTier) setSingleExclusiveTier(validTier);
+      } else if (validSku) {
+        setSingleExclusiveTier("");
+      }
+      if (isExclusiveUltraSku(targetBatchSku)) {
+        if (validTier) setBatchExclusiveTier(validTier);
+      } else if (validSku) {
+        setBatchExclusiveTier("");
       }
       if (validChannel) {
         setSingleChannel(validChannel);
@@ -378,8 +651,19 @@ export function AdminIssuePage({
     [buildGroupedOptions, batchSku]
   );
 
+  const handleSingleSkuChange = (nextSku: SkuKey) => {
+    setSingleSku(nextSku);
+    if (!isExclusiveUltraSku(nextSku)) {
+      setSingleExclusiveTier("");
+    }
+    if (singleError) setSingleError(null);
+  };
+
   const handleBatchSkuChange = (nextSku: SkuKey) => {
     setBatchSku(nextSku);
+    if (!isExclusiveUltraSku(nextSku)) {
+      setBatchExclusiveTier("");
+    }
     const matched = skuStatusMap.get(nextSku);
     setBatchGoodsNo(matched?.goods_no || "");
     if (batchError) setBatchError(null);
@@ -412,6 +696,10 @@ export function AdminIssuePage({
         channel: singleChannel,
         external_order_id: trimmedOrder,
         remark: remark.trim() || undefined,
+        exclusive_tier:
+          isExclusiveUltraSku(singleSku) && singleExclusiveTier
+            ? singleExclusiveTier
+            : undefined,
       });
       setSingleResult(response);
       setExternalOrderId("");
@@ -454,6 +742,10 @@ export function AdminIssuePage({
         goods_no: batchChannel === "16688" ? trimmedGoodsNo : undefined,
         batch_label: batchLabel.trim() || undefined,
         skip_channel_push: batchChannel === "16688" ? skipChannelPush : undefined,
+        exclusive_tier:
+          isExclusiveUltraSku(batchSku) && batchExclusiveTier
+            ? batchExclusiveTier
+            : undefined,
       });
       setBatchResult(response);
       if (
@@ -494,6 +786,8 @@ export function AdminIssuePage({
     Number.isInteger(parsedBatchQty) && parsedBatchQty > 0 ? parsedBatchQty : undefined;
   const singleResultChannel: Channel = singleResult?.item?.channel ?? singleChannel;
   const isTaobaoResult = singleResultChannel === "taobao";
+  const singleResultTierMeta = getExclusiveTierMeta(singleResult?.item?.exclusive_tier);
+  const batchResultTierMeta = getExclusiveTierMeta(batchResult?.exclusive_tier);
 
   return (
     <div className="stack-lg">
@@ -575,7 +869,7 @@ export function AdminIssuePage({
                 id={singleSkuId}
                 className="select"
                 value={singleSku}
-                onChange={(event) => setSingleSku(event.target.value as SkuKey)}
+                onChange={(event) => handleSingleSkuChange(event.target.value as SkuKey)}
               >
                 {singleGroupedOptions.map((group) => (
                   <optgroup key={group.category} label={group.label}>
@@ -588,8 +882,21 @@ export function AdminIssuePage({
                   </optgroup>
                 ))}
               </select>
-              <SkuIntelStrip skuKey={singleSku} skuStatus={skuStatusMap.get(singleSku)} />
+              <SkuIntelStrip
+                skuKey={singleSku}
+                skuStatus={skuStatusMap.get(singleSku)}
+                exclusiveTier={singleExclusiveTier}
+              />
             </div>
+
+            {isExclusiveUltraSku(singleSku) && (
+              <ExclusiveTierSelector
+                skuStatus={skuStatusMap.get(singleSku)}
+                value={singleExclusiveTier}
+                onChange={setSingleExclusiveTier}
+                name={singleTierGroupName}
+              />
+            )}
 
             <div className="field-group">
               <label htmlFor={singleChannelId} className="field-label">
@@ -689,7 +996,15 @@ export function AdminIssuePage({
           {singleResult && (
             <div className="inset-panel stack-sm">
               <div className="row-between">
-                <strong style={{ fontSize: 14 }}>最新生成结果</strong>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 14 }}>最新生成结果</strong>
+                  {singleResultTierMeta && (
+                    <ToneBadge
+                      label={`锁定 ${singleResultTierMeta.label}`}
+                      tone={singleResultTierMeta.tone}
+                    />
+                  )}
+                </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -780,8 +1095,18 @@ export function AdminIssuePage({
                 skuKey={batchSku}
                 skuStatus={skuStatusMap.get(batchSku)}
                 requestedQty={validBatchQty}
+                exclusiveTier={batchExclusiveTier}
               />
             </div>
+
+            {isExclusiveUltraSku(batchSku) && (
+              <ExclusiveTierSelector
+                skuStatus={skuStatusMap.get(batchSku)}
+                value={batchExclusiveTier}
+                onChange={setBatchExclusiveTier}
+                name={batchTierGroupName}
+              />
+            )}
 
             <div className="field-group">
               <label htmlFor={batchChannelId} className="field-label">
@@ -928,7 +1253,15 @@ export function AdminIssuePage({
                   <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
                     共 {batchResult.count} 条
                   </span>
-                  {batchResult.import_confirmed && (
+                  {batchResultTierMeta && (
+                    <ToneBadge
+                      label={`锁定 ${batchResultTierMeta.label}`}
+                      tone={batchResultTierMeta.tone}
+                    />
+                  )}
+                  {batchResult.channel === "16688" &&
+                    batchResult.import_confirmed &&
+                    !batchResult.channel_push_skipped && (
                     <ToneBadge label="已直推 16688" tone="success" />
                   )}
                   {batchResult.channel_push_skipped && (
@@ -1059,6 +1392,7 @@ export function AdminIssuePage({
                 {recentBatches.map((batch) => {
                   const total = batch.count ?? batch.total_count ?? 0;
                   const redeemed = batch.completed_count ?? batch.redeemed_count ?? 0;
+                  const batchTierMeta = getExclusiveTierMeta(batch.exclusive_tier);
                   return (
                     <tr key={batch.batch_id}>
                       <td>
@@ -1072,7 +1406,16 @@ export function AdminIssuePage({
                         )}
                       </td>
                       <td>
-                        <div>{batch.sku_title || getSkuShortLabel(batch.sku_key)}</div>
+                        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <span>{batch.sku_title || getSkuShortLabel(batch.sku_key)}</span>
+                          {batchTierMeta && (
+                            <span
+                              className={`tier-mini-badge tier-mini-badge--${batchTierMeta.tone}`}
+                            >
+                              锁·{batchTierMeta.shortLabel}
+                            </span>
+                          )}
+                        </div>
                         {batch.goods_no && (
                           <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
                             商品号：{batch.goods_no}

@@ -1155,9 +1155,15 @@ def create_app(
                 body.external_order_id,
                 body.remark,
                 goods_no=body.goods_no if body.channel == "16688" else None,
+                exclusive_tier=body.exclusive_tier,
             )
         except ValueError as e:
-            return error(str(e), "找不到这个商品 SKU", 422)
+            issue_messages = {
+                "UNKNOWN_SKU": "找不到这个商品 SKU",
+                "INVALID_EXCLUSIVE_TIER": "专属档位参数不对，只能选 standard、vip 或 vip_pro",
+                "EXCLUSIVE_TIER_NOT_SUPPORTED": "仅独享整组商品支持指定专属档位",
+            }
+            return error(str(e), issue_messages.get(str(e), "发码参数不对，请检查后再试"), 422)
         sku = SKUS[body.sku_key]
         url = build_redeem_url(settings.public_base_url, row["code"])
         wangwang_message = format_delivery_message(
@@ -1182,12 +1188,15 @@ def create_app(
                 body.goods_no,
                 body.batch_label,
                 skip_channel_push=body.skip_channel_push,
+                exclusive_tier=body.exclusive_tier,
             )
         except ValueError as e:
             batch_messages = {
                 "COUNT_OUT_OF_RANGE": "数量要在 1 到 500 之间",
                 "UNKNOWN_SKU": "找不到这个商品 SKU",
                 "GOODS_NO_REQUIRED": "16688 批量制码需要先填商品编号",
+                "INVALID_EXCLUSIVE_TIER": "专属档位参数不对，只能选 standard、vip 或 vip_pro",
+                "EXCLUSIVE_TIER_NOT_SUPPORTED": "仅独享整组商品支持指定专属档位",
             }
             return error(str(e), batch_messages.get(str(e), "批量制码参数不对，请检查后再试"), 422)
         except UpstreamTimeout as exc:

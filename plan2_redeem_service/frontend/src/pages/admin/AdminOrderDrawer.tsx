@@ -37,6 +37,7 @@ import {
   formatAuditEvent,
   formatOrderErrorMessage,
   getDotStageLabel,
+  getExclusiveTierMeta,
   getFulfillmentProviderLabel,
   getOrderDisplayStatusMeta,
   getUpstreamStatusLabel,
@@ -202,6 +203,7 @@ export function AdminOrderDrawer({
   const [overridePriceLimit, setOverridePriceLimit] = useState(false);
   const [forceNewOrder, setForceNewOrder] = useState(false);
   const [newBuyerEmail, setNewBuyerEmail] = useState("");
+  const [retryTierOverride, setRetryTierOverride] = useState<ExclusiveTierOverride | "">("");
   const [retryNote, setRetryNote] = useState("");
   const [merchantVerifiedOrderNo, setMerchantVerifiedOrderNo] = useState("");
   const [merchantVerifiedRecipientEmail, setMerchantVerifiedRecipientEmail] = useState("");
@@ -288,6 +290,7 @@ export function AdminOrderDrawer({
     setOverridePriceLimit(false);
     setForceNewOrder(false);
     setNewBuyerEmail("");
+    setRetryTierOverride("");
     setRetryNote("");
     setMerchantVerifiedOrderNo("");
     setMerchantVerifiedRecipientEmail("");
@@ -643,6 +646,8 @@ export function AdminOrderDrawer({
           canEditNewBuyerEmail && newBuyerEmailValidation?.valid
             ? newBuyerEmailValidation.normalized
             : undefined,
+        tier_override:
+          canOverrideTierOnRetry && retryTierOverride ? retryTierOverride : undefined,
       });
       if (activeCodeRef.current === targetCode) {
         setDetail(updated);
@@ -650,6 +655,7 @@ export function AdminOrderDrawer({
         setOverridePriceLimit(false);
         setForceNewOrder(false);
         setNewBuyerEmail("");
+        setRetryTierOverride("");
         setRetryNote("");
         setMerchantVerifiedOrderNo("");
         setMerchantVerifiedRecipientEmail("");
@@ -1016,6 +1022,12 @@ export function AdminOrderDrawer({
   const canEditNewBuyerEmail = Boolean(
     detail && effectiveForceNewOrder && (detail.product_type === "slot" || isExclusive)
   );
+  const canOverrideTierOnRetry = Boolean(
+    isExclusive && (effectiveForceNewOrder || detail?.can_override_tier_before_purchase)
+  );
+  const lockedTierMeta = getExclusiveTierMeta(detail?.exclusive_tier);
+  const selectedTierMeta = getExclusiveTierMeta(detail?.selected_tier);
+  const retryTierOverrideMeta = getExclusiveTierMeta(retryTierOverride);
   const trimmedNewBuyerEmail = newBuyerEmail.trim();
   const newBuyerEmailValidation =
     canEditNewBuyerEmail && trimmedNewBuyerEmail ? validateGmailInput(trimmedNewBuyerEmail) : null;
@@ -1245,6 +1257,38 @@ export function AdminOrderDrawer({
                               />
                             )}
                           </div>
+                        </div>
+                        <div className="kv-item">
+                          <span className="kv-label">发码锁定档位</span>
+                          <span className="kv-value">
+                            {lockedTierMeta ? (
+                              <span
+                                className={`tier-mini-badge tier-mini-badge--${lockedTierMeta.tone}`}
+                              >
+                                {lockedTierMeta.label}
+                              </span>
+                            ) : (
+                              <span className="muted" style={{ color: "var(--ink-3)" }}>
+                                跟随全局策略
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="kv-item">
+                          <span className="kv-label">实际路由档位</span>
+                          <span className="kv-value">
+                            {selectedTierMeta ? (
+                              <span
+                                className={`tier-mini-badge tier-mini-badge--${selectedTierMeta.tone}`}
+                              >
+                                {selectedTierMeta.label}
+                              </span>
+                            ) : (
+                              <span className="muted" style={{ color: "var(--ink-3)" }}>
+                                待履约
+                              </span>
+                            )}
+                          </span>
                         </div>
                       </>
                     ) : isDirectAccount ? (
@@ -2326,6 +2370,38 @@ export function AdminOrderDrawer({
                             </small>
                           </div>
                         )}
+                        {canOverrideTierOnRetry && (
+                          <div className="field-group">
+                            <label
+                              className="field-label"
+                              htmlFor={`${titleId}-retry-tier-override`}
+                            >
+                              <span>本次重试加急档位</span>
+                            </label>
+                            <select
+                              id={`${titleId}-retry-tier-override`}
+                              className="select"
+                              value={retryTierOverride}
+                              onChange={(event) =>
+                                setRetryTierOverride(
+                                  event.target.value as ExclusiveTierOverride | ""
+                                )
+                              }
+                            >
+                              <option value="">
+                                {lockedTierMeta
+                                  ? `沿用发码锁定（${lockedTierMeta.label}）`
+                                  : "跟随全局策略"}
+                              </option>
+                              <option value="standard">标准档（Standard）</option>
+                              <option value="vip">VIP 加急档（VIP）</option>
+                              <option value="vip_pro">VIP Pro 极速档（VIP Pro）</option>
+                            </select>
+                            <small className="field-hint">
+                              仅影响本次重新下单向 Canboso 路由的商品档位；留空则沿用原发码锁定或全局策略。
+                            </small>
+                          </div>
+                        )}
                         {detail.channel === "16688" && (
                           <div className="stack-sm">
                             <label className="stack-sm">
@@ -2581,6 +2657,11 @@ export function AdminOrderDrawer({
             目标收件邮箱将更新为 <strong className="mono">{newBuyerEmailValidation.normalized}</strong>。
           </p>
         )}
+        {canOverrideTierOnRetry && retryTierOverrideMeta && (
+          <p>
+            本次重试将指定使用 <strong>{retryTierOverrideMeta.label}</strong> 向 Canboso 下单。
+          </p>
+        )}
         {merchantVerifiedOrderNo.trim() && (
           <p>确认你已在 16688 商家后台核验订单 <strong className="mono">{merchantVerifiedOrderNo.trim()}</strong>。</p>
         )}
@@ -2746,7 +2827,11 @@ export function AdminOrderDrawer({
               setSwitchCanbosoTier(event.target.value as ExclusiveTierOverride | "")
             }
           >
-            <option value="">按系统策略路由（默认 VIP 优先，缺货自动降级标准档）</option>
+            <option value="">
+              {lockedTierMeta
+                ? `沿用发码锁定（${lockedTierMeta.label}）`
+                : "跟随全局策略"}
+            </option>
             <option value="vip">仅走 VIP 优先档（稳定性高）</option>
             <option value="standard">仅走 Standard 标准档（性价比优先）</option>
             <option value="vip_pro">仅走 VIP Pro 高配档</option>

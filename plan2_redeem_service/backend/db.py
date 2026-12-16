@@ -182,7 +182,7 @@ class Ledger:
             );
             CREATE TABLE IF NOT EXISTS codes (
                 code TEXT PRIMARY KEY, sku_key TEXT NOT NULL, channel TEXT NOT NULL,
-                batch_id TEXT, goods_no TEXT, external_order_id TEXT, remark TEXT NOT NULL DEFAULT '',
+                batch_id TEXT, goods_no TEXT, exclusive_tier TEXT, external_order_id TEXT, remark TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL, buyer_email TEXT, buyer_email_masked TEXT,
                 idempotency_key TEXT, request_payload_json TEXT, upstream_order_code TEXT,
                 upstream_status TEXT, cost_usd REAL, delivery_json TEXT, warranty_json TEXT,
@@ -196,7 +196,7 @@ class Ledger:
             );
             CREATE TABLE IF NOT EXISTS batches (
                 batch_id TEXT PRIMARY KEY, sku_key TEXT NOT NULL, channel TEXT NOT NULL,
-                goods_no TEXT, batch_label TEXT NOT NULL, count INTEGER NOT NULL, created_at TEXT NOT NULL
+                goods_no TEXT, exclusive_tier TEXT, batch_label TEXT NOT NULL, count INTEGER NOT NULL, created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS notification_keys (
                 dedupe_key TEXT PRIMARY KEY, created_at TEXT NOT NULL
@@ -382,6 +382,11 @@ class Ledger:
                 c.execute("ALTER TABLE codes ADD COLUMN upstream_refund_note TEXT")
             if "dot_fulfillment_json" not in columns:
                 c.execute("ALTER TABLE codes ADD COLUMN dot_fulfillment_json TEXT")
+            if "exclusive_tier" not in columns:
+                c.execute("ALTER TABLE codes ADD COLUMN exclusive_tier TEXT")
+            batch_columns = {r["name"] for r in c.execute("PRAGMA table_info(batches)")}
+            if "exclusive_tier" not in batch_columns:
+                c.execute("ALTER TABLE batches ADD COLUMN exclusive_tier TEXT")
             delivery_columns = {r["name"] for r in c.execute("PRAGMA table_info(agiso_deliveries)")}
             if "result_created" not in delivery_columns:
                 c.execute("ALTER TABLE agiso_deliveries ADD COLUMN result_created INTEGER NOT NULL DEFAULT 0")
@@ -2089,7 +2094,7 @@ class Ledger:
         params.append(safe_limit)
         sql = (
             "SELECT "
-            "b.batch_id, b.sku_key, b.channel, b.goods_no, b.batch_label, b.count, b.created_at, "
+            "b.batch_id, b.sku_key, b.channel, b.goods_no, b.exclusive_tier, b.batch_label, b.count, b.created_at, "
             "COALESCE(SUM(CASE WHEN c.status = 'unused' THEN 1 ELSE 0 END), 0) AS unused_count, "
             "COALESCE(SUM(CASE WHEN c.status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_count, "
             "COALESCE(SUM(CASE WHEN c.status = 'revoked' THEN 1 ELSE 0 END), 0) AS revoked_count, "
@@ -2098,7 +2103,7 @@ class Ledger:
             "FROM batches b "
             "LEFT JOIN codes c ON c.batch_id = b.batch_id"
             f"{where_sql} "
-            "GROUP BY b.batch_id, b.sku_key, b.channel, b.goods_no, b.batch_label, b.count, b.created_at "
+            "GROUP BY b.batch_id, b.sku_key, b.channel, b.goods_no, b.exclusive_tier, b.batch_label, b.count, b.created_at "
             "ORDER BY b.created_at DESC, b.batch_id DESC LIMIT ?"
         )
         with closing(self.connect()) as conn:
@@ -2109,6 +2114,7 @@ class Ledger:
                 "sku_key": row["sku_key"],
                 "channel": row["channel"],
                 "goods_no": row["goods_no"],
+                "exclusive_tier": row["exclusive_tier"],
                 "batch_label": row["batch_label"],
                 "count": int(row["count"]),
                 "total_count": int(row["count"]),

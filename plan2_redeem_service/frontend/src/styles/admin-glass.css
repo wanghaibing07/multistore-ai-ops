@@ -1967,6 +1967,206 @@
   box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.14), var(--porcelain-shadow);
 }
 
+/* Exclusive Ultra 3-Tier Rush Pricing Selector & Badges */
+.admin-glass-stage .exclusive-tier-panel {
+  gap: 8px;
+}
+
+.admin-glass-stage .exclusive-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.admin-glass-stage .exclusive-tier-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-2);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .admin-glass-stage .exclusive-tier-option:hover {
+    border-color: var(--accent-border);
+    background: rgba(255, 255, 255, 0.88);
+  }
+}
+
+.admin-glass-stage .exclusive-tier-option:focus-within {
+  outline: 2px solid var(--focus-ring-dark);
+  outline-offset: 2px;
+}
+
+.admin-glass-stage .exclusive-tier-option.is-warn {
+  border-color: var(--warn-border);
+  background: linear-gradient(135deg, rgba(255, 252, 240, 0.86), rgba(255, 255, 255, 0.76));
+}
+
+.admin-glass-stage .exclusive-tier-option.is-oos {
+  border-color: var(--down-border);
+  background: linear-gradient(135deg, rgba(255, 245, 248, 0.84), rgba(255, 255, 255, 0.72));
+}
+
+.admin-glass-stage .exclusive-tier-option.is-selected {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.13), rgba(236, 72, 153, 0.06));
+  box-shadow: 0 0 0 1px rgba(147, 51, 234, 0.24);
+}
+
+.admin-glass-stage .exclusive-tier-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-glass-stage .exclusive-tier-option-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-1);
+}
+
+.admin-glass-stage .exclusive-tier-option-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.admin-glass-stage .exclusive-tier-option-meta {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.admin-glass-stage .exclusive-tier-option-meta strong {
+  color: var(--ink-1);
+  font-weight: 700;
+}
+
+.admin-glass-stage .exclusive-tier-dot-note {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--info-border);
+  background: var(--info-bg);
+  color: var(--info);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.admin-glass-stage .issue-tier-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-glass-stage .issue-tier-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(122, 92, 170, 0.18);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.admin-glass-stage .issue-tier-summary-pill strong {
+  color: var(--ink-1);
+  font-weight: 700;
+}
+
+.admin-glass-stage .issue-tier-summary-pill.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--ink-1);
+}
+
+.admin-glass-stage .issue-tier-summary-pill.is-warn {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: #92400e;
+}
+
+.admin-glass-stage .issue-tier-summary-pill.is-oos {
+  border-color: var(--down-border);
+  background: var(--down-bg);
+  color: var(--down);
+}
+
+.admin-glass-stage .issue-tier-summary-sep {
+  opacity: 0.55;
+}
+
+.admin-glass-stage .issue-tier-summary-flag {
+  margin-left: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--warn);
+}
+
+.admin-glass-stage .tier-mini-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.admin-glass-stage .tier-mini-badge--neutral {
+  background: rgba(242, 237, 251, 0.90);
+  border-color: rgba(126, 98, 170, 0.22);
+  color: #4a4060;
+}
+
+.admin-glass-stage .tier-mini-badge--info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+
+.admin-glass-stage .tier-mini-badge--success {
+  background: var(--up-bg);
+  border-color: var(--up-border);
+  color: var(--up);
+}
+
+.admin-glass-stage .tier-mini-badge--warning {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.admin-glass-stage .tier-mini-badge--danger {
+  background: var(--down-bg);
+  border-color: var(--down-border);
+  color: var(--down);
+}
+
+@media (max-width: 600px) {
+  .admin-glass-stage .exclusive-tier-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* =========================================================================
    Admin Agent Distribution Console (/admin/agents) & Shared Agent Primitives
    ========================================================================= */

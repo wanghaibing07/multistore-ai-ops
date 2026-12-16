@@ -1,6 +1,7 @@
 import type {
   AuditEventItem,
   CodeStatus,
+  ExclusiveTierOverride,
   FulfillmentFlow,
   ProductType,
   SkuKey,
@@ -13,6 +14,65 @@ import { getSkuProfile } from "./skuProfiles";
 export interface StatusMeta {
   label: string;
   tone: Tone;
+}
+
+export interface ExclusiveTierMeta {
+  tier: ExclusiveTierOverride;
+  label: string;
+  shortLabel: string;
+  tone: Tone;
+}
+
+export function getExclusiveTierMeta(
+  tier: ExclusiveTierOverride | string | null | undefined
+): ExclusiveTierMeta | null {
+  const normalized = (tier || "").trim().toLowerCase();
+  switch (normalized) {
+    case "standard":
+      return { tier: "standard", label: "标准档", shortLabel: "标准", tone: "neutral" };
+    case "vip":
+      return { tier: "vip", label: "VIP 加急档", shortLabel: "VIP 加急", tone: "info" };
+    case "vip_pro":
+      return { tier: "vip_pro", label: "VIP Pro 极速档", shortLabel: "VIP Pro", tone: "success" };
+    default:
+      return null;
+  }
+}
+
+export function getExclusiveTierStrategyLabel(strategy: string | null | undefined): string {
+  const normalized = (strategy || "").trim().toLowerCase();
+  switch (normalized) {
+    case "standard_only":
+      return "仅标准档（不自动升档）";
+    case "standard_then_vip":
+      return "标准优先，缺货自动升 VIP 加急档";
+    case "vip_first":
+      return "VIP 优先，缺货自动降级标准档";
+    case "vip_only":
+      return "仅 VIP 加急档（不自动降级）";
+    case "vip_pro_first":
+      return "VIP Pro 优先，缺货依次回退 VIP / 标准档";
+    case "vip_pro_only":
+      return "仅 VIP Pro 极速档（不自动降级）";
+    default:
+      return strategy ? strategy : "VIP 优先，缺货自动降级标准档";
+  }
+}
+
+export function getPrimaryExclusiveTierForStrategy(
+  strategy: string | null | undefined
+): ExclusiveTierOverride {
+  const normalized = (strategy || "").trim().toLowerCase();
+  switch (normalized) {
+    case "standard_only":
+    case "standard_then_vip":
+      return "standard";
+    case "vip_pro_first":
+    case "vip_pro_only":
+      return "vip_pro";
+    default:
+      return "vip";
+  }
 }
 
 export function getCodeStatusMeta(status: CodeStatus): StatusMeta {

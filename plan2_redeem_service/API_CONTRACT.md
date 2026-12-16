@@ -296,6 +296,11 @@
   - `completed`：排除 `pending_warranty_ack`，仅统计共享车位已完成或独享已向官方报备（`warranty.status="registered_upstream"`）的订单，避免与 `manual_attention` 重复计数。
   - （注：独享整组新机制直连队列完成且 `warranty` 为空的 `completed` 订单，以及直发成品号 `completed` 订单，均计入 `completed`。）
   - `needs_manual_review` 与 `delivered_pending_warranty` 继续保留底层原始状态计数。
+- 独享整组 3 档行情说明：
+  - `skus` 中 `sku_key="ultra_exclusive_admin"` 项在保留全部顶层字段基础上额外返回：
+    - `exclusive_tier_strategy`: 当前全局默认档位策略（`"vip_first"` / `"standard_only"` / `"standard_then_vip"` / `"vip_pro_first"`）
+    - `exclusive_fulfillment_provider`: 当前独享默认履约通道（`"canboso"` | `"dot_email"`）
+    - `exclusive_tiers`: 固定按 `standard`、`vip`、`vip_pro` 顺序返回 3 项数组，每项包含 `tier`、`product_id`、`product_name`、`current_price_usd`、`max_cost_usd`、`available`、`is_available`、`price_exceeded`。
 
 ### 5.2 强制刷新上游余额与 SKU 行情
 `POST /api/v1/admin/upstream/refresh`
@@ -304,13 +309,15 @@
 ### 5.3 单笔快速发码（淘宝 / 链动小铺 / 16688 手动发货）
 `POST /api/v1/admin/codes/issue`
 - `channel` 允许：`taobao`、`16688`、`ldxp`；其它值返回 `422 INVALID_CHANNEL`。
+- 可选参数 `exclusive_tier`：`"standard" | "vip" | "vip_pro" | null`（默认 `null`，表示跟随全局策略自动路由）；仅 `sku_key="ultra_exclusive_admin"` 允许指定锁定档位，非法档位返回 `422 INVALID_EXCLUSIVE_TIER`，非独享 SKU 指定返回 `422 EXCLUSIVE_TIER_NOT_SUPPORTED`。锁定后核销/预检阶段严格仅走该档位，不自动升降档。
 - 请求：
 ```json
 {
   "sku_key": "ultra_shared_slot",
   "channel": "taobao",
   "external_order_id": "TB202611230001",
-  "remark": "旺旺ID可选"
+  "remark": "旺旺ID可选",
+  "exclusive_tier": null
 }
 ```
 - `201 Created` 响应：
@@ -326,6 +333,7 @@
 ### 5.4 批量制码（16688 卡密导入 / 链动小铺导出上货 / 淘宝阿奇索码池）
 `POST /api/v1/admin/codes/batch`
 - `channel` 允许：`taobao`、`16688`、`ldxp`；其它值返回 `422 INVALID_CHANNEL`。
+- 可选参数 `exclusive_tier`：`"standard" | "vip" | "vip_pro" | null`（默认 `null`，跟随全局策略）；仅 `sku_key="ultra_exclusive_admin"` 支持指定，非法档位返回 `422 INVALID_EXCLUSIVE_TIER`，非独享 SKU 指定返回 `422 EXCLUSIVE_TIER_NOT_SUPPORTED`。指定后将同时写入批次记录 `batches.exclusive_tier` 及该批次全部兑换码 `codes.exclusive_tier`。
 - 请求：
 ```json
 {
@@ -333,7 +341,8 @@
   "channel": "16688",
   "count": 20,
   "goods_no": "G12345678",
-  "batch_label": "16688首批20张"
+  "batch_label": "16688首批20张",
+  "exclusive_tier": null
 }
 ```
 - `count` 范围 `1..500`。
@@ -344,8 +353,10 @@
   "sku_key": "ultra_shared_slot",
   "channel": "16688",
   "goods_no": "G12345678",
+  "exclusive_tier": null,
   "count": 20,
   "import_confirmed": true,
+  "channel_push_skipped": false,
   "codes": [],
   "export_lines_code_only": "",
   "export_lines_with_url": "",
@@ -382,6 +393,8 @@
       "product_type": "slot",
       "channel": "taobao",
       "goods_no": null,
+      "exclusive_tier": null,
+      "selected_tier": null,
       "external_order_id": "TB202611230001",
       "remark": "",
       "status": "waiting_fulfillment",
@@ -411,6 +424,8 @@
 - 独享单适配说明：
   - `buyer_email` 优先取 `codes.buyer_email`，历史单兜底取 `warranty.admin_email`；`buyer_email_masked` 优先返回完整邮箱（不做脱敏），历史单无明文时再兜底旧字段。
   - `store_email` 从 `delivery_json.account_text` 提取：历史旧单及过渡期 `account` 独享单出货后展示商店套餐邮箱；新机制直连队列独享单（无单独商店号密）、共享车位或未出货订单为 `null`（管理端订单抽屉对新机制已完成独享单显示「已按直连队列进组（无单独号密）」）。
+  - `exclusive_tier` 为发码时锁定的独享档位（`"standard" | "vip" | "vip_pro" | null`）；`selected_tier` 为提货/重试路由后写入 `request_payload_json` 的实际采购档位（`"standard" | "vip" | "vip_pro" | null`）。
+  - 订单详情中的 `can_override_tier_before_purchase` 表示在首次采购前能否通过 `tier_override` 改档。已尝试采购的原单幂等重试沿用原请求档位；允许重下新单时，可单独指定本次档位，不改写发码锁定。
 
 ### 5.6 兑换码详情（含完整事件流、交付凭据与保修信息）
 `GET /api/v1/admin/codes/{code}`
@@ -775,9 +790,9 @@
 - `GET /api/v1/admin/overview`：
   - 纯只读聚合查询（移除 GET 写副作用；显式低余额恢复通过 `POST /api/v1/admin/upstream/refresh` 或后台调度执行）；
   - 上游 Canboso 异常/超时时返回 `200 OK` + `canboso_degraded: true` + `canboso_error` + 本地统计数据，不整页 503；
-  - 增量高管字段：`sla_metrics`、`finance_summary`、`error_top`、`urgent_orders`、`poller_health`、`upstream_health_summary`。
-- `GET /api/v1/admin/batches`：返回历史制码批次列表。
-- `GET /api/v1/admin/codes`：新增 `quick_filter` 参数，支持 `overdue_24h`、`dot_timeout`、`buyer_action`、`stuck_purchasing`、`needs_review`、`exclusive_vip`。
+  - 增量高管字段：`sla_metrics`、`finance_summary`、`error_top`、`urgent_orders`、`poller_health`、`upstream_health_summary`；`ultra_exclusive_admin` SKU 项增量返回 `exclusive_tier_strategy`、`exclusive_fulfillment_provider` 与 3 档 `exclusive_tiers`（`standard` / `vip` / `vip_pro`）。
+- `GET /api/v1/admin/batches`：返回历史制码批次列表，每项包含 `exclusive_tier`（`"standard" | "vip" | "vip_pro" | null`）。
+- `GET /api/v1/admin/codes`：新增 `quick_filter` 参数，支持 `overdue_24h`、`dot_timeout`、`buyer_action`、`stuck_purchasing`、`needs_review`、`exclusive_vip`（`exclusive_vip` 同时匹配发码锁定 `exclusive_tier IN ('vip', 'vip_pro')` 与实际路由 `selected_tier IN ('vip', 'vip_pro')`）。
 - `POST /api/v1/admin/codes/batch-action`：
   - 请求体：`{ "codes": ["..."], "action": "retry" | "recheck" | "revoke" | "switch_to_canboso", "tier_override": "vip" | "standard" | "vip_pro" | null, "reason": "..." }`
   - 批量执行并返回 `{ "ok", "action", "total", "succeeded", "failed", "results": [{ "code", "ok", "status", "error_code", "message", "error" }] }`（顶层 `ok` 为 `failed == 0`；失败项同时返回 `error_code`、`message` 与向后兼容字段 `error`）。

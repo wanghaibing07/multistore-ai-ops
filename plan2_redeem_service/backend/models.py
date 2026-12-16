@@ -28,6 +28,7 @@ class IssueRequest(BaseModel):
     external_order_id: str = ""
     remark: str = ""
     goods_no: Optional[str] = None
+    exclusive_tier: Optional[str] = None
 
 
 class BatchRequest(BaseModel):
@@ -37,6 +38,7 @@ class BatchRequest(BaseModel):
     goods_no: Optional[str] = None
     batch_label: str = ""
     skip_channel_push: bool = False
+    exclusive_tier: Optional[str] = None
 
 
 class RevokeRequest(BaseModel):
