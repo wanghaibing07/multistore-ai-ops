@@ -213,11 +213,14 @@ def _has_strong_credential_kv(text: str) -> bool:
     return kv_count >= 2 or (kv_count >= 1 and has_secret_kv)
 
 
+_ORDER_NOTICE_RE = re.compile(r"正在处理.*订单|将为您交付|购买记录中查看订单")
+
+
 def clean_bot_credential_text(raw: Any) -> str:
     text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return ""
-    lines = [line.rstrip() for line in text.split("\n")]
+    lines = [line.rstrip() for line in text.split("\n") if not _ORDER_NOTICE_RE.search(line)]
     while lines and (not lines[0].strip() or _BOT_COPY_LINE_RE.match(lines[0].strip())):
         lines.pop(0)
     while lines and not lines[-1].strip():
@@ -278,8 +281,9 @@ def _looks_like_credential_payload(text: str, *, order_code: str = "", strong_on
         return False
     if _BOT_CLAIM_URL_RE.search(cleaned) and not _BOT_DOC_URL_RE.search(cleaned):
         return True
+    # A multiline order notice can mention an account without providing one.
     if any(hint in low for hint in _BOT_CREDENTIAL_HINTS):
-        if len(cleaned) >= 8 and any(ch in cleaned for ch in (":", "：", "=", "|", "@", "/", "\n")):
+        if len(cleaned) >= 8 and any(ch in cleaned for ch in (":", "：", "=", "|", "@", "/")):
             return True
     return False
 

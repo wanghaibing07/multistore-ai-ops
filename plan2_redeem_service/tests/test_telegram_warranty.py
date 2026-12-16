@@ -1225,6 +1225,31 @@ def test_build_playwright_env_isolates_fallback_dirs_by_user_or_uid(tmp_path: Pa
     assert list(writable_tmp.iterdir()) == []
 
 
+def test_processing_notice_is_not_a_delivery():
+    order = "ORDERDEMO123456"
+    notice = "卖家正在处理您的订单，将为您交付 1 个账号。\n您可以在购买记录中查看订单详情和状态。"
+    for messages in (
+        [{"id": 1, "text": f"{order}\n{notice}"}],
+        [{"id": 1, "text": f"{order} 已完成"}, {"id": 2, "text": notice}],
+        [{"id": 1, "text": f"{order}\n账号准备中\n请稍后查看"}],
+    ):
+        assert extract_bot_order_delivery(messages, order) is None
+
+    valid = "demo@example.com|Example123"
+    # A recent acknowledgement must not hide an older completed delivery.
+    hit = extract_bot_order_delivery(
+        [{"id": 1, "text": f"{order} 已完成"}, {"id": 2, "text": valid},
+         {"id": 3, "text": f"{order}\n{notice}"}],
+        order,
+    )
+    assert hit and hit["credential_text"] == valid
+    hit = extract_bot_order_delivery(
+        [{"id": 1, "text": f"{order} 已完成"}, {"id": 2, "text": valid + "\n您可以在购买记录中查看订单详情。"}],
+        order,
+    )
+    assert hit and hit["credential_text"] == valid
+
+
 def test_clean_bot_credential_text_and_extract_bot_order_delivery():
     assert clean_bot_credential_text("  copy\r\nuser@example.com | Pass!123 | KEY2FA  \r\n") == (
         "user@example.com | Pass!123 | KEY2FA"

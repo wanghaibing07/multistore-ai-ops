@@ -4850,6 +4850,11 @@ class Service:
         cleaned_line = (line or "").strip()
         if not cleaned_line:
             return "", []
+        if is_gpt:
+            # Do not shift recovery email / 2FA into an empty password slot.
+            delimiter = next((sep for sep in ("\t", "----", "|", ":") if sep in cleaned_line), None)
+            if delimiter and not all(part.strip() for part in cleaned_line.split(delimiter, 2)[:2]):
+                return "", []
         if "\t" in cleaned_line:
             parts = [part.strip() for part in cleaned_line.split("\t") if part.strip()]
         elif "----" in cleaned_line:
@@ -5327,6 +5332,16 @@ class Service:
                     if parsed_primary and not primary_account:
                         primary_account = parsed_primary
                     credentials.extend(parsed_creds)
+        if is_gpt:
+            # A status notice or an email alone cannot be used to log in.
+            fields = {item["label"]: item["value"].strip() for item in credentials}
+            if not any(
+                label.endswith("账号邮箱")
+                and re.fullmatch(r"[^@\s]+@[^@\s]+", value)
+                and clean_bot_credential_text(fields.get(label.removesuffix("账号邮箱") + "登录密码"))
+                for label, value in fields.items()
+            ):
+                return {}
         if sku_key in CLAUDE_API_VIP2_SKUS and (primary_account or credentials or raw_lines):
             joined_vals = " ".join(str(item.get("value") or "") for item in credentials).lower()
             if "api.nghimmo.com" not in joined_vals:

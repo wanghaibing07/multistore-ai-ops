@@ -136,6 +136,14 @@ def test_instant_gpt_plus_and_gmail_direct_delivery(components):
         assert row["store_email"] == "gpt-plus-demo@example.com"
 
 
+def test_gpt_delivery_requires_email_and_password(components):
+    app, *_ = components
+    for text in ("demo@example.com", "demo@example.com||backup@example.com",
+                 "demo@example.com | 卖家正在处理订单，请稍候", "账号准备中\n请稍后查看"):
+        parsed = app.state.service._safe_delivery({"accounts": [text]}, sku_key="gpt_pro_100")
+        assert not app.state.service._has_delivery_credentials(parsed)
+
+
 def test_gpt_pro_100_async_waiting_and_poll_completion(components):
     app, _, canboso, _, _ = components
     with TestClient(app) as client:
@@ -1212,6 +1220,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
 
         fetch_calls.clear()
         sent_before = len(mailer.sent)
+        tg_fwd.bot_deliveries[order2] = "卖家正在处理您的订单，将为您交付 1 个账号。\n请查看购买记录。"
         pub_refresh = client.post(f"/api/v1/public/codes/{code2}/refresh")
         assert pub_refresh.status_code == 200
         assert pub_refresh.json()["status"] == "waiting_fulfillment"
@@ -1223,6 +1232,8 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
         assert miss1["status"] == "waiting_fulfillment"
         assert fetch_calls == [order2]
         row2_after_1 = app.state.ledger.get_code(code2)
+        assert row2_after_1["delivery_json"] is None
+        del tg_fwd.bot_deliveries[order2]
         assert row2_after_1["last_error_code"] == "TG_BOT_DELIVERY_PENDING"
         assert "第 1/3 次" in (row2_after_1["last_error_message"] or "")
         assert len(mailer.sent) == sent_before
