@@ -95,7 +95,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: plan2_redeem_service/frontend/package-lock.json
 
@@ -105,6 +105,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Run buyer flow tests
+        run: npm test
+
       - name: Build production bundle
         run: npm run build
 
@@ -112,12 +115,13 @@ jobs:
         shell: bash
         run: |
           set -eu
-          if [ -n "$(git status --short --untracked-files=all -- frontend/dist)" ]; then
-            echo "frontend/dist contains untracked build output. Run npm run build and commit the generated files." >&2
-            git status --short --untracked-files=all -- frontend/dist >&2
+          test -s dist/index.html
+          changes="$(git status --porcelain --untracked-files=all -- dist)"
+          if [ -n "$changes" ]; then
+            echo "frontend/dist differs from the production build. Rebuild and commit the generated files." >&2
+            printf '%s\n' "$changes" >&2
             exit 1
           fi
-          git diff --exit-code -- frontend/dist
 
   git-hygiene:
     name: Repo Hygiene & Secret Guard
