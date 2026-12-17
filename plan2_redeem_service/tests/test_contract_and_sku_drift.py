@@ -5,16 +5,16 @@ from pathlib import Path
 
 from fastapi.routing import APIRoute
 
-from plan2_redeem_service.backend.agent_service import DEFAULT_AGENT_CATALOG
-from plan2_redeem_service.backend.agiso import (
+from backend.agent_service import DEFAULT_AGENT_CATALOG
+from backend.agiso import (
     AGISO_GUIDE_TEMPLATES,
     format_delivery_message,
 )
-from plan2_redeem_service.backend.app import create_app
-from plan2_redeem_service.backend.config import Settings
-from plan2_redeem_service.backend.db import Ledger
-from plan2_redeem_service.backend.gateways import DryRunCanboso
-from plan2_redeem_service.backend.service import (
+from backend.app import create_app
+from backend.config import Settings
+from backend.db import Ledger
+from backend.gateways import DryRunCanboso
+from backend.service import (
     CLAUDE_API_NGHIMMO_BASE_URL,
     CLAUDE_API_NGHIMMO_CHECK_URL,
     CLAUDE_API_NGHIMMO_REDEEM_URL,
