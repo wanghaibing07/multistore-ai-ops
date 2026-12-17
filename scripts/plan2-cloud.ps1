@@ -334,68 +334,25 @@ finally:
   echo "Backup retention: kept ${kept_count} (limit ${keep_backups}, pruned ${pruned_count})."
 }
 
-fix_app_permissions() {
-  local remote_dir="$1"
-  cd "$remote_dir"
-  local dir
-  for dir in backend tests; do
-    if [ -d "$dir" ]; then
-      find "$dir" -type d -name '__pycache__' -prune -exec rm -rf {} +
-    fi
-  done
-  if [ -d frontend ]; then
-    chown plan2:plan2 frontend
-    chmod 755 frontend
-  fi
-  local target
-  for target in backend tests API_CONTRACT.md README.md pyproject.toml config.example.yaml .env.example frontend/dist; do
-    if [ -e "$target" ]; then
-      chown -R plan2:plan2 "$target"
-    fi
-  done
-  for dir in backend tests frontend/dist; do
-    if [ -d "$dir" ]; then
-      find "$dir" -type d -exec chmod 755 {} +
-      find "$dir" -type f -exec chmod 644 {} +
-    fi
-  done
-  local file
-  for file in API_CONTRACT.md README.md pyproject.toml config.example.yaml .env.example; do
-    if [ -f "$file" ]; then
-      chmod 644 "$file"
-    fi
-  done
+lock_release() {
+  # Serialize snapshots, pruning and releases without creating a lock file.
+  exec 9<"$1"
+  flock -n 9 || { echo "Another backup or release is in progress." >&2; exit 1; }
 }
 
-restart_and_verify_health() {
-  local service_name="$1"
-  local health_file="$2"
-  if ! systemctl restart "$service_name"; then
-    echo "Failed to restart ${service_name}; recent logs:" >&2
-    journalctl -u "$service_name" -n 20 --no-pager >&2 || true
-    return 1
-  fi
-  local healthy=0
-  local attempt
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS http://127.0.0.1:8000/api/v1/health >"$health_file" 2>/dev/null; then
-      healthy=1
-      break
-    fi
-    sleep 1
-  done
-  local svc_state
-  svc_state="$(systemctl is-active "$service_name" || true)"
-  echo "service=${svc_state}"
-  if [ "$healthy" -ne 1 ]; then
-    echo "Health check failed after restart; recent logs:" >&2
-    journalctl -u "$service_name" -n 20 --no-pager >&2 || true
-    return 1
-  fi
-  cat "$health_file"
-  echo
+replace_release() {
+  local python_bin
+  python_bin="$(resolve_python_bin "$1")"
+  "$python_bin" -I - "$1" "$2" "$3" "$4" <<'PLAN2_RELEASE_PY'
+__PLAN2_RELEASE__
+PLAN2_RELEASE_PY
 }
 '@
+
+if ($Action -in @("deploy", "rollback")) {
+    $releaseHelper = Get-Content -LiteralPath (Join-Path $PSScriptRoot "plan2_release.py") -Raw -Encoding UTF8
+    $BashHelpers = $BashHelpers.Replace("__PLAN2_RELEASE__", $releaseHelper)
+}
 
 switch ($Action) {
     "health" {
@@ -442,6 +399,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+lock_release "$remote_dir"
 create_backup_and_prune "$remote_dir" "$keep_backups"
 '@
         Invoke-RemoteBash -Script $backupScript -RemoteArgs @($RemoteDir, [string]$KeepBackups)
@@ -467,13 +425,12 @@ create_backup_and_prune "$remote_dir" "$keep_backups"
                 $includeItems.Add($candidate)
             }
         }
-        $hasFrontendDist = Test-Path -LiteralPath (Join-Path $plan2Dir "frontend/dist/index.html") -PathType Leaf
-        if ($hasFrontendDist) {
-            $includeItems.Add("frontend/dist")
+        foreach ($required in @("backend/app.py", "frontend/dist/index.html")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $plan2Dir $required) -PathType Leaf)) {
+                throw "Missing release file: $required. Check the source and rebuild the frontend."
+            }
         }
-        if ($includeItems.Count -eq 0) {
-            throw "No deployable files found in $plan2Dir"
-        }
+        $includeItems.Add("frontend/dist")
 
         $archiveName = "plan2-deploy-" + [guid]::NewGuid().ToString("N") + ".tar.gz"
         $localArchive = Join-Path ([System.IO.Path]::GetTempPath()) $archiveName
@@ -501,70 +458,36 @@ create_backup_and_prune "$remote_dir" "$keep_backups"
                 throw "scp upload failed (exit code $LASTEXITCODE)"
             }
 
-            $replaceDistFlag = if ($hasFrontendDist) { "1" } else { "0" }
             Write-Host "Checking in-flight purchasing orders, creating backup, deploying to ${RemoteDir}, and restarting ${ServiceName}..."
             $deployScript = "set -euo pipefail`n" + $BashHelpers + "`n" + @'
 remote_dir="$1"
 remote_archive="$2"
 service_name="$3"
-replace_dist="$4"
-force_flag="$5"
-keep_backups="$6"
-drain_wait_seconds="$7"
+force_flag="$4"
+keep_backups="$5"
+drain_wait_seconds="$6"
 
 BACKUP_STAGE_DIR=""
 CREATED_BACKUP_NAME=""
 CREATED_BACKUP_DIR=""
-health_file="$(mktemp /tmp/plan2-health.XXXXXX)"
 cleanup() {
-  rm -f -- "$remote_archive" "$health_file"
+  rm -f -- "$remote_archive"
   if [ -n "$BACKUP_STAGE_DIR" ] && [ -d "$BACKUP_STAGE_DIR" ]; then
     rm -rf -- "$BACKUP_STAGE_DIR"
   fi
 }
 trap cleanup EXIT
 
+lock_release "$remote_dir"
 wait_for_purchasing_drain "$remote_dir" "$force_flag" "$drain_wait_seconds" "deploy"
 create_backup_and_prune "$remote_dir" "$keep_backups"
-
-cd "$remote_dir"
-if [ "$replace_dist" = "1" ]; then
-  mkdir -p frontend
-  chown plan2:plan2 frontend
-  rm -rf frontend/dist
-fi
-tar -xzf "$remote_archive" -C "$remote_dir"
-fix_app_permissions "$remote_dir"
-
-if ! restart_and_verify_health "$service_name" "$health_file"; then
-  echo "Deploy failed health verification." >&2
-  if [ -n "$CREATED_BACKUP_DIR" ] && [ -f "$CREATED_BACKUP_DIR/app-snapshot.tar.gz" ]; then
-    echo "Auto-rolling back application code and frontend/dist from pre-deploy snapshot: $CREATED_BACKUP_NAME ..." >&2
-    if ! tar -tzf "$CREATED_BACKUP_DIR/app-snapshot.tar.gz" >/dev/null; then
-      echo "ERROR: Pre-deploy snapshot archive is corrupted or unreadable: $CREATED_BACKUP_DIR/app-snapshot.tar.gz; aborting auto-rollback without wiping application files." >&2
-      exit 1
-    fi
-    cd "$remote_dir"
-    rm -rf backend tests frontend/dist
-    tar -xzf "$CREATED_BACKUP_DIR/app-snapshot.tar.gz" -C "$remote_dir"
-    fix_app_permissions "$remote_dir"
-    if restart_and_verify_health "$service_name" "$health_file"; then
-      echo "Auto-rollback succeeded: service restored to pre-deploy snapshot ($CREATED_BACKUP_NAME); database untouched." >&2
-    else
-      echo "ERROR: Auto-rollback also failed health verification! Inspect service logs immediately." >&2
-    fi
-  else
-    echo "No pre-deploy app-snapshot.tar.gz available for auto-rollback. Run manual rollback:" >&2
-    echo "  .\\scripts\\plan2-cloud.ps1 -Action rollback" >&2
-  fi
-  exit 1
-fi
+wait_for_purchasing_drain "$remote_dir" "$force_flag" "$drain_wait_seconds" "deploy"
+replace_release "$remote_dir" "$remote_archive" "$service_name" "$force_flag"
 '@
             Invoke-RemoteBash -Script $deployScript -RemoteArgs @(
                 $RemoteDir,
                 $remoteArchive,
                 $ServiceName,
-                $replaceDistFlag,
                 $forceFlag,
                 [string]$KeepBackups,
                 [string]$DrainWaitSeconds
@@ -587,12 +510,7 @@ backup_name="$3"
 force_flag="$4"
 drain_wait_seconds="$5"
 
-health_file="$(mktemp /tmp/plan2-health.XXXXXX)"
-cleanup() {
-  rm -f -- "$health_file"
-}
-trap cleanup EXIT
-
+lock_release "$remote_dir"
 backups_root="$remote_dir/backups"
 if [ ! -d "$backups_root" ]; then
   echo "ERROR: Backups directory not found: $backups_root" >&2
@@ -641,21 +559,8 @@ fi
 
 snapshot_archive="$target_backup_dir/app-snapshot.tar.gz"
 echo "Selected backup for rollback: $target_backup_dir"
-if ! tar -tzf "$snapshot_archive" >/dev/null; then
-  echo "ERROR: Snapshot archive is corrupted or unreadable: $snapshot_archive" >&2
-  exit 1
-fi
-
 wait_for_purchasing_drain "$remote_dir" "$force_flag" "$drain_wait_seconds" "rollback"
-
-cd "$remote_dir"
-rm -rf backend tests frontend/dist
-tar -xzf "$snapshot_archive" -C "$remote_dir"
-fix_app_permissions "$remote_dir"
-
-if ! restart_and_verify_health "$service_name" "$health_file"; then
-  exit 1
-fi
+replace_release "$remote_dir" "$snapshot_archive" "$service_name" "$force_flag"
 
 echo "Rollback completed: application code and frontend/dist restored from $target_backup_name and $service_name restarted."
 if [ -f "$target_backup_dir/redeem.sqlite3" ]; then
