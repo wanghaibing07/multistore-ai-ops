@@ -765,6 +765,93 @@ def test_aopic_2048_native_delivery_conflict_alert_and_prevents_double_fulfillme
         assert "冲突" in mailer.sent[0]["subject"]
 
 
+@pytest.mark.parametrize("refund_topic,oid", [(256, "9411"), (65536, ""), (65536, "9410")])
+def test_refund_before_payment_blocks_issue_across_webhook_sync_and_retry(tmp_path: Path, refund_topic, oid):
+    rules = json.dumps([{"sku_key": "ultra_shared_slot", "num_iid": "1100001"}])
+    app, _, _, _, _, agiso = build_agiso_env(tmp_path, agiso_sku_rules_json=rules)
+    trade = {
+        "Tid": "9410", "Status": "WAIT_SELLER_SEND_GOODS",
+        "Orders": [{"Oid": "9411", "NumIid": "1100001", "Num": 2}],
+    }
+    agiso.trades["9410"] = trade
+    agiso.pending_trades.append(trade)
+    refund = {"Tid": "9410", "Oid": oid, "RefundId": "RF-9410"}
+    with TestClient(app) as client:
+        assert post_webhook(client, refund, aopic=refund_topic).status_code == 200
+        closed = refund if refund_topic == 65536 else {**refund, "RefundId": "RF-OTHER"}
+        assert post_webhook(client, closed, aopic=32768).status_code == 200
+        assert post_webhook(client, trade).status_code == 200
+        assert post_webhook(client, {"Tid": "9410"}, aopic=2097152).status_code == 200
+        sync = app.state.service.sync_agiso_orders()
+        retry = app.state.service.retry_agiso_order("9410")
+        assert app.state.ledger.find_codes_by_external_order("9410") == []
+        assert app.state.ledger.list_agiso_deliveries_by_tid("9410") == []
+        assert all(call["method"] in {"trade_info", "trades_buyer_pay"} for call in agiso.calls)
+        assert sync["skipped"] == 1
+        assert retry["status"] == "refund_blocked" and retry["codes"] == []
+
+
+def test_refund_close_only_dispatches_newly_eligible_suborder_once(tmp_path: Path):
+    rules = json.dumps([{"sku_key": "ultra_shared_slot", "num_iid": "1100001"}])
+    app, _, _, _, _, agiso = build_agiso_env(tmp_path, agiso_sku_rules_json=rules)
+    trade = {
+        "Tid": "9420", "Status": "WAIT_SELLER_SEND_GOODS",
+        "Orders": [{"Oid": oid, "NumIid": "1100001", "Num": 1} for oid in ("9421", "9422")],
+    }
+    refund = {"Tid": "9420", "Oid": "9421", "RefundId": "RF-9421"}
+    with TestClient(app) as client:
+        assert post_webhook(client, refund, aopic=256).status_code == 200
+        assert post_webhook(client, trade).status_code == 200
+        assert [d["oid"] for d in app.state.ledger.list_agiso_deliveries_by_tid("9420")] == ["9422"]
+        assert post_webhook(client, refund, aopic=32768).status_code == 200
+        for _ in range(2):
+            assert post_webhook(client, trade).status_code == 200
+        sent = [c["content"] for c in agiso.calls if c["method"] == "create_order_result"]
+        assert [[item["Oid"] for item in result] for result in sent] == [[9422], [9421]]
+        assert len(app.state.ledger.find_codes_by_external_order("9420")) == 2
+
+
+def test_admin_retry_excludes_refunded_failed_codes_even_when_auto_revoke_disabled(tmp_path: Path):
+    rules = json.dumps([{"sku_key": "ultra_shared_slot", "num_iid": "1100001"}])
+    app, _, _, _, _, agiso = build_agiso_env(
+        tmp_path, agiso_sku_rules_json=rules, agiso_auto_revoke_on_refund=False,
+    )
+    service = app.state.service
+    agiso.fail_methods["create_order_result"] = AgisoError("failed")
+    trade = {
+        "Tid": "9430",
+        "Orders": [{"Oid": oid, "NumIid": "1100001"} for oid in ("9431", "9432")],
+    }
+    assert service.fulfill_agiso_trade(trade, source="webhook")["status"] == "failed"
+    service.handle_agiso_refund({"Tid": "9430", "Oid": "9431"}, aopic=65536)
+    agiso.fail_methods.clear()
+    agiso.calls.clear()
+    assert service.retry_agiso_order("9430")["status"] == "delivered"
+    assert [item["Oid"] for item in agiso.calls[0]["content"]] == [9432]
+    first, second = app.state.ledger.list_agiso_deliveries_by_tid("9430")
+    assert first["delivery_status"] == "failed" and not first["result_created"]
+    assert second["delivery_status"] == "delivered"
+    agiso.calls.clear()
+    assert service.retry_agiso_order("9430")["status"] == "refund_blocked"
+    assert not agiso.calls
+
+
+def test_early_whole_trade_refund_replays_once_for_all_native_cards(tmp_path: Path):
+    app, _, _, _, _, agiso = build_agiso_env(tmp_path)
+    service = app.state.service
+    codes = [service.issue("ultra_shared_slot", "taobao")["code"] for _ in range(2)]
+    service.handle_agiso_refund({"Tid": "9440", "RefundId": "RF-9440"}, aopic=65536)
+    orders = [
+        {"Oid": oid, "SendCards": [{"Cards": [{"Pwd": code}]}]}
+        for oid, code in zip(("9441", "9442"), codes)
+    ]
+    bound = service.handle_agiso_sent_cards({"Tid": "9440", "Orders": orders})
+    assert len(bound["replayed_refunds"]) == 1
+    assert set(bound["replayed_refunds"][0]["revoked_codes"]) == set(codes)
+    assert service.retry_agiso_order("9440")["status"] == "already_bound_external"
+    assert not agiso.calls
+
+
 def test_out_of_order_refund_before_2048_replays_and_respects_refund_close(tmp_path: Path):
     app, _, _, _, mailer, _ = build_agiso_env(tmp_path)
     with TestClient(app) as client:
@@ -843,6 +930,177 @@ def test_out_of_order_refund_before_2048_replays_and_respects_refund_close(tmp_p
         ).status_code == 200
         assert app.state.ledger.get_code(code_closed)["status"] == "unused"
         assert app.state.ledger.list_agiso_deliveries_by_tid("9450")[0]["delivery_status"] == "delivered"
+
+
+def test_refund_blocks_reorder_before_alert_is_sent(tmp_path: Path, monkeypatch):
+    app, _, upstream, _, _, _ = build_agiso_env(tmp_path)
+    service = app.state.service
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    service.handle_agiso_sent_cards({"Tid": "9480", "Orders": [
+        {"Oid": "9481", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    service.redeem(code, "buyer@example.com", None, True)
+    previous = app.state.ledger.get_code(code)["upstream_order_code"]
+    upstream.orders[previous]["status"] = "cancelled"
+    service.poll(code)
+    attempts = []
+
+    def during_alert(*args):
+        attempts.append(service.replay(code, force_new_order=True)[1])
+
+    monkeypatch.setattr(service, "_agiso_alert", during_alert)
+    service.handle_agiso_refund({"Tid": "9480", "Oid": "9481", "RefundId": "RF-E"}, aopic=65536)
+    assert attempts == ["ORDER_NOT_ELIGIBLE"]
+    assert upstream.charge_count == 1
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ("create_order_result", "failed"), ("send_tb_app_card", "partial"), (None, "delivered"),
+])
+def test_refund_close_preserves_delivery_progress(tmp_path: Path, failure, expected):
+    rules = json.dumps([{"sku_key": "ultra_shared_slot", "num_iid": "1100001"}])
+    app, _, _, _, _, agiso = build_agiso_env(tmp_path, agiso_sku_rules_json=rules)
+    service = app.state.service
+    if failure:
+        agiso.fail_methods[failure] = AgisoError("failed")
+    trade = {"Tid": "9490", "Orders": [{"Oid": "9491", "NumIid": "1100001"}]}
+    result = service.fulfill_agiso_trade(trade, source="webhook")
+    assert result["status"] == expected
+    refund = {"Tid": "9490", "Oid": "9491", "RefundId": "RF-F"}
+    service.handle_agiso_refund(refund, aopic=256)
+    assert service.handle_agiso_refund_closed(refund)["restored_codes"] == result["codes"]
+    assert app.state.ledger.list_agiso_deliveries_by_tid("9490")[0]["delivery_status"] == expected
+    agiso.calls.clear()
+    agiso.fail_methods.clear()
+    sent = service.fulfill_agiso_trade(trade, source="webhook")
+    assert sent["status"] == ("delivered" if failure else "already_delivered")
+    assert sent["codes"] == result["codes"]
+    assert [c["method"] for c in agiso.calls] == {
+        "failed": ["create_order_result", "logistics_dummy_send", "send_tb_app_card"],
+        "partial": ["send_tb_app_card"], "delivered": [],
+    }[expected]
+
+
+@pytest.mark.parametrize("request_first", [True, False])
+def test_closed_refund_ignores_late_request_but_not_success(tmp_path: Path, request_first):
+    app, _, _, _, _, _ = build_agiso_env(tmp_path)
+    service = app.state.service
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    service.handle_agiso_sent_cards({"Tid": "9500", "Orders": [
+        {"Oid": "9501", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    refund = {"Tid": "9500", "Oid": "9501", "RefundId": "RF-G"}
+    if request_first:
+        service.handle_agiso_refund(refund, aopic=256)
+    service.handle_agiso_refund_closed(refund)
+    service.handle_agiso_refund(refund, aopic=256)
+    assert app.state.ledger.get_code(code)["status"] == "unused"
+    assert not app.state.ledger.has_active_agiso_refund("9500", "9501")
+    service.handle_agiso_refund(refund, aopic=65536)
+    assert app.state.ledger.get_code(code)["status"] == "revoked"
+    assert app.state.ledger.has_active_agiso_refund("9500", "9501")
+
+
+@pytest.mark.parametrize("mode", ["native", "payment", "closed"])
+def test_oid_only_refund_before_trade_blocks_issue_and_purchase(tmp_path: Path, mode):
+    rules = json.dumps([{"sku_key": "ultra_shared_slot", "num_iid": "1100001"}])
+    app, _, upstream, _, _, _ = build_agiso_env(tmp_path, agiso_sku_rules_json=rules)
+    service = app.state.service
+    refund = {"Oid": "9521", "RefundId": "RF-I"}
+    service.handle_agiso_refund(refund, aopic=256 if mode == "closed" else 65536)
+    if mode == "closed":
+        service.handle_agiso_refund_closed({**refund, "Tid": "9520"})
+    if mode == "payment":
+        trade = {"Tid": "9520", "Orders": [{"Oid": "9521", "NumIid": "1100001"}]}
+        assert service.fulfill_agiso_trade(trade, source="webhook")["status"] == "refund_blocked"
+        assert not app.state.ledger.find_codes_by_external_order("9520")
+        return
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    bound = service.handle_agiso_sent_cards({"Tid": "9520", "Orders": [
+        {"Oid": "9521", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    if mode == "closed":
+        assert not bound["replayed_refunds"]
+        assert app.state.ledger.get_code(code)["status"] == "unused"
+    else:
+        assert bound["replayed_refunds"][0]["revoked_codes"] == [code]
+        assert app.state.ledger.get_code(code)["status"] == "revoked"
+        assert service.redeem(code, "buyer@example.com", None, True)[1]
+        assert upstream.charge_count == 0
+
+
+def test_refund_with_only_oid_resolves_unique_trade_and_keeps_suborders_separate(tmp_path: Path):
+    app, _, _, _, _, _ = build_agiso_env(tmp_path)
+    service = app.state.service
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    service.handle_agiso_sent_cards({"Tid": "9510", "Orders": [
+        {"Oid": "9511", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    refund = {"Oid": "9511", "RefundId": "RF-H"}
+    assert service.handle_agiso_refund(refund, aopic=256)["revoked_codes"] == [code]
+    service.handle_agiso_refund_closed({**refund, "Tid": "9510", "Oid": "9512"})
+    assert app.state.ledger.has_active_agiso_refund("9510", "9511")
+    assert service.handle_agiso_refund_closed(refund)["restored_codes"] == [code]
+    assert not app.state.ledger.has_active_agiso_refund("9510", "9511")
+
+
+def test_admin_dot_cannot_bypass_refund_after_preflight_failure(tmp_path: Path):
+    app, _, upstream, _, mailer, _ = build_agiso_env(
+        tmp_path, exclusive_admin_invite_email="store@example.com", dot_trigger_email="ops@example.com",
+    )
+    service = app.state.service
+    code = service.issue("ultra_exclusive_admin", "taobao")["code"]
+    service.handle_agiso_sent_cards({"Tid": "9470", "Orders": [
+        {"Oid": "9471", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    upstream.balance = 0
+    service.redeem(code, "buyer@gmail.com", None, True)
+    service.handle_agiso_refund({"Tid": "9470", "Oid": "9471", "RefundId": "RF-D"}, aopic=65536)
+    sent = len(mailer.sent)
+    assert service.replay(code, force_provider="dot_email")[1] == "ORDER_NOT_ELIGIBLE"
+    assert len(mailer.sent) == sent and upstream.charge_count == 0
+
+
+def test_closing_one_refund_does_not_restore_another_pending_refund(tmp_path: Path):
+    app, _, _, _, _, _ = build_agiso_env(tmp_path)
+    service = app.state.service
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    service.handle_agiso_sent_cards({"Tid": "9450", "Orders": [
+        {"Oid": "9451", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    first = {"Tid": "9450", "Oid": "9451", "RefundId": "RF-A"}
+    service.handle_agiso_refund(first, aopic=256)
+    service.handle_agiso_refund({**first, "RefundId": "RF-B"}, aopic=256)
+    result = service.handle_agiso_refund_closed(first)
+    assert not result["restored_codes"]
+    assert app.state.ledger.get_code(code)["status"] == "revoked"
+    assert app.state.ledger.list_agiso_deliveries_by_tid("9450")[0]["delivery_status"] == "revoked"
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_refund_without_auto_revocation_blocks_purchase_and_retry(tmp_path: Path, retry):
+    app, _, upstream, _, _, _ = build_agiso_env(tmp_path, agiso_auto_revoke_on_refund=False)
+    service = app.state.service
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    service.handle_agiso_sent_cards({"Tid": "9460", "Orders": [
+        {"Oid": "9461", "SendCards": [{"Cards": [{"Pwd": code}]}]},
+    ]})
+    if retry:
+        upstream.balance = 0
+        service.redeem(code, "buyer@example.com", None, True)
+        assert app.state.ledger.get_code(code)["status"] == "needs_manual_review"
+        upstream.balance = 1000
+    refund = {"Tid": "9460", "Oid": "9461", "RefundId": "RF-C"}
+    service.handle_agiso_refund(refund, aopic=256)
+    if retry:
+        assert service.replay(code)[1] == "ORDER_NOT_ELIGIBLE"
+        assert service.replay(code, force_new_order=True)[1] == "ORDER_NOT_ELIGIBLE"
+    else:
+        assert service.redeem(code, "buyer@example.com", None, True)[1] == "ORDER_NOT_ELIGIBLE"
+    assert upstream.charge_count == 0
+    service.handle_agiso_refund_closed(refund)
+    result = service.replay(code) if retry else service.redeem(code, "buyer@example.com", None, True)
+    assert result[1] is None and upstream.charge_count == 1
 
 
 def test_aopic_32768_refund_close_safe_restore_and_guards(tmp_path: Path):

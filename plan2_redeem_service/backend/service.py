@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.message import EmailMessage
 from email.utils import make_msgid, parseaddr
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -2015,6 +2016,7 @@ class Service:
                 audit_reason=None,
                 actor=actor,
                 protect_terminal=True,
+                expected_order=row if actor == "admin" else None,
             )
             if pre_updated is None:
                 return self.ledger.get_code(code) or current_row, False
@@ -2661,10 +2663,14 @@ class Service:
                 return self.admin_detail(row), "DOT_NOT_APPLICABLE"
             if row["status"] not in {"waiting_fulfillment", "needs_manual_review"}:
                 return self.admin_detail(row), "DOT_NOT_APPLICABLE"
+            if self.ledger.purchase_blocked_by_refund(row):
+                return self.admin_detail(row), "ORDER_NOT_ELIGIBLE"
             buyer_email = str(row.get("buyer_email") or "").strip().lower()
             if not is_valid_email(buyer_email):
                 return self.admin_detail(row), "INVALID_EMAIL"
             dot_state = parse_dot_state(row.get("dot_fulfillment_json"))
+            if dot_state.get("provider") != "dot_email" and self._purchase_unconfirmed(row):
+                return self.admin_detail(row), "DOT_CONFLICT_EXISTING_UPSTREAM"
             if (
                 row.get("upstream_order_code")
                 and dot_state.get("provider") != "dot_email"
@@ -3233,6 +3239,15 @@ class Service:
                 self._safe_send("独享整组买家提交保修登记", auto_warranty["forward_template"])
         return self.public_row(self.ledger.get_code(code))
 
+    def _purchase_unconfirmed(self, row: dict[str, Any], uncertain_codes: Optional[set[str]] = None) -> bool:
+        if row.get("upstream_order_code") or row["status"] != "needs_manual_review":
+            return False
+        if row.get("last_error_code") in {"UPSTREAM_TIMEOUT", "PURCHASING_STUCK_RECOVERY", "CANBOSO_PURCHASE_UNCONFIRMED"}:
+            return True
+        if uncertain_codes is None:
+            uncertain_codes = self.ledger.unconfirmed_purchases([row["code"]])
+        return row["code"] in uncertain_codes
+
     def _is_pre_purchase_retry(self, row: dict[str, Any]) -> bool:
         return (
             not row.get("upstream_order_code")
@@ -3293,6 +3308,8 @@ class Service:
         if tier_override_norm is not None and not is_exclusive_row:
             return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
         if force_new_order:
+            if not switching_dot_to_canboso and self._purchase_unconfirmed(row):
+                return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
             if self.ledger.is_disputed_16688_code(code, row.get("last_error_code")):
                 return self.admin_detail(row), "RETRY_NOT_AVAILABLE"
             if row.get("upstream_order_code"):
@@ -3525,7 +3542,14 @@ class Service:
             return self.admin_detail(updated), error
         return self.admin_detail(updated), None
 
-    def poll(self, code: str, *, allow_manual_review: bool = False, allow_tg_fallback: bool = True) -> dict[str, Any]:
+    def poll(
+        self,
+        code: str,
+        *,
+        allow_manual_review: bool = False,
+        allow_tg_fallback: bool = True,
+        on_poll_error: Optional[Callable[[Exception], None]] = None,
+    ) -> dict[str, Any]:
         row = self.ledger.get_code(code)
         if not row:
             return {}
@@ -3536,8 +3560,12 @@ class Service:
         )
         if row["status"] != "waiting_fulfillment" and not is_manual_poll:
             return self.public_row(row)
+        # A cancelled order may be replaced while the upstream request is in flight.
+        order_code = row.get("upstream_order_code") or ""
+        transition = partial(self.ledger.transition, code, expected_upstream_order_code=order_code)
+        touch_poll = partial(self.ledger.touch_poll, code, expected_upstream_order_code=order_code)
         if row["status"] == "waiting_fulfillment" and row.get("upstream_status") in CANBOSO_CANCELLED_STATUSES:
-            return self._record_canboso_cancellation(code, row["upstream_status"])
+            return self._record_canboso_cancellation(code, order_code, row["upstream_status"])
         is_over_24h = False
         if row["status"] == "waiting_fulfillment" and row.get("submitted_at"):
             try:
@@ -3560,14 +3588,13 @@ class Service:
                         "last_updated_at": now_iso(),
                     }
                     timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
-                self.ledger.transition(
-                    code,
+                if transition(
                     "needs_manual_review",
                     "fulfillment_over_24h",
                     timeout_updates,
                     ("waiting_fulfillment",),
-                )
-                self.alert(code, "FULFILLMENT_TIMEOUT")
+                ):
+                    self.alert(code, "FULFILLMENT_TIMEOUT")
                 return self.public_row(self.ledger.get_code(code))
             if is_dot_order and row["status"] == "waiting_fulfillment":
                 self._check_dot_reply_timeout_for_row(row, dot_state)
@@ -3580,6 +3607,7 @@ class Service:
                     dot_state,
                     is_manual_poll=is_manual_poll,
                     is_over_24h=is_over_24h,
+                    on_poll_error=on_poll_error,
                 )
             if is_over_24h and row["status"] == "waiting_fulfillment":
                 now_timeout = now_iso()
@@ -3589,8 +3617,7 @@ class Service:
                     "error_code": "FULFILLMENT_TIMEOUT",
                     "last_updated_at": now_timeout,
                 }
-                self.ledger.transition(
-                    code,
+                if transition(
                     "needs_manual_review",
                     "fulfillment_over_24h",
                     {
@@ -3600,74 +3627,35 @@ class Service:
                         "dot_fulfillment_json": json.dumps(timeout_dot_state, ensure_ascii=False),
                     },
                     ("waiting_fulfillment",),
-                )
-                self.alert(code, "FULFILLMENT_TIMEOUT")
+                ):
+                    self.alert(code, "FULFILLMENT_TIMEOUT")
                 return self.public_row(self.ledger.get_code(code) or row)
             return self.public_row(row)
         try:
-            response = self.canboso.get_order(row["upstream_order_code"])
-        except (UpstreamTimeout, UpstreamError) as exc:
-            err_text = self._format_upstream_exception("查询上游订单失败", exc)
-            if is_over_24h:
-                now_timeout = now_iso()
-                timeout_updates = {
-                    "last_error_code": "FULFILLMENT_TIMEOUT",
-                    "last_error_message": err_text,
-                    "last_polled_at": now_timeout,
-                }
-                if is_dot_order:
-                    timeout_dot_state = {
-                        **dot_state,
-                        "stage": "failed",
-                        "error_code": "FULFILLMENT_TIMEOUT",
-                        "last_updated_at": now_timeout,
-                    }
-                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
-                self.ledger.transition(
-                    code,
-                    "needs_manual_review",
-                    "fulfillment_over_24h",
-                    timeout_updates,
-                    ("waiting_fulfillment",),
-                )
-                self.alert(code, "FULFILLMENT_TIMEOUT")
-                return self.public_row(self.ledger.get_code(code))
-            if is_manual_poll:
-                logger.warning("manual upstream poll failed code=%s detail=%s", code, err_text)
-                self.ledger.touch_poll(code, {"last_polled_at": now_iso()}, allowed=("needs_manual_review",))
-                return self.public_row(self.ledger.get_code(code))
-            return self._handle_poll_failure(code, err_text)
+            response = self.canboso.get_order(order_code)
         except Exception as exc:
-            err_text = f"查询上游订单异常：{type(exc).__name__}"
+            # Report this attempt even if a concurrent reorder rejects the stale write below.
+            if on_poll_error is not None:
+                on_poll_error(exc)
+            err_text = (
+                self._format_upstream_exception("查询上游订单失败", exc)
+                if isinstance(exc, (UpstreamTimeout, UpstreamError))
+                else f"查询上游订单异常：{type(exc).__name__}"
+            )
             if is_over_24h:
-                now_timeout = now_iso()
                 timeout_updates = {
                     "last_error_code": "FULFILLMENT_TIMEOUT",
                     "last_error_message": err_text,
-                    "last_polled_at": now_timeout,
+                    "last_polled_at": now_iso(),
                 }
-                if is_dot_order:
-                    timeout_dot_state = {
-                        **dot_state,
-                        "stage": "failed",
-                        "error_code": "FULFILLMENT_TIMEOUT",
-                        "last_updated_at": now_timeout,
-                    }
-                    timeout_updates["dot_fulfillment_json"] = json.dumps(timeout_dot_state, ensure_ascii=False)
-                self.ledger.transition(
-                    code,
-                    "needs_manual_review",
-                    "fulfillment_over_24h",
-                    timeout_updates,
-                    ("waiting_fulfillment",),
-                )
-                self.alert(code, "FULFILLMENT_TIMEOUT")
+                if transition("needs_manual_review", "fulfillment_over_24h", timeout_updates, ("waiting_fulfillment",)):
+                    self.alert(code, "FULFILLMENT_TIMEOUT")
                 return self.public_row(self.ledger.get_code(code))
             if is_manual_poll:
-                logger.warning("manual upstream poll failed code=%s detail=%s", code, err_text)
-                self.ledger.touch_poll(code, {"last_polled_at": now_iso()}, allowed=("needs_manual_review",))
+                if touch_poll({"last_polled_at": now_iso()}, allowed=("needs_manual_review",)):
+                    logger.warning("manual upstream poll failed code=%s detail=%s", code, err_text)
                 return self.public_row(self.ledger.get_code(code))
-            return self._handle_poll_failure(code, err_text)
+            return self._handle_poll_failure(code, order_code, err_text)
         item = (response.get("orders") or [{}])[0]
         status = str(item.get("status") or "").lower()
         now_poll = now_iso()
@@ -3695,9 +3683,9 @@ class Service:
                 updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
             if is_manual_poll:
                 updates.update(self._canboso_cancellation(status))
-                self.ledger.transition(code, "needs_manual_review", "admin_poll_cancelled", updates, ("needs_manual_review",))
+                transition("needs_manual_review", "admin_poll_cancelled", updates, ("needs_manual_review",))
                 return self.public_row(self.ledger.get_code(code))
-            return self._record_canboso_cancellation(code, status, updates)
+            return self._record_canboso_cancellation(code, order_code, status, updates)
         sku = self.ledger.get_sku(row["sku_key"])
         is_direct_account = bool(sku and sku["product_type"] == "account" and not is_exclusive_admin_sku(row["sku_key"]))
         fresh_direct_delivery = (
@@ -3740,7 +3728,7 @@ class Service:
                             "last_error_message": None,
                         })
                         reason = "admin_poll_completed" if is_manual_poll else "exclusive_fulfillment_completed"
-                        self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        transition("completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
                     else:
                         existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
                         fresh_delivery = self._safe_delivery(
@@ -3785,7 +3773,7 @@ class Service:
                                     "last_error_message": None,
                                 })
                                 reason = "admin_poll_completed" if is_manual_poll else "exclusive_delivered"
-                            changed = self.ledger.transition(code, target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                            changed = transition(target, reason, updates, ("waiting_fulfillment", "needs_manual_review"))
                             if changed and auto_warranty is not None:
                                 if tg_ready:
                                     with self._warranty_lock(code):
@@ -3803,8 +3791,8 @@ class Service:
                                 "last_error_message": empty_delivery_message,
                             })
                             reason = "admin_poll_empty_delivery" if is_manual_poll else "exclusive_account_empty_delivery"
-                            self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
-                            if not is_manual_poll:
+                            changed = transition("needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                            if changed and not is_manual_poll:
                                 self.alert(code, "UPSTREAM_ERROR")
                 else:
                     is_admin_triggered = bool(allow_manual_review)
@@ -3816,7 +3804,7 @@ class Service:
                     if not self._has_delivery_credentials(delivery) and self.is_tg_bot_delivery_ready():
                         if not allow_tg_fallback:
                             if row["status"] == "waiting_fulfillment" and not is_over_24h:
-                                self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+                                touch_poll(updates, allowed=("waiting_fulfillment",))
                                 return self.public_row(self.ledger.get_code(code))
                         else:
                             tg_delivery, tg_err, tg_attempt_count = self._try_fetch_direct_account_delivery_from_tg(
@@ -3827,7 +3815,7 @@ class Service:
                                 delivery = tg_delivery
                                 delivered_via_tg = True
                             elif tg_err == "COOLDOWN" and row["status"] == "waiting_fulfillment" and not is_over_24h:
-                                self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+                                touch_poll(updates, allowed=("waiting_fulfillment",))
                                 return self.public_row(self.ledger.get_code(code))
                             elif tg_err == "NOT_FOUND":
                                 tg_fetch_note = "已尝试从 TG 机器人自动取号但未找到匹配交付消息"
@@ -3846,8 +3834,8 @@ class Service:
                             reason = "admin_poll_completed_via_tg" if is_admin_triggered else "direct_account_delivered_via_tg"
                         else:
                             reason = "admin_poll_completed" if is_manual_poll else "direct_account_delivered"
-                        self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
-                        self._clear_tg_bot_delivery_state(row.get("upstream_order_code"))
+                        if transition("completed", reason, updates, ("waiting_fulfillment", "needs_manual_review")):
+                            self._clear_tg_bot_delivery_state(order_code)
                     elif (
                         self.is_tg_bot_delivery_ready()
                         and allow_tg_fallback
@@ -3869,7 +3857,7 @@ class Service:
                             "last_error_code": "TG_BOT_DELIVERY_PENDING",
                             "last_error_message": pending_msg,
                         })
-                        self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+                        touch_poll(updates, allowed=("waiting_fulfillment",))
                     else:
                         empty_msg = "上游显示已完成但未返回账号凭据，请核对 Canboso 订单"
                         if tg_fetch_note:
@@ -3879,8 +3867,8 @@ class Service:
                             "last_error_message": empty_msg,
                         })
                         reason = "admin_poll_empty_delivery" if is_admin_triggered else "direct_account_empty_delivery"
-                        self.ledger.transition(code, "needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
-                        if not is_admin_triggered:
+                        changed = transition("needs_manual_review", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                        if changed and not is_admin_triggered:
                             self.alert(code, "UPSTREAM_ERROR")
             else:
                 raw_slot_delivery = self._extract_order_delivery(item)
@@ -3901,7 +3889,7 @@ class Service:
                     "last_error_message": None,
                 })
                 reason = "admin_poll_completed" if is_manual_poll else "shared_fulfillment_completed"
-                self.ledger.transition(code, "completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
+                transition("completed", reason, updates, ("waiting_fulfillment", "needs_manual_review"))
             return self.public_row(self.ledger.get_code(code))
         if is_over_24h:
             if next_dot_state is not None:
@@ -3924,8 +3912,8 @@ class Service:
                 "last_error_code": "FULFILLMENT_TIMEOUT",
                 "last_error_message": "上游履约超过 24 小时仍未完成，请核对上游订单",
             })
-            self.ledger.transition(code, "needs_manual_review", "fulfillment_over_24h", updates, ("waiting_fulfillment",))
-            self.alert(code, "FULFILLMENT_TIMEOUT")
+            if transition("needs_manual_review", "fulfillment_over_24h", updates, ("waiting_fulfillment",)):
+                self.alert(code, "FULFILLMENT_TIMEOUT")
             return self.public_row(self.ledger.get_code(code))
         if next_dot_state is not None:
             updates["dot_fulfillment_json"] = json.dumps(next_dot_state, ensure_ascii=False)
@@ -3934,9 +3922,9 @@ class Service:
         recovered_from_error = bool(row.get("last_error_code"))
         if is_manual_poll:
             if state_changed:
-                self.ledger.transition(code, "needs_manual_review", "admin_poll_sync", updates, ("needs_manual_review",))
+                transition("needs_manual_review", "admin_poll_sync", updates, ("needs_manual_review",))
             else:
-                self.ledger.touch_poll(code, updates, allowed=("needs_manual_review",))
+                touch_poll(updates, allowed=("needs_manual_review",))
         else:
             if recovered_from_error:
                 updates.update({"last_error_code": None, "last_error_message": None})
@@ -3947,9 +3935,9 @@ class Service:
                     poll_reason = "direct_account_poll"
                 else:
                     poll_reason = "shared_poll"
-                self.ledger.transition(code, "waiting_fulfillment", poll_reason, updates, ("waiting_fulfillment",))
+                transition("waiting_fulfillment", poll_reason, updates, ("waiting_fulfillment",))
             else:
-                self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+                touch_poll(updates, allowed=("waiting_fulfillment",))
         return self.public_row(self.ledger.get_code(code))
 
     def _poll_dot_status_api(
@@ -3959,12 +3947,15 @@ class Service:
         *,
         is_manual_poll: bool,
         is_over_24h: bool,
+        on_poll_error: Optional[Callable[[Exception], None]] = None,
     ) -> dict[str, Any]:
         code = row["code"]
         order_code = str(row.get("upstream_order_code") or "").strip()
         try:
             response = self.dot_status_client.get_order_status(order_code, code)
         except (UpstreamTimeout, UpstreamError) as exc:
+            if on_poll_error is not None:
+                on_poll_error(exc)
             err_text = self._format_upstream_exception("查询上游订单失败", exc)
             if is_over_24h:
                 now_timeout = now_iso()
@@ -3994,8 +3985,10 @@ class Service:
                 logger.warning("manual dot status poll failed code=%s detail=%s", code, err_text)
                 self.ledger.touch_poll(code, {"last_polled_at": now_iso()}, allowed=("needs_manual_review",))
                 return self.public_row(self.ledger.get_code(code))
-            return self._handle_poll_failure(code, err_text)
+            return self._handle_poll_failure(code, row["upstream_order_code"], err_text)
         except Exception as exc:
+            if on_poll_error is not None:
+                on_poll_error(exc)
             err_text = f"查询上游订单异常：{type(exc).__name__}"
             if is_over_24h:
                 now_timeout = now_iso()
@@ -4025,7 +4018,7 @@ class Service:
                 logger.warning("manual dot status poll failed code=%s detail=%s", code, err_text)
                 self.ledger.touch_poll(code, {"last_polled_at": now_iso()}, allowed=("needs_manual_review",))
                 return self.public_row(self.ledger.get_code(code))
-            return self._handle_poll_failure(code, err_text)
+            return self._handle_poll_failure(code, row["upstream_order_code"], err_text)
 
         raw_status = str(response.get("status") or "").strip().lower()
         now_poll = now_iso()
@@ -4180,13 +4173,15 @@ class Service:
             "last_error_message": "Canboso 已终止订单，请核对钱包退款和买家交付。",
         }
 
-    def _record_canboso_cancellation(self, code: str, status: str, updates: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    def _record_canboso_cancellation(
+        self, code: str, order_code: str, status: str, updates: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
         self.ledger.transition(code, "needs_manual_review", "canboso_order_cancelled", {
             **(updates or {}), **self._canboso_cancellation(status),
-        }, ("waiting_fulfillment",))
+        }, ("waiting_fulfillment",), expected_upstream_order_code=order_code)
         return self.public_row(self.ledger.get_code(code))
 
-    def _handle_poll_failure(self, code: str, error_message: str = "upstream error") -> dict[str, Any]:
+    def _handle_poll_failure(self, code: str, order_code: str, error_message: str) -> dict[str, Any]:
         current = self.ledger.get_code(code)
         updates = {
             "last_error_code": "UPSTREAM_ERROR",
@@ -4195,21 +4190,23 @@ class Service:
         }
         already_in_poll_error = bool(current and current.get("last_error_code") == "UPSTREAM_ERROR")
         if already_in_poll_error:
-            self.ledger.touch_poll(code, updates, allowed=("waiting_fulfillment",))
+            changed = self.ledger.touch_poll(code, updates, expected_upstream_order_code=order_code)
         else:
-            self.ledger.transition(
+            changed = self.ledger.transition(
                 code,
                 "waiting_fulfillment",
                 "poll_upstream_error",
                 updates,
                 ("waiting_fulfillment",),
+                expected_upstream_order_code=order_code,
             )
-        logger.warning(
-            "fulfillment poll failed; keeping waiting_fulfillment code=%s repeated=%s detail=%s",
-            code,
-            already_in_poll_error,
-            error_message,
-        )
+        if changed:
+            logger.warning(
+                "fulfillment poll failed; keeping waiting_fulfillment code=%s repeated=%s detail=%s",
+                code,
+                already_in_poll_error,
+                error_message,
+            )
         return self.public_row(self.ledger.get_code(code))
 
     @staticmethod
@@ -5750,6 +5747,7 @@ class Service:
         sku_map: Optional[dict[str, dict[str, Any]]] = None,
         disputed_codes: Optional[set[str]] = None,
         resettable_codes: Optional[set[str]] = None,
+        uncertain_codes: Optional[set[str]] = None,
     ) -> dict[str, Any]:
         sku = (
             (sku_map or {}).get(row["sku_key"])
@@ -5785,10 +5783,7 @@ class Service:
         is_disputed = last_err == "CHANNEL16688_RECIPIENT_DISPUTED" or (
             disputed_codes is not None and row["code"] in disputed_codes
         )
-        unconfirmed_purchase = not row.get("upstream_order_code") and last_err in {
-            "PURCHASING_STUCK_RECOVERY",
-            "CANBOSO_PURCHASE_UNCONFIRMED",
-        }
+        unconfirmed_purchase = self._purchase_unconfirmed(row, uncertain_codes)
         can_reorder = bool(
             row["status"] == "needs_manual_review"
             and not is_dot_order
@@ -6595,7 +6590,11 @@ class Service:
             if hb_dt is not None:
                 stale_seconds = round(max(0.0, (datetime.now(timezone.utc) - hb_dt).total_seconds()), 1)
         consecutive_errors = int(raw_poller_health.get("consecutive_errors") or 0)
-        healthy = bool(alive and consecutive_errors < 5 and (stale_seconds is None or stale_seconds < max(interval * 3, 300)))
+        healthy = bool(
+            alive and consecutive_errors < 5
+            and raw_poller_health.get("last_error") != "poll_sweep_incomplete"
+            and (stale_seconds is None or stale_seconds < max(interval * 3, 300))
+        )
         status_label = "healthy" if healthy else ("degraded" if alive else "stopped")
         return {
             "alive": alive,
@@ -6606,6 +6605,7 @@ class Service:
             "last_heartbeat_at": heartbeat,
             "last_run_at": last_tick or last_fast,
             "last_error": raw_poller_health.get("last_error"),
+            "last_sweep": raw_poller_health.get("last_sweep"),
             "consecutive_errors": consecutive_errors,
             "interval_seconds": int(raw_poller_health.get("interval_seconds") or interval),
             "stale_seconds": stale_seconds,
@@ -7591,6 +7591,7 @@ class Service:
         rules = self.agiso_sku_rules(enabled_only=True)
         valid_skus = set(SKUS.keys())
         matched_deliveries: list[dict[str, Any]] = []
+        refund_blocked = False
         unmapped_num_iids: list[str] = []
         oversized_oids: list[str] = []
 
@@ -7632,6 +7633,9 @@ class Service:
                     goods_no=goods_no,
                     code_factory=lambda key=sku_key: self._new_code(key),
                 )
+                if delivery is None:
+                    refund_blocked = True
+                    break
                 matched_deliveries.append(delivery)
 
         if oversized_oids:
@@ -7649,6 +7653,12 @@ class Service:
             self._agiso_alert(f"qty-limit:{tid}", "阿奇索大额数量订单需人工审核", f"淘宝订单 {tid}：{detail}")
 
         if not matched_deliveries:
+            if refund_blocked:
+                self.ledger.record_agiso_event(
+                    source=source, from_platform=from_platform, aopic=aopic, tid=tid,
+                    status="refund_blocked", detail="存在未关闭或已成功的退款，跳过自动制码", payload_summary=summary,
+                )
+                return {"status": "refund_blocked", "tid": tid, "codes": [], "retry_webhook": False}
             detail = f"未命中任何 SKU 映射规则，已安全忽略（num_iids={','.join(sorted(set(unmapped_num_iids))) or '-'}）"
             self.ledger.record_agiso_event(
                 source=source,
@@ -7704,6 +7714,17 @@ class Service:
                     payload_summary=payload_summary,
                 )
                 return {"status": "already_revoked", "tid": tid, "codes": codes, "deliveries": existing, "retry_webhook": False}
+            if any(self.ledger.has_active_agiso_refund(tid, oid) for oid in {item["oid"] for item in active}):
+                self.ledger.record_agiso_event(
+                    source=source,
+                    from_platform=from_platform,
+                    aopic=aopic,
+                    tid=tid,
+                    status="refund_blocked",
+                    detail="存在未关闭或已成功的退款，跳过自动发码",
+                    payload_summary=payload_summary,
+                )
+                return {"status": "refund_blocked", "tid": tid, "codes": [], "retry_webhook": False}
             if active and all(item["delivery_status"] == "delivered" for item in active):
                 self.ledger.record_agiso_event(
                     source=source,
@@ -7734,6 +7755,7 @@ class Service:
             updated = self.ledger.update_agiso_trade_deliveries(
                 tid,
                 {"delivery_status": "failed", "last_error": error_text},
+                codes=codes,
             )
             self.ledger.record_agiso_event(
                 source=source,
@@ -7773,7 +7795,7 @@ class Service:
             try:
                 self.agiso.create_order_result(tid, content, alds_type=1)
                 result_created = True
-                self.ledger.update_agiso_trade_deliveries(tid, {"result_created": 1})
+                self.ledger.update_agiso_trade_deliveries(tid, {"result_created": 1}, codes=codes)
             except AgisoError as exc:
                 errors.append(f"CreateOrderResult: {exc.message}")
                 transient_core_failure = transient_core_failure or exc.transient
@@ -7784,7 +7806,7 @@ class Service:
             try:
                 self.agiso.logistics_dummy_send([tid])
                 dummy_sent = True
-                self.ledger.update_agiso_trade_deliveries(tid, {"dummy_sent": 1})
+                self.ledger.update_agiso_trade_deliveries(tid, {"dummy_sent": 1}, codes=codes)
             except AgisoError as exc:
                 errors.append(f"LogisticsDummySend: {exc.message}")
                 transient_core_failure = transient_core_failure or exc.transient
@@ -7795,7 +7817,7 @@ class Service:
             try:
                 self.agiso.send_tb_app_card(tid)
                 card_sent = True
-                self.ledger.update_agiso_trade_deliveries(tid, {"card_sent": 1})
+                self.ledger.update_agiso_trade_deliveries(tid, {"card_sent": 1}, codes=codes)
             except AgisoError as exc:
                 errors.append(f"SendTbAppCard: {exc.message}")
                 if err16_exc is None and self._is_agiso_error_16(exc):
@@ -7806,44 +7828,22 @@ class Service:
             try:
                 self.agiso.send_ww_msg(tid, msg)
                 ww_sent = True
-                self.ledger.update_agiso_trade_deliveries(tid, {"ww_sent": 1})
+                self.ledger.update_agiso_trade_deliveries(tid, {"ww_sent": 1}, codes=codes)
             except AgisoError as exc:
                 errors.append(f"WwMsg/Send: {exc.message}")
                 if err16_exc is None and self._is_agiso_error_16(exc):
                     err16_exc = exc
 
-        need_result = self.settings.agiso_auto_create_result
-        need_dummy = self.settings.agiso_auto_dummy_send
-        need_card = self.settings.agiso_auto_send_tb_card and need_result
-        need_ww = self.settings.agiso_auto_send_ww_msg
-
-        all_done = (
-            (not need_result or result_created)
-            and (not need_dummy or dummy_sent)
-            and (not need_card or card_sent)
-            and (not need_ww or ww_sent)
-        )
-        any_done = result_created or dummy_sent or card_sent or ww_sent
-        if all_done:
-            final_status = "delivered"
-            last_error = None
-        elif any_done:
-            final_status = "partial"
-            last_error = "; ".join(errors)[:450] or "部分发货步骤未完成"
-        else:
-            final_status = "failed"
-            last_error = "; ".join(errors)[:450] or "发货失败"
-
+        progress = {
+            "result_created": int(result_created), "dummy_sent": int(dummy_sent),
+            "card_sent": int(card_sent), "ww_sent": int(ww_sent),
+        }
+        final_status = self._agiso_delivery_status(progress)
+        last_error = None
+        if final_status != "delivered":
+            last_error = "; ".join(errors)[:450] or ("部分发货步骤未完成" if final_status == "partial" else "发货失败")
         updated = self.ledger.update_agiso_trade_deliveries(
-            tid,
-            {
-                "delivery_status": final_status,
-                "result_created": int(result_created),
-                "dummy_sent": int(dummy_sent),
-                "card_sent": int(card_sent),
-                "ww_sent": int(ww_sent),
-                "last_error": last_error,
-            },
+            tid, {**progress, "delivery_status": final_status, "last_error": last_error}, codes=codes,
         )
         if final_status != "delivered" and err16_exc is not None:
             self._record_agiso_error_event(
@@ -7889,6 +7889,17 @@ class Service:
             "retry_webhook": final_status == "failed" and transient_core_failure,
         }
 
+    def _agiso_delivery_status(self, progress: dict[str, Any]) -> str:
+        required = {
+            "result_created": self.settings.agiso_auto_create_result,
+            "dummy_sent": self.settings.agiso_auto_dummy_send,
+            "card_sent": self.settings.agiso_auto_send_tb_card and self.settings.agiso_auto_create_result,
+            "ww_sent": self.settings.agiso_auto_send_ww_msg,
+        }
+        if all(progress[step] for step, enabled in required.items() if enabled):
+            return "delivered"
+        return "partial" if any(progress[step] for step in required) else "failed"
+
     def handle_agiso_refund(
         self,
         payload: dict[str, Any],
@@ -7902,31 +7913,8 @@ class Service:
         refund_fee = str(payload.get("RefundFee") or "").strip()
         summary = self._summarize_agiso_payload(payload)
 
-        candidate_codes: list[str] = []
-        seen: set[str] = set()
-        for row in self.ledger.list_agiso_deliveries_for_refund(tid, oid):
-            if row["code"] not in seen:
-                seen.add(row["code"])
-                candidate_codes.append(row["code"])
-        if not candidate_codes and tid:
-            has_other_suborder_deliveries = bool(oid and oid != tid and self.ledger.list_agiso_deliveries_by_tid(tid))
-            if not has_other_suborder_deliveries:
-                for row in self.ledger.find_codes_by_external_order(tid):
-                    if row["code"] not in seen:
-                        seen.add(row["code"])
-                        candidate_codes.append(row["code"])
-
+        event_id, tid, candidate_codes = self.ledger.receive_agiso_refund(tid, oid, from_platform, aopic, summary)
         if not candidate_codes:
-            self.ledger.record_agiso_event(
-                source="webhook",
-                from_platform=from_platform,
-                aopic=aopic,
-                tid=tid,
-                oid=oid,
-                status="refund_no_code",
-                detail=f"未找到订单 {tid} 关联的兑换码（RefundId={refund_id or '-'}）",
-                payload_summary=summary,
-            )
             return {"status": "refund_no_code", "tid": tid, "oid": oid, "refund_id": refund_id}
 
         revoked_codes: list[str] = []
@@ -7934,28 +7922,16 @@ class Service:
         alerted_codes: list[str] = []
 
         for code in candidate_codes:
-            row = self.ledger.get_code(code)
-            if not row:
+            outcome, row = self.ledger.apply_agiso_refund(
+                code, tid, oid, event_id, self.settings.agiso_auto_revoke_on_refund,
+            )
+            if outcome == "revoked":
+                revoked_codes.append(code)
                 continue
-            if self.settings.agiso_auto_revoke_on_refund and row["status"] == "unused":
-                changed = self.ledger.transition(
-                    code,
-                    "revoked",
-                    f"agiso_refund:{aopic}:{refund_id or tid}",
-                    {
-                        "last_error_code": "REFUNDED",
-                        "last_error_message": f"淘宝退款自动作废（RefundId={refund_id or tid}）",
-                    },
-                    ("unused",),
-                )
-                if changed:
-                    self.ledger.mark_agiso_delivery_revoked(code)
-                    revoked_codes.append(code)
-                    continue
-                row = self.ledger.get_code(code)
-            if row["status"] == "revoked":
-                self.ledger.mark_agiso_delivery_revoked(code)
+            if outcome == "already_revoked":
                 already_revoked.append(code)
+                continue
+            if outcome != "alert":
                 continue
             alerted_codes.append(code)
             is_unused = row["status"] == "unused"
@@ -7980,20 +7956,14 @@ class Service:
         elif revoked_codes:
             event_status = "refund_revoked"
             detail = f"买家未提货，已自动作废兑换码：{','.join(revoked_codes)}"
-        else:
+        elif already_revoked:
             event_status = "refund_already_revoked"
             detail = f"相关兑换码此前已作废：{','.join(already_revoked)}"
+        else:
+            event_status = "refund_ignored"
+            detail = "退款申请已关闭或无可处理的关联码，跳过本次通知"
 
-        self.ledger.record_agiso_event(
-            source="webhook",
-            from_platform=from_platform,
-            aopic=aopic,
-            tid=tid,
-            oid=oid,
-            status=event_status,
-            detail=detail,
-            payload_summary=summary,
-        )
+        self.ledger.finish_agiso_refund(event_id, event_status, detail)
         return {
             "status": event_status,
             "tid": tid,
@@ -8016,31 +7986,10 @@ class Service:
         refund_fee = str(payload.get("RefundFee") or "").strip()
         summary = self._summarize_agiso_payload(payload)
 
-        candidate_codes: list[str] = []
-        seen: set[str] = set()
-        for row in self.ledger.list_agiso_deliveries_for_refund(tid, oid):
-            if row["code"] not in seen:
-                seen.add(row["code"])
-                candidate_codes.append(row["code"])
-        if not candidate_codes and tid:
-            has_other_suborder_deliveries = bool(oid and oid != tid and self.ledger.list_agiso_deliveries_by_tid(tid))
-            if not has_other_suborder_deliveries:
-                for row in self.ledger.find_codes_by_external_order(tid):
-                    if row["code"] not in seen:
-                        seen.add(row["code"])
-                        candidate_codes.append(row["code"])
-
+        event_id, tid, candidate_codes = self.ledger.receive_agiso_refund(
+            tid, oid, from_platform, AOPIC_REFUND_CLOSED, summary,
+        )
         if not candidate_codes:
-            self.ledger.record_agiso_event(
-                source="webhook",
-                from_platform=from_platform,
-                aopic=AOPIC_REFUND_CLOSED,
-                tid=tid,
-                oid=oid,
-                status="refund_close_no_code",
-                detail=f"撤销退款未找到订单 {tid} 关联的兑换码（RefundId={refund_id or '-'}）",
-                payload_summary=summary,
-            )
             return {"status": "refund_close_no_code", "tid": tid, "oid": oid, "refund_id": refund_id}
 
         refund_succeeded = self.ledger.has_agiso_refund_success(tid, oid)
@@ -8072,18 +8021,10 @@ class Service:
                 and audit_reason in allowed_reasons
             )
             if can_auto_restore:
-                changed = self.ledger.transition(
-                    code,
-                    "unused",
-                    f"agiso_refund_closed:{refund_id or tid}",
-                    {
-                        "last_error_code": None,
-                        "last_error_message": None,
-                    },
-                    ("revoked",),
+                changed = self.ledger.restore_agiso_refund(
+                    code, tid, oid, refund_id, latest_audit["event_id"], self._agiso_delivery_status,
                 )
                 if changed:
-                    self.ledger.mark_agiso_delivery_restored(code)
                     restored_codes.append(code)
                     continue
                 refreshed = self.ledger.get_code(code)
@@ -8112,16 +8053,7 @@ class Service:
             event_status = "refund_close_noop"
             detail = f"撤销退款关联兑换码已处于可用或处理中状态：{','.join(already_active)}"
 
-        self.ledger.record_agiso_event(
-            source="webhook",
-            from_platform=from_platform,
-            aopic=AOPIC_REFUND_CLOSED,
-            tid=tid,
-            oid=oid,
-            status=event_status,
-            detail=detail,
-            payload_summary=summary,
-        )
+        self.ledger.finish_agiso_refund(event_id, event_status, detail)
         return {
             "status": event_status,
             "tid": tid,
@@ -8209,14 +8141,9 @@ class Service:
                     if ev_id in seen_refund_events:
                         continue
                     seen_refund_events.add(ev_id)
-                    pending_summary: dict[str, Any] = {}
-                    try:
-                        pending_summary = json.loads(pending.get("payload_summary") or "{}")
-                    except ValueError:
-                        pending_summary = {}
                     pending_aopic = int(pending["aopic"])
-                    replay_oid = str(pending.get("oid") or pending_summary.get("Oid") or entry_oid).strip()
-                    replay_refund_id = str(pending_summary.get("RefundId") or "").strip()
+                    replay_oid = str(pending.get("oid") or "").strip()
+                    replay_refund_id = pending["refund_id"]
                     dedupe_key = (pending_aopic, replay_oid, replay_refund_id)
                     if dedupe_key in seen_refund_keys:
                         continue
@@ -8311,7 +8238,7 @@ class Service:
                     "codes": [],
                 }
             return self.fulfill_agiso_trade(trade, source="admin_retry", from_platform="TbAlds", aopic=None)
-        if all(str(row.get("delivery_key") or "").startswith("native:") for row in existing):
+        if any(str(row.get("delivery_key") or "").startswith("native:") for row in existing):
             return {
                 "status": "already_bound_external",
                 "tid": clean_tid,

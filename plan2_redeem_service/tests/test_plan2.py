@@ -310,9 +310,90 @@ def test_timeout_after_charge_replay_reuses_idempotency_key(tmp_path):
     )
     assert first.json()["status"] == "needs_manual_review"
     original_key = app.state.ledger.get_code(code)["idempotency_key"]
+    blocked = c.post(f"/api/v1/admin/codes/{code}/retry", headers=ADMIN, json={
+        "force_new_order": True, "new_buyer_email": "new@example.com",
+    })
+    assert blocked.status_code == 409 and blocked.json()["error_code"] == "RETRY_NOT_AVAILABLE"
+    assert app.state.ledger.get_code(code)["idempotency_key"] == original_key
+    assert canboso.charge_count == 1
     retry = c.post(f"/api/v1/admin/codes/{code}/retry", headers=ADMIN, json={})
     assert retry.json()["status"] == "waiting_fulfillment"
     assert app.state.ledger.get_code(code)["idempotency_key"] == original_key
+    assert canboso.charge_count == 1
+
+
+def test_cancel_then_reorder_timeout_recovers_only_the_replacement_key(components, monkeypatch):
+    app, _, canboso, _, _ = components
+    service, ledger = app.state.service, app.state.ledger
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    service.redeem(code, "buyer@example.com", None, True)
+    first = ledger.get_code(code)
+    canboso.orders[first["upstream_order_code"]]["status"] = "cancelled"
+    service.poll(code)
+    purchase = canboso.purchase
+
+    def lose_response(key, payload):
+        purchase(key, payload)
+        raise UpstreamTimeout("after charge")
+
+    monkeypatch.setattr(canboso, "purchase", lose_response)
+    assert service.replay(code, force_new_order=True)[1] == "UPSTREAM_TIMEOUT"
+    second = ledger.get_code(code)
+    assert second["idempotency_key"] != first["idempotency_key"]
+    assert service.replay(code, force_new_order=True)[1] == "RETRY_NOT_AVAILABLE"
+    assert ledger.claim_purchase_retry(code, first["idempotency_key"], "admin_retry") == "RETRY_NOT_AVAILABLE"
+    monkeypatch.setattr(canboso, "purchase", purchase)
+    assert service.replay(code)[1] is None
+    recovered = ledger.get_code(code)
+    assert recovered["idempotency_key"] == second["idempotency_key"]
+    assert recovered["upstream_order_code"] != first["upstream_order_code"]
+    assert canboso.charge_count == 2
+
+
+@pytest.mark.parametrize("failure", ["timeout", "missing_order", "gateway", "stuck"])
+def test_uncertain_purchase_stays_blocked_after_failed_preflight(components, monkeypatch, failure):
+    app, _, canboso, _, _ = components
+    service, ledger = app.state.service, app.state.ledger
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    purchase = canboso.purchase
+
+    def lost_response(key, payload):
+        purchase(key, payload)
+        if failure == "timeout":
+            raise UpstreamTimeout("timeout after charge")
+        if failure == "gateway":
+            raise UpstreamError(502, "bad gateway")
+        if failure == "stuck":
+            raise RuntimeError("interrupted")
+        return {"order": {}}
+
+    monkeypatch.setattr(canboso, "purchase", lost_response)
+    if failure == "stuck":
+        with pytest.raises(RuntimeError, match="interrupted"):
+            service.redeem(code, "buyer@example.com", None, True)
+        stale = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        ledger.transition(code, "purchasing", "age_for_recovery", {"updated_at": stale})
+        assert service.recover_stuck_purchasing() == [code]
+    else:
+        service.redeem(code, "buyer@example.com", None, True)
+    original = ledger.get_code(code)
+    assert original["status"] == "needs_manual_review" and not original["upstream_order_code"]
+    assert not service.admin_detail(original)["can_reorder"]
+    monkeypatch.setattr(canboso, "purchase", purchase)
+    canboso.balance = 0
+    assert service.replay(code)[1] == "LOW_BALANCE"
+    canboso.balance = 1000
+    assert not service.admin_summary(ledger.get_code(code))["can_reorder"]
+    assert service.replay(code, force_new_order=True)[1] == "RETRY_NOT_AVAILABLE"
+    assert ledger.claim_purchase_retry(
+        code, original["idempotency_key"], "admin_reorder", force_new_order=True,
+        new_idempotency_key="different-key", new_payload_json=original["request_payload_json"],
+    ) == "RETRY_NOT_AVAILABLE"
+    assert service.replay(code)[1] is None
+    recovered = ledger.get_code(code)
+    assert recovered["idempotency_key"] == original["idempotency_key"]
+    assert recovered["request_payload_json"] == original["request_payload_json"]
+    assert recovered["upstream_order_code"] in canboso.orders
     assert canboso.charge_count == 1
 
 
@@ -2195,6 +2276,69 @@ def test_force_new_order_reorders_same_or_new_email_and_blocks_active_upstream(c
         assert re2["upstream_order_code"] != second_order
         assert re2["buyer_email"] == "fresh@gmail.com"
         assert any("[email:old@gmail.com->fresh@gmail.com]" in ev["reason"] for ev in re2["audit_events"])
+
+
+@pytest.mark.parametrize(
+    "old_result,manual,overdue",
+    [
+        ("completed", False, False), ("cancelled", False, False), ("paid", False, False),
+        ("processing", False, False), ("timeout", False, False), ("unexpected", False, False),
+        ("timeout", False, True), ("paid", False, True),
+        ("completed", True, False), ("cancelled", True, False), ("timeout", True, False),
+    ],
+)
+def test_late_poll_cannot_change_same_status_reorder(components, monkeypatch, old_result, manual, overdue):
+    app, _, canboso, _, mailer = components
+    service, ledger = app.state.service, app.state.ledger
+    code = service.issue("ultra_shared_slot", "taobao")["code"]
+    redeemed, error = service.redeem(code, "buyer@example.com", None, True)
+    assert not error and redeemed["status"] == "waiting_fulfillment"
+    previous = ledger.get_code(code)["upstream_order_code"]
+    if manual:
+        assert ledger.transition(code, "needs_manual_review", "manual_check")
+    if overdue:
+        old_ts = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        assert ledger.transition(code, "waiting_fulfillment", "old_submission", {"submitted_at": old_ts})
+
+    started, release = Event(), Event()
+    original_get = canboso.get_order
+
+    def delayed_get(order_code):
+        assert order_code == previous
+        started.set()
+        assert release.wait(10)
+        if old_result == "timeout":
+            raise UpstreamTimeout("temporary failure")
+        if old_result == "unexpected":
+            raise RuntimeError("unexpected failure")
+        order = {"orderCode": previous, "status": old_result}
+        if old_result != "paid":
+            order["payment"] = {"amountUsd": 123}
+        return {"orders": [order]}
+
+    monkeypatch.setattr(canboso, "get_order", delayed_get)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        late = pool.submit(service.poll, code, allow_manual_review=manual)
+        try:
+            assert started.wait(10)
+            monkeypatch.setattr(canboso, "get_order", original_get)
+            canboso.orders[previous]["status"] = "cancelled"
+            service.poll(code, allow_manual_review=manual)
+            reordered, error = service.replay(code, force_new_order=True)
+            assert not error and reordered["upstream_order_code"] != previous
+            if manual:
+                assert ledger.transition(code, "needs_manual_review", "new_manual_check")
+            # Distinguish a stale touch even if both purchases happened within one second.
+            assert ledger.touch_poll(code, {"last_polled_at": None}, allowed=("waiting_fulfillment", "needs_manual_review"))
+            new_row = ledger.get_code(code)
+            new_audit = ledger.audit(code)
+            sent_count = len(mailer.sent)
+        finally:
+            release.set()
+        assert late.result()["status"] == new_row["status"]
+    assert ledger.get_code(code) == new_row
+    assert ledger.audit(code) == new_audit
+    assert len(mailer.sent) == sent_count
 
 
 def test_poll_over_24h_queries_upstream_before_timing_out(components):

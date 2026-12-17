@@ -255,16 +255,37 @@ def create_app(
         "fast_interval_seconds": max(10, int(getattr(settings, "fast_poll_interval_seconds", 60) or 60)),
     }
 
-    async def run_poll_sweep(*, fast_only: bool = False) -> dict[str, int | bool]:
+    def poll_one(code: str) -> str | None:
+        failure: str | None = None
+
+        def record_error(exc: Exception) -> None:
+            nonlocal failure
+            if isinstance(exc, (UpstreamTimeout, TimeoutError)):
+                failure = "timeout"
+            elif isinstance(exc, UpstreamError) and exc.status_code == 429:
+                failure = "cooldown"
+            else:
+                failure = "error"
+
+        try:
+            service.poll(code, on_poll_error=record_error)
+        except Exception as exc:
+            if failure is None:
+                record_error(exc)
+            logger.warning("background poll failed error=%s", type(exc).__name__)
+            service.alert(code, "UPSTREAM_ERROR")
+        return failure
+
+    async def _run_poll_sweep(*, fast_only: bool = False) -> dict[str, int | bool]:
         try:
             recovered = await asyncio.to_thread(service.recover_stuck_purchasing)
             if recovered:
-                logger.warning("recovered stuck purchasing codes=%s", ",".join(recovered))
+                logger.warning("recovered stuck purchasing count=%s", len(recovered))
         except Exception as exc:
             logger.warning("stuck purchasing recovery failed error=%s", type(exc).__name__)
         if fast_only:
             recent_cutoff = (datetime.now(timezone.utc).astimezone() - timedelta(hours=2)).isoformat()
-            rows, _ = await asyncio.to_thread(
+            rows, eligible = await asyncio.to_thread(
                 ledger.list_codes,
                 (
                     "status='waiting_fulfillment' AND ("
@@ -280,7 +301,7 @@ def create_app(
                 "poll_oldest_first",
             )
         else:
-            rows, _ = await asyncio.to_thread(
+            rows, eligible = await asyncio.to_thread(
                 ledger.list_codes,
                 "status='waiting_fulfillment'",
                 (),
@@ -288,75 +309,69 @@ def create_app(
                 0,
                 "poll_oldest_first",
             )
-        polled = 0
+        oldest = None
+        if rows:
+            first = rows[0]
+            oldest = service._parse_iso_dt(first.get("last_polled_at") or first.get("submitted_at") or first.get("created_at"))
+        oldest_wait = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds())) if oldest else None
+        attempted = succeeded = 0
         stopped_reason = ""
         consecutive_timeouts = 0
-        canboso_paused = False
-        canboso_polled = 0
+        canboso_attempted = False
         cooldown_fn = getattr(canboso, "cooldown_remaining", None)
         order_delay = max(0.0, float(settings.poll_order_delay_seconds))
+
+        def cooling_down() -> bool:
+            remaining = float(cooldown_fn("orders") or 0.0) if callable(cooldown_fn) else 0.0
+            if remaining <= 0:
+                return False
+            logger.warning(
+                "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
+                remaining, attempted, len(rows),
+            )
+            return True
+
         for row in rows:
             is_dot = parse_dot_state(row.get("dot_fulfillment_json")).get("provider") == "dot_email"
-            if is_dot:
-                try:
-                    await asyncio.to_thread(service.poll, row["code"])
-                    polled += 1
-                except Exception as exc:
-                    logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
-                    await asyncio.to_thread(service.alert, row["code"], "UPSTREAM_ERROR")
-                continue
-            if canboso_paused:
-                continue
-            if callable(cooldown_fn):
-                remaining = float(cooldown_fn("orders") or 0.0)
-                if remaining > 0:
+            if not is_dot:
+                if stopped_reason:
+                    continue
+                if cooling_down():
                     stopped_reason = "cooldown"
-                    canboso_paused = True
-                    logger.warning(
-                        "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
-                        remaining,
-                        polled,
-                        len(rows),
-                    )
                     continue
-            if canboso_polled > 0 and order_delay > 0:
-                await asyncio.sleep(order_delay)
-                if callable(cooldown_fn):
-                    remaining = float(cooldown_fn("orders") or 0.0)
-                    if remaining > 0:
+                if canboso_attempted and order_delay > 0:
+                    await asyncio.sleep(order_delay)
+                    if cooling_down():
                         stopped_reason = "cooldown"
-                        canboso_paused = True
-                        logger.warning(
-                            "background poll paused for canboso cooldown remaining=%.1fs processed=%s/%s",
-                            remaining,
-                            polled,
-                            len(rows),
-                        )
                         continue
-            timeouts_before = int(getattr(canboso, "timeout_count", 0) or 0)
-            try:
-                await asyncio.to_thread(service.poll, row["code"])
-                polled += 1
-                canboso_polled += 1
-            except Exception as exc:
-                logger.warning("background poll failed code=%s error=%s", row["code"], type(exc).__name__)
-                await asyncio.to_thread(service.alert, row["code"], "UPSTREAM_ERROR")
-            timeouts_after = int(getattr(canboso, "timeout_count", 0) or 0)
-            if timeouts_after > timeouts_before:
-                consecutive_timeouts += 1
-                if consecutive_timeouts >= 2:
-                    stopped_reason = "timeout"
-                    canboso_paused = True
-                    logger.warning(
-                        "background poll aborted after %s consecutive canboso timeouts processed=%s/%s",
-                        consecutive_timeouts,
-                        polled,
-                        len(rows),
-                    )
-                    continue
-            else:
-                consecutive_timeouts = 0
-        return {"total": len(rows), "polled": polled, "aborted": bool(stopped_reason)}
+                canboso_attempted = True
+            attempted += 1
+            failure = await asyncio.to_thread(poll_one, row["code"])
+            if failure is None:
+                succeeded += 1
+            if is_dot:
+                continue
+            consecutive_timeouts = consecutive_timeouts + 1 if failure == "timeout" else 0
+            if failure == "cooldown":
+                stopped_reason = "cooldown"
+            elif consecutive_timeouts >= 2:
+                stopped_reason = "timeout"
+                logger.warning(
+                    "background poll aborted after %s consecutive canboso timeouts processed=%s/%s",
+                    consecutive_timeouts, attempted, len(rows),
+                )
+        counts = {"attempted": attempted, "succeeded": succeeded, "failed": attempted - succeeded}
+        poller_health["last_sweep"] = {
+            "fast_only": fast_only, "eligible": eligible, "selected": len(rows),
+            **counts, "polled": attempted, "unprocessed": eligible - succeeded,
+            "stop_reason": stopped_reason or None, "oldest_wait_seconds": oldest_wait,
+        }
+        return {"total": len(rows), "polled": attempted, "aborted": bool(stopped_reason), **counts}
+
+    async def run_poll_sweep(*, fast_only: bool = False) -> dict[str, int | bool]:
+        # Existing direct sweep callers expect exactly these keys and count attempts as polled.
+        result = await _run_poll_sweep(fast_only=fast_only)
+        return {key: result[key] for key in ("total", "polled", "aborted")}
 
     async def run_fast_poll_sweep() -> dict[str, int | bool]:
         return await run_poll_sweep(fast_only=True)
@@ -366,16 +381,18 @@ def create_app(
         run_regular: bool,
         sweep_fn: Any = None,
     ) -> dict[str, Any]:
-        target_sweep = sweep_fn or run_poll_sweep
-        now_iso_str = datetime.now(timezone.utc).astimezone().isoformat()
+        target_sweep = _run_poll_sweep if sweep_fn is None or sweep_fn is run_poll_sweep else sweep_fn
         try:
+            res = await target_sweep(fast_only=not run_regular)
+            succeeded = res.get("succeeded", res.get("polled", 0))
+            if res.get("aborted") or res.get("failed") or succeeded < res.get("total", 0):
+                poller_health["consecutive_errors"] += 1
+                poller_health["last_error"] = "poll_sweep_incomplete"
+                return {"ok": False, "result": res, "error": "poll_sweep_incomplete"}
+            now_iso_str = datetime.now(timezone.utc).astimezone().isoformat()
             if run_regular:
-                res = await target_sweep(fast_only=False)
                 poller_health["last_tick_at"] = now_iso_str
-                poller_health["last_fast_tick_at"] = now_iso_str
-            else:
-                res = await target_sweep(fast_only=True)
-                poller_health["last_fast_tick_at"] = now_iso_str
+            poller_health["last_fast_tick_at"] = now_iso_str
             poller_health["consecutive_errors"] = 0
             poller_health["last_error"] = None
             return {"ok": True, "result": res}
@@ -409,6 +426,8 @@ def create_app(
                 else:
                     err_count = int(poller_health.get("consecutive_errors") or 1)
                     sleep_for = min(300, max(5, 5 * (2 ** min(err_count - 1, 6))))
+                    if outcome.get("error") == "poll_sweep_incomplete":
+                        sleep_for = max(fast_interval, sleep_for)
                 await asyncio.sleep(sleep_for)
         except asyncio.CancelledError:
             poller_health["alive"] = False
@@ -707,6 +726,7 @@ def create_app(
     @app.get("/api/v1/health")
     def health() -> dict[str, Any]:
         formatted_poller = dict(service._format_poller_health(poller_health))
+        formatted_poller.pop("last_sweep", None)
         formatted_poller["last_error"] = "error_recorded" if formatted_poller.get("last_error") else None
         return {
             "status": "ok",
@@ -1315,6 +1335,7 @@ def create_app(
         sku_map = ledger.get_all_skus()
         review_codes = [row["code"] for row in rows if row["status"] == "needs_manual_review"]
         disputed_codes = ledger.list_disputed_16688_codes(review_codes)
+        uncertain_codes = ledger.unconfirmed_purchases(review_codes)
         resettable_codes = ledger.list_resettable_codes(rows)
         return {
             "items": [
@@ -1322,6 +1343,7 @@ def create_app(
                     row,
                     sku_map=sku_map,
                     disputed_codes=disputed_codes,
+                    uncertain_codes=uncertain_codes,
                     resettable_codes=resettable_codes,
                 )
                 for row in rows
@@ -1476,7 +1498,7 @@ def create_app(
                 "UPSTREAM_ORDER_ACTIVE": "原上游订单尚未取消，禁止重下新单（防止重复扣款）；请先点“同步上游状态”确认已取消",
                 "INVALID_EMAIL": "新的收件邮箱格式不对，请检查后再试",
                 "WARRANTY_SAME_AS_STORE_EMAIL": "新买家邮箱不能填店铺会员邮箱，请填买家自己的常用管理员 Gmail",
-                "ORDER_NOT_ELIGIBLE": "16688 单号或订单状态不符合领货条件，已拦截重试",
+                "ORDER_NOT_ELIGIBLE": "单号、订单状态或退款记录不符合提货条件，已拦截重试",
                 "CHANNEL16688_OPENAPI_PAUSED": "16688 暂停 OpenAPI，请在商家后台核验订单后再试",
                 "MERCHANT_RECIPIENT_CONFIRMATION_REQUIRED": "请和买家核对收邀请邮箱，并确认它与原请求一致。邮箱不一致时请停止续单。",
                 "PRICE_LIMIT_EXCEEDED": "上游现价还是高于上限，确认接受再勾选放行重试",
@@ -1971,6 +1993,7 @@ def create_app(
             messages = {
                 "CODE_NOT_FOUND": "没找到这个兑换码",
                 "DOT_NOT_APPLICABLE": "当前订单类型或状态不支持 Dot 派单",
+                "ORDER_NOT_ELIGIBLE": "关联交易存在退款或作废记录，已拦截派单",
                 "DOT_CONFLICT_EXISTING_UPSTREAM": "该订单已有有效非 Dot 上游单号，为防重复扣费已拦截 Dot 派单",
                 "INVALID_EMAIL": "该订单缺少有效的买家管理员邮箱，无法派单",
                 "DOT_ALREADY_DISPATCHED": "该订单已派单，如需重新发送请勾选强制重发（force=true）",

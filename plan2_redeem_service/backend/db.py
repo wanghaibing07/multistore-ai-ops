@@ -51,11 +51,14 @@ DOT_IRREVERSIBLE_AUDIT_REASONS = (
     "admin_manual_canboso_purchase_16688_api_paused",
     "16688_openapi_paused_auto_purchase",
 )
-PURCHASE_ATTEMPT_AUDIT_REASONS = (
+UNCONFIRMED_PURCHASE_REASONS = (
     "upstream_timeout",
     "upstream_error",
     "upstream_purchase_unconfirmed",
     "purchasing_stuck_recovery",
+)
+PURCHASE_ATTEMPT_AUDIT_REASONS = (
+    *UNCONFIRMED_PURCHASE_REASONS,
     "canboso_purchase_cancelled",
     "canboso_order_cancelled",
     "shared_order_accepted",
@@ -503,6 +506,8 @@ class Ledger:
                 return "busy", current
             if current["upstream_order_code"] or self._was_consumed(c, code, current["last_error_code"]):
                 return "spent", current
+            if current["channel"] == "taobao" and self._has_active_agiso_refund(c, current):
+                return "ineligible", current
             existing = (current["external_order_id"] or "").strip()
             if current["channel"] == "16688":
                 if verified_trade_no and existing and existing != verified_trade_no:
@@ -533,16 +538,25 @@ class Ledger:
             return "claimed", current
 
     @staticmethod
-    def _was_consumed(c: sqlite3.Connection, code: str, last_error: Optional[str]) -> bool:
-        if last_error == "CHANNEL16688_RECIPIENT_DISPUTED":
+    def _was_consumed(c: sqlite3.Connection, code: str, last_error: Optional[str], *, retry_key: str = "") -> bool:
+        # Disputes apply to the code forever. Accepted orders apply to their own
+        # request only when recovering a replacement with its exact existing key.
+        if Ledger._is_disputed_16688(c, code, last_error):
             return True
+        start = 0
+        if retry_key.startswith((f"redeem:{code}:reorder:", f"redeem:{code}:canboso:")):
+            start = c.execute(
+                """SELECT COALESCE(MAX(event_id), 0) FROM audit_events
+                   WHERE code=? AND to_status='purchasing' AND
+                   (reason GLOB 'admin_reorder*' OR reason GLOB 'admin_switch_dot_to_canboso*')""",
+                (code,),
+            ).fetchone()[0]
         if c.execute(
-            """SELECT 1 FROM audit_events WHERE code=? AND reason IN (
+            """SELECT 1 FROM audit_events WHERE code=? AND event_id>? AND reason IN (
                'shared_order_accepted','exclusive_order_accepted','exclusive_delivered',
-               'exclusive_fulfillment_completed','exclusive_auto_warranty_submitted','canboso_purchase_cancelled',
-               '16688_recipient_disputed','16688_platform_resold_redeemed_code',
-               '16688_consumed_unsold_stock') LIMIT 1""",
-            (code,),
+               'exclusive_fulfillment_completed','exclusive_auto_warranty_submitted','canboso_purchase_cancelled')
+               LIMIT 1""",
+            (code, start),
         ).fetchone() is not None:
             return True
         reset_row = c.execute(
@@ -555,7 +569,7 @@ class Ledger:
         return (
             c.execute(
                 "SELECT 1 FROM audit_events WHERE code=? AND reason IN ('dot_email_dispatched', 'admin_dot_dispatched') AND event_id>? LIMIT 1",
-                (code, reset_id),
+                (code, max(reset_id, start)),
             ).fetchone()
             is not None
         )
@@ -728,7 +742,8 @@ class Ledger:
     @staticmethod
     def _extract_agiso_refund_id(payload_summary: Optional[str]) -> str:
         try:
-            return str((json.loads(payload_summary or "{}")).get("RefundId") or "").strip()
+            payload = json.loads(payload_summary or "{}")
+            return str(payload.get("RefundId") or "").strip() if isinstance(payload, dict) else ""
         except (TypeError, ValueError):
             return ""
 
@@ -746,33 +761,11 @@ class Ledger:
         else:
             tid = (row.get("external_order_id") or "").strip()
             oid = ""
-        if not tid:
-            return False
-        events = conn.execute(
-            "SELECT aopic, oid, payload_summary FROM agiso_events WHERE tid=? AND aopic IN (256, 65536, 32768) ORDER BY event_id ASC",
-            (tid,),
-        ).fetchall()
-        open_refunds: list[tuple[str, str]] = []
-        for event in events:
-            event_oid = (event["oid"] or "").strip()
-            if oid and event_oid and event_oid not in {oid, tid}:
-                continue
-            aopic = int(event["aopic"]) if event["aopic"] is not None else 0
-            if aopic == 65536:
-                return True
-            if aopic == 256:
-                open_refunds.append((event_oid, self._extract_agiso_refund_id(event["payload_summary"])))
-            elif aopic == 32768:
-                closed_rid = self._extract_agiso_refund_id(event["payload_summary"])
-                remaining: list[tuple[str, str]] = []
-                for item_oid, item_rid in open_refunds:
-                    if closed_rid and item_rid == closed_rid:
-                        continue
-                    if not closed_rid and not item_rid and item_oid == event_oid:
-                        continue
-                    remaining.append((item_oid, item_rid))
-                open_refunds = remaining
-        return bool(open_refunds)
+        return bool(self._active_agiso_refunds(conn, tid, oid))
+
+    def purchase_blocked_by_refund(self, row: dict[str, Any]) -> bool:
+        with closing(self.connect()) as conn:
+            return row.get("channel") == "taobao" and self._has_active_agiso_refund(conn, row)
 
     @staticmethod
     def _is_switched_from_dot_tombstone(row: dict[str, Any]) -> bool:
@@ -941,6 +934,23 @@ class Ledger:
         with closing(self.connect()) as conn:
             return self._has_purchase_attempt(conn, code)
 
+    @staticmethod
+    def _unconfirmed_purchases(conn: sqlite3.Connection, codes: list[str]) -> set[str]:
+        # A later failed preflight can overwrite last_error_code without resolving a prior charge.
+        if not codes:
+            return set()
+        marks = ",".join("?" for _ in codes)
+        reasons = ",".join("?" for _ in UNCONFIRMED_PURCHASE_REASONS)
+        return {row["code"] for row in conn.execute(
+            f"""SELECT DISTINCT code FROM audit_events
+                WHERE code IN ({marks}) AND reason IN ({reasons})""",
+            (*codes, *UNCONFIRMED_PURCHASE_REASONS),
+        )}
+
+    def unconfirmed_purchases(self, codes: list[str]) -> set[str]:
+        with closing(self.connect()) as conn:
+            return self._unconfirmed_purchases(conn, codes)
+
     def can_reset_to_unused(self, row: dict[str, Any]) -> bool:
         if not self._is_reset_candidate_row(row, allow_dot_zero_cost=True):
             return False
@@ -1071,11 +1081,16 @@ class Ledger:
             allowed_preflight_reasons=("LOW_BALANCE",),
         )
 
-    def transition(self, code: str, to_status: str, reason: str, updates: Optional[dict[str, Any]] = None, allowed: Optional[tuple[str, ...]] = None) -> bool:
+    def transition(
+        self, code: str, to_status: str, reason: str, updates: Optional[dict[str, Any]] = None,
+        allowed: Optional[tuple[str, ...]] = None, *, expected_upstream_order_code: Optional[str] = None,
+    ) -> bool:
         updates = updates or {}
         with self.transaction(immediate=True) as c:
-            row = c.execute("SELECT status FROM codes WHERE code=?", (code,)).fetchone()
+            row = c.execute("SELECT status, upstream_order_code FROM codes WHERE code=?", (code,)).fetchone()
             if not row or (allowed and row["status"] not in allowed):
+                return False
+            if expected_upstream_order_code is not None and (row["upstream_order_code"] or "") != expected_upstream_order_code:
                 return False
             old = row["status"]
             values = {"status": to_status, "updated_at": now_iso(), **updates}
@@ -1084,10 +1099,15 @@ class Ledger:
             c.execute("INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)", (code, old, to_status, reason, values["updated_at"]))
             return True
 
-    def touch_poll(self, code: str, updates: dict[str, Any], allowed: tuple[str, ...] = ("waiting_fulfillment",)) -> bool:
+    def touch_poll(
+        self, code: str, updates: dict[str, Any], allowed: tuple[str, ...] = ("waiting_fulfillment",),
+        *, expected_upstream_order_code: Optional[str] = None,
+    ) -> bool:
         with self.transaction(immediate=True) as c:
-            row = c.execute("SELECT status FROM codes WHERE code=?", (code,)).fetchone()
+            row = c.execute("SELECT status, upstream_order_code FROM codes WHERE code=?", (code,)).fetchone()
             if not row or (allowed and row["status"] not in allowed):
+                return False
+            if expected_upstream_order_code is not None and (row["upstream_order_code"] or "") != expected_upstream_order_code:
                 return False
             values = {"updated_at": now_iso(), **updates}
             set_sql = ",".join(f"{k}=?" for k in values)
@@ -1139,13 +1159,15 @@ class Ledger:
     ) -> str:
         with self.transaction(immediate=True) as c:
             row = c.execute(
-                """SELECT status, channel, upstream_order_code, upstream_status, idempotency_key, request_payload_json,
+                """SELECT code, status, channel, upstream_order_code, upstream_status, idempotency_key, request_payload_json,
                    external_order_id, last_error_code, dot_fulfillment_json FROM codes WHERE code=?""",
                 (code,),
             ).fetchone()
             allowed_statuses = ("needs_manual_review", "waiting_fulfillment") if allow_switch_from_dot else ("needs_manual_review",)
             if not row or row["status"] not in allowed_statuses:
                 return "RETRY_NOT_AVAILABLE"
+            if row["channel"] == "taobao" and self._has_active_agiso_refund(c, dict(row)):
+                return "ORDER_NOT_ELIGIBLE"
             raw_dot = (row["dot_fulfillment_json"] or "").strip()
             dot_state: dict[str, Any] = {}
             if raw_dot:
@@ -1169,19 +1191,26 @@ class Ledger:
                 ):
                     return "UPSTREAM_ORDER_ACTIVE"
             if force_new_order:
+                if (row["idempotency_key"] or "") != idempotency_key and not allow_switch_from_dot:
+                    return "RETRY_NOT_AVAILABLE"
                 if self._is_disputed_16688(c, code, row["last_error_code"]):
                     return "RETRY_NOT_AVAILABLE"
                 if row["upstream_order_code"]:
                     upstream_state = str(row["upstream_status"] or "").strip().lower()
                     if upstream_state not in cancelled_statuses:
                         return "UPSTREAM_ORDER_ACTIVE"
+                elif not allow_switch_from_dot and (
+                    self._unconfirmed_purchases(c, [code])
+                    or row["last_error_code"] in ("UPSTREAM_TIMEOUT", "PURCHASING_STUCK_RECOVERY", "CANBOSO_PURCHASE_UNCONFIRMED")
+                ):
+                    return "RETRY_NOT_AVAILABLE"
                 if not new_idempotency_key or not new_payload_json:
                     return "RETRY_NOT_AVAILABLE"
             else:
                 if (row["upstream_order_code"] or row["idempotency_key"] != idempotency_key
                         or not row["request_payload_json"]):
                     return "RETRY_NOT_AVAILABLE"
-                if self._was_consumed(c, code, row["last_error_code"]):
+                if self._was_consumed(c, code, row["last_error_code"], retry_key=idempotency_key):
                     return "RETRY_NOT_AVAILABLE"
             existing = (row["external_order_id"] or "").strip()
             if trade_no and existing and existing != trade_no:
@@ -1397,11 +1426,13 @@ class Ledger:
         remark: str,
         goods_no: Optional[str],
         code_factory: Callable[[], str],
-    ) -> tuple[bool, dict[str, Any]]:
+    ) -> tuple[bool, Optional[dict[str, Any]]]:
         with self.transaction(immediate=True) as c:
             existing = c.execute("SELECT * FROM agiso_deliveries WHERE delivery_key=?", (delivery_key,)).fetchone()
             if existing:
                 return False, dict(existing)
+            if self._active_agiso_refunds(c, tid, oid):
+                return False, None
             t = now_iso()
             code = ""
             for _ in range(16):
@@ -1441,24 +1472,76 @@ class Ledger:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def list_agiso_deliveries_for_refund(self, tid: str, oid: str = "") -> list[dict[str, Any]]:
-        with closing(self.connect()) as c:
-            if oid:
+    def receive_agiso_refund(
+        self, tid: str, oid: str, from_platform: str, aopic: int, summary: str,
+    ) -> tuple[int, str, list[str]]:
+        # Serialize the refund barrier and candidate lookup with code issuance,
+        # delivery claims and purchases. Never hold the write lock during email.
+        with self.transaction(immediate=True) as c:
+            if not tid and oid:
+                trades = c.execute("SELECT DISTINCT tid FROM agiso_deliveries WHERE oid=? LIMIT 2", (oid,)).fetchall()
+                if len(trades) == 1:
+                    tid = trades[0]["tid"]
+            if oid and oid != tid:
                 rows = c.execute(
-                    "SELECT * FROM agiso_deliveries WHERE oid=? ORDER BY seq ASC",
-                    (oid,),
+                    "SELECT code FROM agiso_deliveries WHERE oid=? AND tid=? AND tid!='' ORDER BY seq",
+                    (oid, tid),
                 ).fetchall()
-                if rows:
-                    return [dict(r) for r in rows]
-                if tid and oid != tid:
-                    return []
-            if tid:
+            else:
                 rows = c.execute(
-                    "SELECT * FROM agiso_deliveries WHERE tid=? ORDER BY oid ASC, seq ASC",
-                    (tid,),
+                    "SELECT code FROM agiso_deliveries WHERE tid=? AND tid!='' ORDER BY oid, seq", (tid,),
                 ).fetchall()
-                return [dict(r) for r in rows]
-            return []
+            if not rows and tid and not c.execute(
+                "SELECT 1 FROM agiso_deliveries WHERE tid=? LIMIT 1", (tid,),
+            ).fetchone():
+                rows = c.execute(
+                    "SELECT code FROM codes WHERE external_order_id=? ORDER BY created_at", (tid,),
+                ).fetchall()
+            status = "refund_received" if rows else ("refund_close_no_code" if aopic == 32768 else "refund_no_code")
+            event = c.execute(
+                """INSERT INTO agiso_events(source, from_platform, aopic, tid, oid, status, detail, payload_summary, created_at)
+                   VALUES('webhook',?,?,?,?,?,?,?,?)""",
+                (from_platform, aopic, tid, oid, status, "已收到退款通知" if rows else "未找到关联兑换码",
+                 summary[:1000], now_iso()),
+            )
+            return int(event.lastrowid), tid, [row["code"] for row in rows]
+
+    def finish_agiso_refund(self, event_id: int, status: str, detail: str) -> None:
+        with self.transaction(immediate=True) as c:
+            c.execute("UPDATE agiso_events SET status=?, detail=? WHERE event_id=?", (status, detail[:500], event_id))
+
+    def apply_agiso_refund(
+        self, code: str, tid: str, oid: str, event_id: int, auto_revoke: bool,
+    ) -> tuple[str, dict[str, Any]]:
+        with self.transaction(immediate=True) as c:
+            # A close may have arrived before this webhook, or while another
+            # code on the same trade was being processed.
+            event = next((e for e in self._active_agiso_refunds(c, tid, oid) if e["event_id"] == event_id), None)
+            if not event:
+                return "closed", {}
+            row = c.execute("SELECT * FROM codes WHERE code=?", (code,)).fetchone()
+            if not row:
+                return "missing", {}
+            t = now_iso()
+            if row["status"] == "unused" and auto_revoke:
+                refund_id = event["refund_id"] or tid
+                c.execute(
+                    """UPDATE codes SET status='revoked', last_error_code='REFUNDED', last_error_message=?, updated_at=?
+                       WHERE code=?""",
+                    (f"淘宝退款自动作废（RefundId={refund_id}）", t, code),
+                )
+                c.execute(
+                    """INSERT INTO audit_events(code,from_status,to_status,reason,created_at)
+                       VALUES(?,'unused','revoked',?,?)""",
+                    (code, f"agiso_refund:{event['aopic']}:{refund_id}", t),
+                )
+                outcome = "revoked"
+            elif row["status"] == "revoked":
+                outcome = "already_revoked"
+            else:
+                return "alert", dict(row)
+            c.execute("UPDATE agiso_deliveries SET delivery_status='revoked', updated_at=? WHERE code=?", (t, code))
+            return outcome, {}
 
     def find_codes_by_external_order(self, tid: str) -> list[dict[str, Any]]:
         if not tid:
@@ -1520,6 +1603,8 @@ class Ledger:
 
     def claim_agiso_trade_delivery(self, tid: str, stale_seconds: int = 60, force_retry: bool = False) -> list[dict[str, Any]]:
         with self.transaction(immediate=True) as c:
+            if c.execute("SELECT 1 FROM agiso_deliveries WHERE tid=? AND delivery_key LIKE 'native:%'", (tid,)).fetchone():
+                return []
             rows = [
                 dict(r)
                 for r in c.execute(
@@ -1538,33 +1623,36 @@ class Ledger:
                         age = stale_seconds + 1
                     if age < stale_seconds:
                         return []
-            if not force_retry and all(row["delivery_status"] == "delivered" for row in rows):
+            # Recheck at claim time, including existing failed/partial deliveries on admin retry.
+            blocked = {oid for oid in {row["oid"] for row in rows} if self._active_agiso_refunds(c, tid, oid)}
+            eligible = [row for row in rows if row["oid"] not in blocked]
+            pending = [row for row in eligible if row["delivery_status"] != "delivered"]
+            if not pending and force_retry and not blocked:
+                pending = eligible
+            if not pending:
                 return []
             t = now_iso()
-            if force_retry:
-                c.execute(
-                    "UPDATE agiso_deliveries SET delivery_status='delivering', updated_at=? WHERE tid=? AND delivery_status != 'revoked'",
-                    (t, tid),
-                )
-            else:
-                c.execute(
-                    "UPDATE agiso_deliveries SET delivery_status='delivering', updated_at=? WHERE tid=? AND delivery_status NOT IN ('delivered', 'revoked')",
-                    (t, tid),
-                )
-            return [
-                dict(r)
-                for r in c.execute(
-                    "SELECT * FROM agiso_deliveries WHERE tid=? AND delivery_status != 'revoked' ORDER BY oid ASC, seq ASC",
-                    (tid,),
-                ).fetchall()
-            ]
+            c.executemany(
+                "UPDATE agiso_deliveries SET delivery_status='delivering', updated_at=? WHERE delivery_key=?",
+                [(t, row["delivery_key"]) for row in pending],
+            )
+            return [dict(row, delivery_status="delivering", updated_at=t) for row in pending]
 
-    def update_agiso_trade_deliveries(self, tid: str, updates: dict[str, Any], exclude_revoked: bool = True) -> list[dict[str, Any]]:
+    def update_agiso_trade_deliveries(
+        self, tid: str, updates: dict[str, Any], exclude_revoked: bool = True, *, codes: Optional[list[str]] = None
+    ) -> list[dict[str, Any]]:
         values = {"updated_at": now_iso(), **updates}
         set_sql = ",".join(f"{key}=?" for key in values)
         where_sql = "tid=? AND delivery_status != 'revoked'" if exclude_revoked else "tid=?"
         with self.transaction(immediate=True) as c:
-            c.execute(f"UPDATE agiso_deliveries SET {set_sql} WHERE {where_sql}", tuple(values.values()) + (tid,))
+            params = (*values.values(), tid)
+            if codes is None:
+                c.execute(f"UPDATE agiso_deliveries SET {set_sql} WHERE {where_sql}", params)
+            else:
+                c.executemany(
+                    f"UPDATE agiso_deliveries SET {set_sql} WHERE {where_sql} AND code=?",
+                    [(*params, code) for code in codes],
+                )
             return [
                 dict(r)
                 for r in c.execute(
@@ -1580,12 +1668,36 @@ class Ledger:
                 (now_iso(), code),
             )
 
-    def mark_agiso_delivery_restored(self, code: str) -> None:
+    def restore_agiso_refund(
+        self, code: str, tid: str, oid: str, refund_id: str, revoke_event_id: int,
+        delivery_status: Callable[[dict[str, Any]], str],
+    ) -> bool:
         with self.transaction(immediate=True) as c:
-            c.execute(
-                "UPDATE agiso_deliveries SET delivery_status='delivered', updated_at=? WHERE code=? AND delivery_status='revoked'",
-                (now_iso(), code),
+            delivery = c.execute("SELECT * FROM agiso_deliveries WHERE code=?", (code,)).fetchone()
+            if self._active_agiso_refunds(c, tid, delivery["oid"] if delivery else oid):
+                return False
+            t = now_iso()
+            changed = c.execute(
+                """UPDATE codes SET status='unused', last_error_code=NULL, last_error_message=NULL, updated_at=?
+                   WHERE code=? AND status='revoked' AND last_error_code='REFUNDED'
+                     AND submitted_at IS NULL AND upstream_order_code IS NULL
+                     AND (SELECT MAX(event_id) FROM audit_events WHERE code=? AND to_status='revoked')=?""",
+                (t, code, code, revoke_event_id),
             )
+            if changed.rowcount != 1:
+                return False
+            c.execute(
+                """INSERT INTO audit_events(code,from_status,to_status,reason,created_at)
+                   VALUES(?,'revoked','unused',?,?)""",
+                (code, f"agiso_refund_closed:{refund_id or tid}", t),
+            )
+            if delivery:
+                status = "delivered" if delivery["delivery_key"].startswith("native:") else delivery_status(dict(delivery))
+                c.execute(
+                    "UPDATE agiso_deliveries SET delivery_status=?, updated_at=? WHERE code=? AND delivery_status='revoked'",
+                    (status, t, code),
+                )
+            return True
 
     def record_agiso_native_delivery(
         self,
@@ -1641,64 +1753,52 @@ class Ledger:
             row = c.execute("SELECT * FROM agiso_deliveries WHERE delivery_key=?", (delivery_key,)).fetchone()
             return dict(row)
 
-    def find_pending_unmatched_refund(self, tid: str, oid: str = "") -> list[dict[str, Any]]:
+    def _active_agiso_refunds(self, conn: sqlite3.Connection, tid: str, oid: str) -> list[dict[str, Any]]:
         if not tid:
             return []
-        with closing(self.connect()) as c:
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    "SELECT * FROM agiso_events WHERE tid=? AND aopic IN (256, 65536, 32768) ORDER BY event_id ASC",
-                    (tid,),
-                ).fetchall()
-            ]
-        pending: list[dict[str, Any]] = []
+        # An Oid-only webhook can precede the first payment or native binding.
+        # Include that exact suborder in event order, without rewriting history
+        # or applying an unbound event to the rest of the trade.
+        rows = conn.execute(
+            """SELECT * FROM agiso_events
+               WHERE (tid=? OR (tid='' AND oid=? AND oid!=''))
+                 AND aopic IN (256, 65536, 32768) AND status != 'simulated_verified'
+               ORDER BY event_id""",
+            (tid, oid),
+        )
+        active: list[dict[str, Any]] = []
+        closed_ids: set[str] = set()
         for row in rows:
-            row_oid = (row.get("oid") or "").strip()
-            if oid and row_oid and row_oid not in {oid, tid}:
+            event_oid = (row["oid"] or "").strip() or tid
+            if oid and oid != tid and event_oid not in {oid, tid}:
                 continue
-            aopic = int(row["aopic"]) if row.get("aopic") is not None else 0
-            if aopic in (256, 65536) and row.get("status") == "refund_no_code":
-                pending.append(row)
-            elif aopic == 32768:
-                closed_rid = ""
-                try:
-                    closed_rid = str((json.loads(row.get("payload_summary") or "{}")).get("RefundId") or "").strip()
-                except ValueError:
-                    closed_rid = ""
-                remaining: list[dict[str, Any]] = []
-                for item in pending:
-                    if int(item.get("aopic") or 0) != 256:
-                        remaining.append(item)
-                        continue
-                    item_rid = ""
-                    try:
-                        item_rid = str((json.loads(item.get("payload_summary") or "{}")).get("RefundId") or "").strip()
-                    except ValueError:
-                        item_rid = ""
-                    if closed_rid and item_rid == closed_rid:
-                        continue
-                    if not closed_rid and not item_rid and (item.get("oid") or "").strip() == row_oid:
-                        continue
-                    remaining.append(item)
-                pending = remaining
-        return pending
+            refund_id = self._extract_agiso_refund_id(row["payload_summary"])
+            if row["aopic"] == 32768 and refund_id:
+                # A named case stays closed even if the creation was delayed.
+                # A successful refund always wins, regardless of arrival order.
+                closed_ids.add(refund_id)
+                active = [e for e in active if e["aopic"] != 256 or e["refund_id"] != refund_id]
+                continue
+            if row["aopic"] == 32768:
+                # For legacy notifications without an ID only close earlier
+                # anonymous requests in the same scope.
+                active = [e for e in active if e["aopic"] != 256 or e["refund_id"]
+                          or ((e["oid"] or "").strip() or tid) != event_oid]
+            elif row["aopic"] != 256 or refund_id not in closed_ids:
+                active.append(dict(row, refund_id=refund_id))
+        return active
+
+    def find_pending_unmatched_refund(self, tid: str, oid: str = "") -> list[dict[str, Any]]:
+        with closing(self.connect()) as c:
+            return [row for row in self._active_agiso_refunds(c, tid, oid) if row["status"] == "refund_no_code"]
+
+    def has_active_agiso_refund(self, tid: str, oid: str) -> bool:
+        with closing(self.connect()) as c:
+            return bool(self._active_agiso_refunds(c, tid, oid))
 
     def has_agiso_refund_success(self, tid: str, oid: str = "") -> bool:
-        if not tid:
-            return False
         with closing(self.connect()) as c:
-            if oid:
-                row = c.execute(
-                    "SELECT 1 FROM agiso_events WHERE tid=? AND aopic=65536 AND (oid=? OR oid='' OR oid=tid) LIMIT 1",
-                    (tid, oid),
-                ).fetchone()
-            else:
-                row = c.execute(
-                    "SELECT 1 FROM agiso_events WHERE tid=? AND aopic=65536 LIMIT 1",
-                    (tid,),
-                ).fetchone()
-            return row is not None
+            return any(row["aopic"] == 65536 for row in self._active_agiso_refunds(c, tid, oid))
 
     def record_agiso_event(
         self,
@@ -1910,6 +2010,7 @@ class Ledger:
         audit_reason: Optional[str] = None,
         actor: str = "system",
         protect_terminal: bool = False,
+        expected_order: Optional[dict[str, Any]] = None,
     ) -> Optional[dict[str, Any]]:
         extra = dict(extra_updates or {})
         for column in extra:
@@ -1924,6 +2025,13 @@ class Ledger:
             old_status = row["status"]
             if protect_terminal and old_status in DOT_TERMINAL_STATUSES:
                 return None
+            if expected_order is not None:
+                if any(row[key] != expected_order.get(key) for key in (
+                    "status", "idempotency_key", "upstream_order_code", "dot_fulfillment_json",
+                )):
+                    return None
+                if row["channel"] == "taobao" and self._has_active_agiso_refund(conn, dict(row)):
+                    return None
             timestamp = now_iso()
             values: dict[str, Any] = {
                 "dot_fulfillment_json": json.dumps(dot_state, ensure_ascii=False),
