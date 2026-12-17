@@ -11,6 +11,7 @@ import { isImeComposing } from "../utils/ime";
 import { clearRecentCodes, readRecentCodes } from "../utils/recentCodes";
 import { extractRedeemCode } from "../utils/validation";
 import { prefersReducedMotion, runRedeemViewTransition } from "../utils/viewTransition";
+import { stageRedeemLookup } from "./redeemRequests";
 
 const SUPPORTED_BRAND_GROUPS = [
   {
@@ -122,7 +123,7 @@ export function HomePage() {
       if (!mountedRef.current) return;
       runRedeemViewTransition(() => {
         navigate(targetUrl, {
-          state: prefetchedRecord ? { prefetchedRecord } : undefined,
+          state: stageRedeemLookup(prefetchedRecord),
         });
       }, "forward");
       return;
@@ -145,7 +146,7 @@ export function HomePage() {
 
     runRedeemViewTransition(() => {
       navigate(targetUrl, {
-        state: prefetchedRecord ? { prefetchedRecord } : undefined,
+        state: stageRedeemLookup(prefetchedRecord),
       });
     }, "forward");
   };

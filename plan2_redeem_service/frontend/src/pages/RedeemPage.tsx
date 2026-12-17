@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,7 +10,7 @@ import {
   type MouseEvent,
 } from "react";
 import { CalendarPlus, Download, Image as ImageIcon, QrCode } from "lucide-react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import {
   ApiError,
   getPublicCode,
@@ -77,6 +78,7 @@ import {
   type TotpSnapshot,
 } from "../utils/totp";
 import { runRedeemViewTransition } from "../utils/viewTransition";
+import { createRedeemRequests, readRedeemLookup, type RedeemAction } from "./redeemRequests";
 import paymentClosedExampleUrl from "../assets/guides/google-payments-closed-example.png?inline";
 
 const AUTO_POLL_INTERVAL_MS = 30_000;
@@ -140,10 +142,6 @@ function RichTextLineView({ item }: { item: RichTextLine }) {
       {item.tail || null}
     </>
   );
-}
-
-interface RedeemRouteState {
-  prefetchedRecord?: PublicCodeResponse;
 }
 
 function staggerStyle(index: number): CSSProperties {
@@ -356,25 +354,28 @@ function getBuyerWarrantyBadgeMeta(
 export function RedeemPage() {
   const { code: rawCode } = useParams<{ code: string }>();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const code = normalizeRedeemCode(rawCode || "");
 
-  const routeState = (location.state as RedeemRouteState | null) ?? null;
-  const prefetchedForCode =
-    routeState?.prefetchedRecord &&
-    normalizeRedeemCode(routeState.prefetchedRecord.code) === code
-      ? routeState.prefetchedRecord
-      : null;
-
-  return <RedeemOrder key={`${location.key}:${code}`} code={code} prefetchedForCode={prefetchedForCode} />;
+  const lookupId = navigationType === "PUSH" ? location.state?.lookupId : undefined;
+  return <RedeemOrder key={`${location.key}:${code}`} code={code} lookupId={lookupId} />;
 }
 
-function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForCode: PublicCodeResponse | null }) {
+function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
+  const [prefetchedForCode] = useState(() => readRedeemLookup(code, lookupId));
   const navigate = useNavigate();
   const { pushToast } = useToast();
 
   const [record, setRecord] = useState<PublicCodeResponse | null>(() => prefetchedForCode);
-  const [loading, setLoading] = useState(() => !prefetchedForCode);
-  const [notFoundMessage, setNotFoundMessage] = useState<string | null>(null);
+  const [pending, setPending] = useState<RedeemAction | null>(code && !prefetchedForCode ? "load" : null);
+  const loading = pending === "load";
+  const refreshing = pending === "refresh";
+  const submittingRedeem = pending === "redeem";
+  const submittingRecheck = pending === "recheck";
+  const submittingWarranty = pending === "warranty";
+  const [notFoundMessage, setNotFoundMessage] = useState<string | null>(
+    code ? null : "兑换码为空，请返回重新输入。"
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [checkFamily, setCheckFamily] = useState(false);
@@ -388,17 +389,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
   const [buyerEmail, setBuyerEmail] = useState("");
   const [buyerEmailConfirm, setBuyerEmailConfirm] = useState("");
-  const [submittingRedeem, setSubmittingRedeem] = useState(false);
   const [redeemError, setRedeemError] = useState<string | null>(null);
   const [totpSnapshot, setTotpSnapshot] = useState<TotpSnapshot | null>(null);
 
-  const [refreshing, setRefreshing] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const [autoPollCountdown, setAutoPollCountdown] = useState(Math.round(AUTO_POLL_INTERVAL_MS / 1000));
 
   const [recheckConfirmed, setRecheckConfirmed] = useState(false);
   const [recheckNote, setRecheckNote] = useState("");
-  const [submittingRecheck, setSubmittingRecheck] = useState(false);
   const [recheckError, setRecheckError] = useState<string | null>(null);
   const [recheckCooldownLeft, setRecheckCooldownLeft] = useState(0);
 
@@ -406,7 +404,6 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [adminEmail, setAdminEmail] = useState("");
   const [warrantyNote, setWarrantyNote] = useState("");
   const [warrantyError, setWarrantyError] = useState<string | null>(null);
-  const [submittingWarranty, setSubmittingWarranty] = useState(false);
   const [exclusiveWaitDismissed, setExclusiveWaitDismissed] = useState<boolean>(() =>
     readExclusiveDismissedFlag(code)
   );
@@ -421,47 +418,38 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
   const [warrantyConfirmInviteChecked, setWarrantyConfirmInviteChecked] = useState(false);
   const warrantyConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const previousStatusRef = useRef<CodeStatus | null>(prefetchedForCode?.status ?? null);
+  const [requests] = useState(() =>
+    createRedeemRequests(code, (data, kind) => {
+      const prevStatus = previousStatusRef.current;
+      previousStatusRef.current = data.status;
+      setRecord(data);
+      setLoadError(null);
+      setNotFoundMessage(null);
+      if (kind === "poll" && prevStatus === "needs_manual_review" && data.status === "unused") {
+        setCooldownLeft(0);
+        pushToast("兑换码已恢复可用，直接重新提交提货即可", "success");
+      }
+    }, setPending)
+  );
+
+  useLayoutEffect(() => requests.invalidate, [requests]);
 
   const fetchRecord = useCallback(
-    async (silent = false) => {
-      if (!code) {
-        setNotFoundMessage("兑换码为空，请返回重新输入。");
-        setLoading(false);
-        return;
-      }
-      if (!silent) {
-        setLoading(true);
-        setLoadError(null);
-        setNotFoundMessage(null);
-      }
-      try {
-        const data = await getPublicCode(code);
-        const prevStatus = previousStatusRef.current;
-        previousStatusRef.current = data.status;
-        setRecord(data);
-        setLoadError(null);
-        setNotFoundMessage(null);
-        if (silent && prevStatus === "needs_manual_review" && data.status === "unused") {
-          setCooldownLeft(0);
-          pushToast("兑换码已恢复可用，直接重新提交提货即可", "success");
-        }
-      } catch (err) {
+    async (silent = false, replacePoll = false) => {
+      if (!code) return;
+      return requests.run(silent ? "poll" : "load", () => getPublicCode(code), undefined, (err) => {
         if (err instanceof ApiError && err.status === 404) {
+          previousStatusRef.current = null;
+          setLoadError(null);
           setNotFoundMessage(err.message || "没找到这个兑换码，请核对一下拼写。");
           setRecord(null);
         } else if (!silent) {
           setLoadError(err instanceof Error ? err.message : "订单加载失败，请稍后再试。");
         }
-      } finally {
-        if (!silent) setLoading(false);
-      }
+      }, replacePoll);
     },
-    [code, pushToast]
+    [code, requests]
   );
-
-  useEffect(() => {
-    previousStatusRef.current = record?.status ?? null;
-  }, [record?.status]);
 
   useEffect(() => {
     setPaymentExampleOpen(false);
@@ -798,6 +786,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       (buyerRecheckEligible || (buyerRecheckRemaining > 0 && recheckCooldownLeft > 0))
   );
   const hasCooldown = cooldownLeft > 0;
+  const refreshDisabled = pending !== null || hasCooldown;
   const hasRecheckCooldown = recheckCooldownLeft > 0;
   const recheckCooldownCodeRef = useRef(code);
   const prevHasRecheckCooldownRef = useRef(false);
@@ -848,7 +837,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
-        void fetchRecord(true);
+        void fetchRecord(true, true);
         setAutoPollCountdown(intervalSec);
       }
     };
@@ -1062,13 +1051,11 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setGenericSlotConfirmOpen(true);
       return;
     }
-    setSubmittingRedeem(true);
-    try {
-      const updated = await redeemPublicCode(code, {
-        buyer_email: slotEmailCheck.normalized,
-        preflight_confirmed: true,
-      });
-      setRecord(updated);
+    const request = () => redeemPublicCode(code, {
+      buyer_email: slotEmailCheck.normalized,
+      preflight_confirmed: true,
+    });
+    return requests.run("redeem", request, (updated) => {
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
@@ -1081,7 +1068,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           "success"
         );
       }
-    } catch (err) {
+    }, async (err) => {
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
         pushToast("这个码已经提过货了，已帮你刷新进度", "info");
         await fetchRecord(false);
@@ -1090,9 +1077,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         setRedeemError(message);
         pushToast(message, "error");
       }
-    } finally {
-      setSubmittingRedeem(false);
-    }
+    });
   };
 
   const executeGenericSlotRedeem = async () => {
@@ -1108,15 +1093,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setRedeemError("两次输入的邮箱不一致，请核对拼写后再提交。");
       return;
     }
-    setSubmittingRedeem(true);
-    try {
-      const updated = await redeemPublicCode(code, {
-        buyer_email: normalizedSlotEmail,
-        buyer_email_confirm: normalizedBuyerEmailConfirm,
-        preflight_confirmed: true,
-      });
+    const request = () => redeemPublicCode(code, {
+      buyer_email: normalizedSlotEmail,
+      buyer_email_confirm: normalizedBuyerEmailConfirm,
+      preflight_confirmed: true,
+    });
+    return requests.run("redeem", request, (updated) => {
       setGenericSlotConfirmOpen(false);
-      setRecord(updated);
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
@@ -1134,7 +1117,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           "success"
         );
       }
-    } catch (err) {
+    }, async (err) => {
       setGenericSlotConfirmOpen(false);
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
         pushToast("这个码已经提过货了，已帮你刷新进度", "info");
@@ -1144,9 +1127,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         setRedeemError(message);
         pushToast(message, "error");
       }
-    } finally {
-      setSubmittingRedeem(false);
-    }
+    });
   };
 
   const executeExclusiveRedeem = async () => {
@@ -1184,15 +1165,13 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setRedeemError("店铺会员邮箱暂未就绪，请先联系客服确认后再提交。");
       return;
     }
-    setSubmittingRedeem(true);
-    try {
-      const updated = await redeemPublicCode(code, {
-        buyer_email: slotEmailCheck.normalized,
-        buyer_email_confirm: slotEmailCheck.normalized,
-        preflight_confirmed: true,
-      });
+    const request = () => redeemPublicCode(code, {
+      buyer_email: slotEmailCheck.normalized,
+      buyer_email_confirm: slotEmailCheck.normalized,
+      preflight_confirmed: true,
+    });
+    return requests.run("redeem", request, (updated) => {
       setPaymentConfirmOpen(false);
-      setRecord(updated);
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
@@ -1210,7 +1189,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       } else {
         pushToast("商店套餐邮箱领好了，按下面步骤建组就行", "success");
       }
-    } catch (err) {
+    }, async (err) => {
       setPaymentConfirmOpen(false);
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
         await fetchRecord(false);
@@ -1219,9 +1198,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         setRedeemError(message);
         pushToast(message, "error");
       }
-    } finally {
-      setSubmittingRedeem(false);
-    }
+    });
   };
 
   const handleExclusiveRedeem = (event: FormEvent) => {
@@ -1268,12 +1245,8 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       setRedeemError("请先勾选上方提货与质保须知确认。");
       return;
     }
-    setSubmittingRedeem(true);
-    try {
-      const updated = await redeemPublicCode(code, {
-        preflight_confirmed: true,
-      });
-      setRecord(updated);
+    const request = () => redeemPublicCode(code, { preflight_confirmed: true });
+    return requests.run("redeem", request, (updated) => {
       const updatedProfile = getSkuProfile(
         updated.sku_key,
         updated.product_type,
@@ -1299,7 +1272,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       } else {
         pushToast("提货请求已提交，正在为你处理", "info");
       }
-    } catch (err) {
+    }, async (err) => {
       if (err instanceof ApiError && err.errorCode === "CODE_ALREADY_REDEEMED") {
         pushToast("这个码已经提过货了，已帮你刷新状态", "info");
         await fetchRecord(false);
@@ -1308,18 +1281,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         setRedeemError(message);
         pushToast(message, "error");
       }
-    } finally {
-      setSubmittingRedeem(false);
-    }
+    });
   };
 
   const handleManualRefresh = async () => {
-    if (refreshing || cooldownLeft > 0) return;
-    setRefreshing(true);
-    try {
-      const updated = await refreshPublicCode(code);
-      previousStatusRef.current = updated.status;
-      setRecord(updated);
+    if (refreshDisabled) return;
+    return requests.run("refresh", () => refreshPublicCode(code), (updated) => {
       if (updated.status === "unused") {
         setCooldownLeft(0);
         pushToast("兑换码已恢复可用，直接重新提交提货即可", "success");
@@ -1384,16 +1351,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
           pushToast("进度已刷新", "info");
         }
       }
-    } catch (err) {
+    }, (err) => {
       pushToast(err instanceof Error ? err.message : "刷新没成功，稍后再试", "error");
-    } finally {
-      setRefreshing(false);
-    }
+    });
   };
 
   const handleBuyerRecheck = async (event: FormEvent) => {
     event.preventDefault();
-    if (submittingRecheck) return;
+    if (pending) return;
     setRecheckError(null);
     if (!recheckConfirmed) {
       setRecheckError("请先勾选“我已按上面步骤处理完成”。");
@@ -1405,20 +1370,17 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       );
       return;
     }
-    setSubmittingRecheck(true);
-    try {
-      const trimmedNote = recheckNote.trim();
-      const updated = await recheckPublicCode(code, {
-        confirmed: true,
-        ...(trimmedNote ? { note: trimmedNote } : {}),
-      });
-      previousStatusRef.current = updated.status;
-      setRecord(updated);
+    const trimmedNote = recheckNote.trim();
+    const request = () => recheckPublicCode(code, {
+      confirmed: true,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    });
+    return requests.run("recheck", request, () => {
       setRecheckConfirmed(false);
       setRecheckNote("");
       setRecheckError(null);
       pushToast("已收到你的重新核对申请，正在为你重新检查进度", "success");
-    } catch (err) {
+    }, (err) => {
       if (err instanceof ApiError) {
         if (err.retryAfterSeconds && err.retryAfterSeconds > 0) {
           setRecheckCooldownLeft(err.retryAfterSeconds);
@@ -1430,9 +1392,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
         setRecheckError(message);
         pushToast(message, "error");
       }
-    } finally {
-      setSubmittingRecheck(false);
-    }
+    });
   };
 
   const warrantyEmailCheck = validateGmailInput(adminEmail);
@@ -1477,16 +1437,14 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
     }
     if (!warrantyConfirmReady) return;
 
-    setSubmittingWarranty(true);
-    try {
-      const trimmedNote = warrantyNote.trim();
-      const updated = await submitPublicWarranty(code, {
-        admin_email: warrantyEmailCheck.normalized,
-        admin_email_confirm: warrantyEmailCheck.normalized,
-        ...(trimmedNote ? { note: trimmedNote } : {}),
-      });
+    const trimmedNote = warrantyNote.trim();
+    const request = () => submitPublicWarranty(code, {
+      admin_email: warrantyEmailCheck.normalized,
+      admin_email_confirm: warrantyEmailCheck.normalized,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    });
+    return requests.run("warranty", request, (updated) => {
       setWarrantyConfirmOpen(false);
-      setRecord(updated);
       setEditingWarranty(false);
       if (isExclusiveAwaitingActivation(updated, false)) {
         setExclusiveWaitDismissed(false);
@@ -1497,14 +1455,12 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
       } else {
         pushToast("主邮箱已提交登记，系统正在为你排入交付队列", "success");
       }
-    } catch (err) {
+    }, (err) => {
       setWarrantyConfirmOpen(false);
       const message = err instanceof Error ? err.message : "提交登记没成功，请稍后再试。";
       setWarrantyError(message);
       pushToast(message, "error");
-    } finally {
-      setSubmittingWarranty(false);
-    }
+    });
   };
 
   const handleWarrantySubmit = (event: FormEvent) => {
@@ -2157,7 +2113,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                           }`}
                           disabled={
                             !recheckConfirmed ||
-                            submittingRecheck ||
+                            pending !== null ||
                             recheckCooldownLeft > 0 ||
                             !buyerRecheckEligible
                           }
@@ -2305,7 +2261,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <button
                       type="button"
                       className={`btn btn-secondary btn-sm ${refreshing ? "is-loading" : ""}`}
-                      disabled={refreshing || cooldownLeft > 0}
+                      disabled={refreshDisabled}
                       aria-busy={refreshing}
                       onClick={() => void handleManualRefresh()}
                     >
@@ -2574,7 +2530,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <button
                     type="button"
                     className={`btn btn-secondary ${refreshing ? "is-loading" : ""}`}
-                    disabled={refreshing || cooldownLeft > 0}
+                    disabled={refreshDisabled}
                     aria-busy={refreshing}
                     onClick={() => void handleManualRefresh()}
                   >
@@ -2871,7 +2827,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <button
                       type="button"
                       className={`btn btn-secondary btn-sm ${refreshing ? "is-loading" : ""}`}
-                      disabled={refreshing || cooldownLeft > 0}
+                      disabled={refreshDisabled}
                       aria-busy={refreshing}
                       onClick={() => void handleManualRefresh()}
                     >
@@ -3370,7 +3326,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                   <button
                     type="button"
                     className={`btn btn-secondary ${refreshing ? "is-loading" : ""}`}
-                    disabled={refreshing || cooldownLeft > 0}
+                    disabled={refreshDisabled}
                     aria-busy={refreshing}
                     onClick={() => void handleManualRefresh()}
                   >
@@ -3447,7 +3403,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <button
                       type="button"
                       className={`btn btn-secondary btn-sm ${refreshing ? "is-loading" : ""}`}
-                      disabled={refreshing || cooldownLeft > 0}
+                      disabled={refreshDisabled}
                       aria-busy={refreshing}
                       onClick={() => void handleManualRefresh()}
                     >
@@ -4112,7 +4068,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
                     <button
                       type="button"
                       className={`btn btn-secondary btn-sm ${refreshing ? "is-loading" : ""}`}
-                      disabled={refreshing || cooldownLeft > 0}
+                      disabled={refreshDisabled}
                       aria-busy={refreshing}
                       onClick={() => void handleManualRefresh()}
                     >
@@ -4789,7 +4745,7 @@ function RedeemOrder({ code, prefetchedForCode }: { code: string; prefetchedForC
             <button
               type="button"
               className={`btn btn-primary payment-confirm-submit ${warrantyConfirmBusy ? "is-loading" : ""}`}
-              disabled={!warrantyConfirmReady || warrantyConfirmBusy}
+              disabled={!warrantyConfirmReady || pending !== null}
               aria-busy={warrantyConfirmBusy}
               onClick={handleConfirmWarrantySubmit}
             >

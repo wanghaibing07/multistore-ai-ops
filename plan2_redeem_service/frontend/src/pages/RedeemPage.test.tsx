@@ -1,0 +1,215 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { expect, it, vi } from "vitest";
+import { ApiError } from "../api/publicClient";
+import type { PublicCodeResponse } from "../types/api";
+import { RedeemPage } from "./RedeemPage";
+import { createRedeemRequests, readRedeemLookup, stageRedeemLookup } from "./redeemRequests";
+
+const unused: PublicCodeResponse = {
+  code: "TEST-ROUTE",
+  sku_key: "gmail_new_recovery",
+  sku_title: "测试商品",
+  product_type: "account",
+  channel: "taobao",
+  status: "unused",
+  buyer_email_masked: null,
+  delivery: null,
+  warranty: null,
+  fulfillment: {
+    eta_text: null,
+    submitted_at: null,
+    completed_at: null,
+    last_polled_at: null,
+    elapsed_minutes: null,
+  },
+  buyer_notice: null,
+  support_hint: "",
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+};
+
+function redeemRoute() {
+  const router = createMemoryRouter([
+    { path: "/", element: null },
+    { path: "/r/:code", element: <RedeemPage /> },
+  ]);
+  const render = () => renderToStaticMarkup(<RouterProvider router={router} />);
+  return { router, render };
+}
+
+it("首页预取可直接提货，返回首页再后退时先重新加载，不能重放待提货表单", async () => {
+  const { router, render } = redeemRoute();
+  await router.navigate("/r/test-route", { state: stageRedeemLookup(unused) });
+  expect(render().includes("提货与质保须知")).toBe(true);
+
+  await router.navigate("/");
+  await router.navigate(-1);
+  const restored = render();
+  expect(restored.includes("提货与质保须知")).toBe(false);
+  expect(restored.includes("正在加载兑换码信息")).toBe(true);
+  router.dispose();
+});
+
+it("旧格式的交付内容只在本次匹配的查询中显示，后退和换码都不闪现", async () => {
+  const { router, render } = redeemRoute();
+  const marker = "测试交付占位";
+  const prefetchedRecord: PublicCodeResponse = {
+    ...unused,
+    status: "completed",
+    delivery: { account_text: marker, credentials: [], raw_lines: [], delivered_at: unused.updated_at },
+  };
+  const state = stageRedeemLookup(prefetchedRecord);
+  await router.navigate("/r/test-route", { state });
+  expect(router.state.location.state).toEqual({ lookupId: expect.any(Number) });
+  expect(render().includes(marker)).toBe(true);
+  await router.navigate("/r/test-other", { state });
+  expect(render().includes(marker)).toBe(false);
+  await router.navigate(-1);
+  expect(render().includes(marker)).toBe(false);
+  await router.navigate("/r/test-route", { state: { prefetchedRecord } });
+  expect(render().includes(marker)).toBe(false);
+  router.dispose();
+});
+
+it("新查询覆盖旧预取，预取超时后必须重新获取", () => {
+  vi.useFakeTimers();
+  try {
+    const first = stageRedeemLookup(unused);
+    const second = stageRedeemLookup(unused);
+    expect(readRedeemLookup(unused.code, first?.lookupId)).toBeNull();
+    expect(readRedeemLookup(unused.code, second?.lookupId)).toBe(unused);
+    vi.advanceTimersByTime(5000);
+    expect(readRedeemLookup(unused.code, second?.lookupId)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+function deferredRecord() {
+  let resolve!: (value: PublicCodeResponse) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<PublicCodeResponse>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+it("手动刷新恢复可用后，迟到的轮询不能再覆盖状态或触发旧提示", async () => {
+  const commit = vi.fn();
+  const requests = createRedeemRequests(unused.code, commit, vi.fn());
+  const old = deferredRecord();
+  const staleEffect = vi.fn();
+  const poll = requests.run("poll", () => old.promise, staleEffect, staleEffect);
+  await requests.run("refresh", async () => unused, vi.fn(), vi.fn());
+  old.resolve({ ...unused, status: "needs_manual_review" });
+  await poll;
+
+  expect(commit.mock.calls.map(([record]) => record.status)).toEqual(["unused"]);
+  expect(staleEffect).not.toHaveBeenCalled();
+});
+
+it("慢轮询超过多个定时间隔也能更新状态，期间不会重复请求", async () => {
+  const commit = vi.fn();
+  const requests = createRedeemRequests(unused.code, commit, vi.fn());
+  const slow = deferredRecord();
+  const poll = requests.run("poll", () => slow.promise, undefined, vi.fn());
+  const duplicate = vi.fn(async () => unused);
+  for (let i = 0; i < 6; i++) await requests.run("poll", duplicate, undefined, vi.fn());
+  expect(duplicate).not.toHaveBeenCalled();
+  slow.resolve({ ...unused, status: "completed" });
+  await poll;
+  expect(commit.mock.calls.map(([record]) => record.status)).toEqual(["completed"]);
+});
+
+it("恢复可见后的新查询已完成，旧轮询的 404 不能清空交付状态", async () => {
+  const commit = vi.fn();
+  const notFound = vi.fn();
+  const requests = createRedeemRequests(unused.code, commit, vi.fn());
+  const old = deferredRecord();
+  const poll = requests.run("poll", () => old.promise, undefined, notFound);
+  await requests.run("poll", async () => ({ ...unused, status: "completed" }), undefined, notFound, true);
+  old.reject(new ApiError(404, "CODE_NOT_FOUND", "测试未找到"));
+  await poll;
+  expect(notFound).not.toHaveBeenCalled();
+  expect(commit.mock.calls.map(([record]) => record.status)).toEqual(["completed"]);
+});
+
+it.each(["refresh", "redeem", "recheck", "warranty"] as const)(
+  "%s 处理中，页面恢复可见、定时轮询或二次点击均不能抢占提交",
+  async (action) => {
+    const commit = vi.fn();
+    const busy = vi.fn();
+    const requests = createRedeemRequests(unused.code, commit, busy);
+    const response = deferredRecord();
+    const submit = requests.run(action, () => response.promise, vi.fn(), vi.fn());
+    const overlap = vi.fn(async () => unused);
+    await requests.run("poll", overlap, vi.fn(), vi.fn());
+    await requests.run(action === "refresh" ? "recheck" : "refresh", overlap, vi.fn(), vi.fn());
+    await requests.run(action, overlap, vi.fn(), vi.fn());
+    response.resolve({ ...unused, status: "completed" });
+    await submit;
+
+    expect(overlap).not.toHaveBeenCalled();
+    expect(commit.mock.calls.map(([record]) => record.status)).toEqual(["completed"]);
+    expect(busy.mock.calls).toEqual([[action], [null]]);
+  }
+);
+
+it("错误兑换码的响应不能展示、缓存或出现在提示里，下一次加载仍能恢复", async () => {
+  const commit = vi.fn();
+  const error = vi.fn();
+  const success = vi.fn();
+  const requests = createRedeemRequests(unused.code, commit, vi.fn());
+  const wrong = { ...unused, code: "TEST-OTHER" };
+  await requests.run("load", async () => wrong, success, error);
+  expect(commit).not.toHaveBeenCalled();
+  expect(success).not.toHaveBeenCalled();
+  expect(error).toHaveBeenCalledOnce();
+  expect(String(error.mock.calls[0][0])).not.toContain(wrong.code);
+
+  await requests.run("load", async () => unused, success, error);
+  expect(commit).toHaveBeenCalledOnce();
+  expect(success).toHaveBeenCalledOnce();
+});
+
+it("旧服务返回已提货冲突后可立即重新查询，不会被提交锁拦住", async () => {
+  const commit = vi.fn();
+  const requests = createRedeemRequests(unused.code, commit, vi.fn());
+  const conflict = new ApiError(409, "CODE_ALREADY_REDEEMED", "测试冲突");
+  await requests.run("redeem", () => Promise.reject(conflict), undefined, (err) => {
+    expect(err).toBe(conflict);
+    return requests.run("load", async () => ({ ...unused, status: "completed" }), undefined, vi.fn());
+  });
+  expect(commit.mock.calls.map(([record]) => record.status)).toEqual(["completed"]);
+});
+
+it("卸载后的旧提交报错不能弹提示或结束新请求的加载状态", async () => {
+  const busy = vi.fn();
+  const stale = vi.fn();
+  const requests = createRedeemRequests(unused.code, vi.fn(), busy);
+  const old = deferredRecord();
+  const submit = requests.run("warranty", () => old.promise, stale, stale);
+  requests.invalidate();
+  const next = deferredRecord();
+  const reload = requests.run("load", () => next.promise, vi.fn(), vi.fn());
+  old.reject(new Error("过期请求"));
+  await submit;
+  expect(stale).not.toHaveBeenCalled();
+  expect(busy.mock.lastCall).toEqual(["load"]);
+  next.resolve(unused);
+  await reload;
+  expect(busy.mock.lastCall).toEqual([null]);
+});
+
+it("离开页面后返回的登记结果不更新记录或触发本地写入", async () => {
+  const stale = vi.fn();
+  const requests = createRedeemRequests(unused.code, stale, vi.fn());
+  const old = deferredRecord();
+  const submit = requests.run("warranty", () => old.promise, stale, stale);
+  requests.invalidate();
+  old.resolve({ ...unused, status: "completed" });
+  await submit;
+  expect(stale).not.toHaveBeenCalled();
+});
