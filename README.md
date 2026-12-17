@@ -103,7 +103,7 @@ uv run python -m app.cli init --username owner --store '示例店铺' --generate
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8018 --no-access-log
 ```
 
-访问 `http://127.0.0.1:8018`。初始密码会写入已被 `.gitignore` 排除的 `private/initial-login.txt`。如需启用 AI 问账，复制 `.env.example` 为 `.env` 并填写兼容 Chat Completions 工具调用的模型配置；未配置模型时账本与核算功能不受影响。
+访问 `http://127.0.0.1:8018`。初始密码会写入已被 `.gitignore` 排除的 `private/initial-login.txt`。问账页的三个快捷问题和明确的单项统计（如“本周营业额是多少？”）直接查本地账本。其他受支持的问账请求需要模型，复制 `.env.example` 为 `.env` 并填写兼容 Chat Completions 工具调用的模型配置即可。
 
 使用 Docker Compose 启动根目录服务：
 

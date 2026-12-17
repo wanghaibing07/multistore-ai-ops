@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark" id="color-scheme-meta">
   <title>店铺账本 · MultiStore AI Ops</title>
   <link rel="stylesheet" href="/static/style.css?v=workbench-v11">
-  <script src="/static/app.js?v=workbench-v11" defer></script>
+  <script src="/static/app.js?v=workbench-v12" defer></script>
 </head>
 <body class="ui-v2">
 <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -171,7 +171,7 @@
       </section>
       <details class="calculation-note">
         <summary>这四个数怎么算？</summary>
-        <p>纯利润 = 有效订单的退款后销售额 − 已确认实际采购成本 − 已录入费用。未知成本不会当成 0；营业额则按订单导出中的退款前买家实付金额汇总。</p>
+        <p>纯利润 = 有效订单的退款后销售额 − 已确认实际采购成本 − 已录入费用。未知成本不会当成 0。营业额汇总订单导出的实付金额，可能含退款前金额或已扣退款的净额，请按订单核对口径。</p>
         <p id="scope-note">统计按订单付款日期归属；退款回冲原订单。</p>
         <button id="apply-gross-basis" class="button secondary" type="button">现有订单统一按退款前实付统计</button>
         <span id="gross-basis-result" class="helper-text" aria-live="polite"></span>

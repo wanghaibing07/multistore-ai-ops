@@ -14,6 +14,7 @@ const state = {
   adjustmentKey: null,
   epoch: 0,
   reportSeq: 0,
+  askSeq: 0,
   matchSeq: 0,
   importRevision: 0,
   orderLimit: 50,
@@ -203,6 +204,7 @@ const toast = (msg, type = "success") => {
 };
 $("#toast-dismiss")?.addEventListener("click", () => $("#toast")?.classList.remove("show"));
 async function api(path, options = {}, retried = false) {
+  const requestScope = scope();
   let headers = new Headers(options.headers || {});
   if (options.body && !(options.body instanceof FormData))
     headers.set("Content-Type", "application/json");
@@ -226,13 +228,15 @@ async function api(path, options = {}, retried = false) {
   }
   if (!response.ok) {
     const expired = response.status === 401 || (response.status === 403 && data.detail === "操作已过期，请重新登录");
+    if (expired && !current(requestScope)) throw Error("当前店铺或登录状态已变化，请重新查询");
     if (expired && !retried && path !== "/api/login" && path !== "/api/quick-login" && path !== "/api/auth/quick-login" && !(options.body instanceof FormData)) {
       try {
-        await doQuickLogin();
+        if (requestScope.store) await doQuickLogin(state.user, requestScope);
+        else await doQuickLogin();
         return api(path, options, true);
       } catch {}
     }
-    if (response.status === 401 && path !== "/api/login") showLogin();
+    if (response.status === 401 && path !== "/api/login" && current(requestScope)) showLogin();
     const error = new Error(
       typeof data.detail === "string"
         ? data.detail
@@ -272,16 +276,24 @@ async function loadAuthConfig() {
   applyAuthConfig(config);
   return config;
 }
-async function doQuickLogin(username) {
+async function doQuickLogin(username, renewalScope = null) {
   if (!state.quickLoginEnabled) throw Error("远程模式请使用账号密码登录");
   let payload = username ? { username } : {};
   let r = await api("/api/quick-login", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  if (renewalScope) {
+    if (!current(renewalScope)) throw Error("当前店铺已变化，请重新查询");
+    if (r.username !== username || !r.stores.some((store) => store.id === renewalScope.store)) {
+      showLogin();
+      throw Error("登录信息已变化，请重新登录");
+    }
+  }
   state.csrf = r.csrf;
   sessionStorage.setItem("ms_csrf", r.csrf);
-  showApp(r);
+  // Same account and store: keep the question, filters and in-flight request.
+  if (!renewalScope) showApp(r);
 }
 async function refreshQuickUsers() {
   try {
@@ -303,6 +315,7 @@ async function refreshQuickUsers() {
 }
 function showLogin() {
   state.epoch++;
+  resetAskForm();
   state.reportSeq++;
   state.matchSeq++;
   state.store = null;
@@ -418,6 +431,7 @@ function route() {
 }
 function showApp(data) {
   state.epoch++;
+  resetAskForm();
   state.user = data.username || "免密店主";
   $("#login-screen").hidden = true;
   $("#app-shell").hidden = false;
@@ -517,9 +531,7 @@ $("#store-select").addEventListener("change", () => {
   $("#adjustment-form").reset();
   $("#adjust-note").required = true;
   $("#adjustment-history").textContent = "";
-  $("#ask-form").reset();
-  $("#ask-sku").innerHTML = '<option value="">全部商品</option>';
-  $("#answer").textContent = "";
+  resetAskForm();
   for (const id of ["profit-value", "sales-value", "cost-value"])
     setText(id, "—");
   setText("settled-count", "0");
@@ -629,6 +641,7 @@ async function loadDateRange() {
     const r = await api(`/api/stores/${context.store}/date-range`);
     if (!current(context)) return;
     if (r.start && r.end) {
+      if ($("#start-date").value !== r.start || $("#end-date").value !== r.end) clearAnswer();
       $("#start-date").value = r.start;
       $("#end-date").value = r.end;
       $("#date-range-note").textContent = `已覆盖全部订单：${r.start} 至 ${r.end}`;
@@ -2567,16 +2580,34 @@ $("#refund-review-form").addEventListener("submit", async (e) => {
     setBusy(btn, false);
   }
 });
+function clearAnswer() {
+  state.askSeq++;
+  $("#answer").textContent = "";
+  $("#answer").setAttribute("aria-busy", "false");
+  const button = $("#ask-form button[type=submit]");
+  if (busyButtons.has(button)) setBusy(button, false);
+}
+function resetAskForm() {
+  clearAnswer();
+  $("#ask-form").reset();
+  $("#ask-sku").innerHTML = '<option value="">全部商品</option>';
+}
+for (const field of ["#start-date", "#end-date", "#ask-sku"]) {
+  $(field).addEventListener("change", clearAnswer);
+}
 async function loadAskSkus() {
   let context = scope();
   try {
     let rows = await api(`/api/stores/${context.store}/skus`);
     if (!current(context)) return;
+    const previous = $("#ask-sku").value;
     $("#ask-sku").innerHTML =
       '<option value="">全部商品</option>' +
       rows
         .map((x) => `<option value="${esc(x.sku)}">${esc(x.sku)}</option>`)
         .join("");
+    if (previous && rows.some((row) => row.sku === previous)) $("#ask-sku").value = previous;
+    else if (previous) clearAnswer();
   } catch (err) {
     if (current(context)) toast(err.message);
   }
@@ -2590,12 +2621,14 @@ document.addEventListener("click", (e) => {
 });
 $("#ask-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  let btn = e.submitter;
+  const context = scope(), seq = ++state.askSeq;
+  const active = () => current(context) && state.askSeq === seq;
+  const btn = e.submitter || $("#ask-form button[type=submit]");
   setBusy(btn, true, "查询中…");
   $("#answer").setAttribute("aria-busy", "true");
   $("#answer").textContent = "正在读取账本并核对结果…";
   try {
-    let r = await api(`/api/stores/${state.store}/agent/query`, {
+    let r = await api(`/api/stores/${context.store}/agent/query`, {
       method: "POST",
       body: JSON.stringify({
         question: $("#question").value,
@@ -2604,17 +2637,21 @@ $("#ask-form").addEventListener("submit", async (e) => {
         sku: $("#ask-sku").value || null,
       }),
     });
+    if (!active()) return;
     if (r.cashflow_review_version !== 2)
       throw Error("服务版本尚未更新，请重启服务后查询。");
     let aliases = Object.entries(r.aliases);
     $("#answer").innerHTML =
       `<div class="answer-box">${esc(r.answer)}</div><div class="answer-meta">范围：${esc(r.start)} 至 ${esc(r.end)}；最近导入：${esc(r.as_of || "无")}；查询依据：${esc(r.trace.map((x) => ({ get_profit_summary: "利润汇总", get_order_details: "订单明细", get_refund_summary: "退款汇总" })[x.tool]).join("、"))}；批次：${esc(r.batch_ids.join("、") || "无")}</div>${aliases.length ? `<details class="answer-aliases"><summary>查看 ${aliases.length} 个商品别名</summary><div class="alias-list">${aliases.map(([a, s]) => `${esc(a)}：${esc(s)}`).join("<br>")}</div></details>` : ""}`;
   } catch (err) {
+    if (!active()) return;
     $("#answer").innerHTML =
       `<div class="import-message bad">${esc(err.message)}</div>`;
   } finally {
-    $("#answer").setAttribute("aria-busy", "false");
-    setBusy(btn, false);
+    if (active()) {
+      $("#answer").setAttribute("aria-busy", "false");
+      setBusy(btn, false);
+    }
   }
 });
 

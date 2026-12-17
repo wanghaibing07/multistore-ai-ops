@@ -130,20 +130,127 @@ def test_agent_tools_are_scoped_and_original_question_never_sent(client,monkeypa
     assert r.json()['trace'][0]['tool']=='get_profit_summary'
     with factory() as db:assert '13800138000' not in json.dumps(db.query(AgentRun).first().trace)
 
+def test_quick_questions_work_offline_with_scoped_auditable_evidence(client, monkeypatch):
+    c, factory = client
+    headers = auth(c)
+    for key in ("MULTISTORE_MODEL_URL", "MULTISTORE_MODEL_API_KEY", "MULTISTORE_MODEL_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    with factory() as db:
+        db.add(ImportBatch(id=1, store_id=1, kind="orders", file_hash="s"*64,
+                           basis="net", status="committed", row_count=2))
+        db.flush()
+        for i, sku in enumerate(("A", "B"), 1):
+            db.add(OrderItem(store_id=1, item_external_id=f"item-{i}", order_external_id=f"order-{i}",
+                             sku=sku, product_title="", quantity=1, paid_at="2026-10-03 12:00:00",
+                             status="completed", payment_fen=1000*i, payment_basis="net",
+                             refund_status="none", refund_snapshot_fen=0, batch_id=1))
+        db.commit()
+
+    body = {"start": "2026-10-01", "end": "2026-10-31", "sku": "A"}
+    def ask(question, **kwargs):
+        return c.post("/api/stores/1/agent/query", headers=headers, json={**body, "question": question, **kwargs})
+
+    for question, tool, expected in (
+        ("营业额是多少？", "get_profit_summary", "10.00 元（已扣退款净额快照）"),
+        ("最近的退款情况怎样？", "get_refund_summary", "0 笔子订单显示退款成功"),
+        ("哪些订单还缺成本？", "get_order_details", "1 笔子订单缺少成本"),
+        ("订单数", "get_profit_summary", "1 笔主订单"),
+        ("纯利润", "get_profit_summary", "暂无法确定"),
+    ):
+        response = ask(question)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert expected in data["answer"]
+        assert data["trace"] == [{"tool": tool, "status": "ok", "source": "local"}]
+        assert data["batch_ids"] == [1] and data["evidence"]
+        assert "item-1" not in response.text and "order-1" not in response.text
+        assert "B" not in data["aliases"].values()
+    assert ask("营业额", sku="unknown").status_code == 400
+    assert ask("退款率最高的商品").status_code == 400
+    assert ask("请分析利润和退款的关系").status_code == 400
+    assert c.post("/api/stores/2/agent/query", headers=headers,
+                  json={**body, "question": "营业额"}).status_code == 403
+    with factory() as db:
+        logs = db.scalars(select(AgentRun)).all()
+        assert len(logs) == 5
+        assert all(row.model == "local" and row.status == "ok" and not row.trace["usage"] for row in logs)
+
+
+def test_quick_profit_never_calls_configured_model_and_respects_calendar(client, monkeypatch):
+    _, factory = client
+    for key in ("MULTISTORE_MODEL_URL", "MULTISTORE_MODEL_API_KEY", "MULTISTORE_MODEL_NAME"):
+        monkeypatch.setenv(key, "unused")
+    def unexpected(*args):
+        pytest.fail("simple metrics must not call the model")
+
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    monday = today - timedelta(days=today.weekday())
+    with factory() as db:
+        for question, begin, end in (
+            ("上周纯利润是多少？", monday - timedelta(days=7), monday - timedelta(days=1)),
+            ("这周的纯利润是多少？", monday, today),
+        ):
+            out = agent.run(db, 1, "2001-01-01", "2001-01-02", question, model_call=unexpected)
+            assert (out["start"], out["end"]) == (begin.isoformat(), end.isoformat())
+            assert "无法确定" in out["answer"]
+
+
+@pytest.mark.parametrize("period", ["上月", "最近30天"])
+def test_cost_weekly_report_does_not_override_the_requested_period(period):
+    assert agent.period_from_question(period+"成本周报", "", "") == agent.period_from_question(period, "", "")
+
+
+def test_quick_answer_separates_unsettled_expenses_and_manual_refunds(client):
+    c, _ = client
+    headers = auth(c)
+    data = ("item_id,order_id,sku,quantity,paid_at,status,payment,refund_status,refund_amount\n"
+            "i1,o1,A,1,2026-10-01,completed,10,none,0\n"
+            "i2,o2,B,1,2026-10-01,completed,15,success,2.50\n").encode()
+    preview = c.post("/api/stores/1/imports/preview", headers=headers,
+                     data={"kind": "orders", "basis": "gross"}, files={"file": ("orders.csv", data, "text/csv")})
+    assert c.post(f"/api/stores/1/imports/{preview.json()['batch_id']}/commit", headers=headers, json={}).status_code == 200
+    assert c.post("/api/stores/1/costs", headers=headers,
+                  json={"sku": "A", "valid_from": "2026-01-01", "unit_cost": "3"}).status_code == 200
+    assert c.post("/api/stores/1/adjustments", headers=headers, json={
+        "request_id": str(uuid4()), "item_id": "i2", "kind": "expense", "amount": "2.50", "note": "补发"
+    }).status_code == 200
+    period = {"start": "2026-10-01", "end": "2026-10-31"}
+    def ask(question, **filters):
+        resp = c.post("/api/stores/1/agent/query", headers=headers, json={**period, "question": question, **filters})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+    fees = ask("费用")
+    assert fees["evidence"][0]["全部已录入费用元"] == "2.50"
+    assert "已录入费用 2.50 元" in fees["answer"] and "已计入利润核算 0.00 元" in fees["answer"]
+    assert "已录入费用 2.50 元" in ask("费用", sku="B")["answer"]
+    assert "商品成本暂无法确定" in ask("成本", sku="B")["answer"]
+    items = c.get("/api/stores/1/report", params=period).json()["items"]
+    item = next(row for row in items if row["item_id"] == "i2")
+    response = c.post("/api/stores/1/refund-reviews", headers=headers, json={
+        "request_id": str(uuid4()), "item_id": "i2", "source_fingerprint": item["refund_review_fingerprint"],
+        "refund_amount": "2.50", "note": "已人工核对完整退款历史",
+    })
+    assert response.status_code == 200, response.text
+    answer = ask("退款情况")["answer"]
+    assert "1 笔已人工核对" in answer and "自动核对" not in answer
+
+
 def test_agent_refuses_unallowed_tool_and_fabricated_number(client,monkeypatch):
     c,_=client;headers=auth(c)
     for k,v in {'MULTISTORE_MODEL_URL':'http://127.0.0.1:9999/v1','MULTISTORE_MODEL_API_KEY':'fake','MULTISTORE_MODEL_NAME':'fake'}.items():monkeypatch.setenv(k,v)
     original=agent.run
     def bad(messages,specs,*args):return {'role':'assistant','tool_calls':[{'id':'a','function':{'name':'execute_sql','arguments':'{}'}}]},{}
     monkeypatch.setattr(agent,'run',lambda *a,**kw:original(*a,**kw,model_call=bad))
-    r=c.post('/api/stores/1/agent/query',headers=headers,json={'question':'利润','start':'2026-10-01','end':'2026-10-31'});assert r.status_code==400 and '未授权' in r.text
+    r=c.post('/api/stores/1/agent/query',headers=headers,json={'question':'请分析利润构成','start':'2026-10-01','end':'2026-10-31'});assert r.status_code==400 and '未授权' in r.text
     calls=[]
     def lying(messages,specs,*args):
         calls.append(1)
         if len(calls)==1:return {'role':'assistant','tool_calls':[{'id':'a','function':{'name':'get_profit_summary','arguments':'{}'}}]},{}
         return {'role':'assistant','content':'利润为 999999 元'},{}
     monkeypatch.setattr(agent,'run',lambda *a,**kw:original(*a,**kw,model_call=lying))
-    r=c.post('/api/stores/1/agent/query',headers=headers,json={'question':'利润','start':'2026-10-01','end':'2026-10-31'});assert r.status_code==200 and '999999' not in r.json()['answer'] and r.json()['output_mode']=='verified_summary'
+    r=c.post('/api/stores/1/agent/query',headers=headers,json={'question':'请分析利润构成','start':'2026-10-01','end':'2026-10-31'});assert r.status_code==200 and '999999' not in r.json()['answer'] and r.json()['output_mode']=='verified_summary'
+    assert len(calls) == 2
 
 def test_http_import_preview_commit_and_order_list(client):
     c,_=client;headers=auth(c)
@@ -272,7 +379,7 @@ def test_agent_must_call_relevant_tool(client,monkeypatch):
         return {'role':'assistant','content':'查询完成'},{}
     original=agent.run
     monkeypatch.setattr(agent,'run',lambda *a,**kw:original(*a,**kw,model_call=wrong_tool))
-    r=c.post('/api/stores/1/agent/query',headers=headers,json={'question':'退款多少','start':'2026-10-01','end':'2026-10-31'})
+    r=c.post('/api/stores/1/agent/query',headers=headers,json={'question':'请分析退款情况','start':'2026-10-01','end':'2026-10-31'})
     assert r.status_code==400 and '退款汇总' in r.text
 
 

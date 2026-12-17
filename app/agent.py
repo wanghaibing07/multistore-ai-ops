@@ -26,6 +26,8 @@ def period_from_question(q: str, start: str, end: str) -> tuple[str,str]:
     today=datetime.now(timezone(timedelta(hours=8))).date()
     if "上周" in q:
         monday=today-timedelta(days=today.weekday()+7);return monday.isoformat(),(monday+timedelta(days=6)).isoformat()
+    if "这周" in q or re.search(r"(?<!成)本周", q):
+        return (today-timedelta(days=today.weekday())).isoformat(),today.isoformat()
     if "上个月" in q or "上月" in q:
         last=today.replace(day=1)-timedelta(days=1);return last.replace(day=1).isoformat(),last.isoformat()
     if "本月" in q or "这个月" in q: return today.replace(day=1).isoformat(),today.isoformat()
@@ -102,12 +104,29 @@ def _snapshot_label(items: list[dict]) -> str:
     return "实付快照口径待确认" if bases else "暂无实付快照"
 
 
-def safe_data(report: dict):
-    aliases={sku:f"商品{idx+1}" for idx,sku in enumerate(dict.fromkeys(x["sku"] for x in report["items"]))}
+def _recorded_fees(report: dict) -> int:
+    return sum(row["fee_fen"] for row in report["items"])
+
+
+def _summary(report: dict) -> dict:
     k=report["known"];c=report["counts"]
-    common={"开始日期":report["start"],"结束日期":report["end"],"最近导入":report["as_of"],"口径":"按支付日期，完成订单的已核算部分，费用仅包括已录入项目",
+    return {"开始日期":report["start"],"结束日期":report["end"],"最近导入":report["as_of"],"口径":"按支付日期，成本、费用和利润仅统计已核算部分，全部已录入费用另列",
+            "全部已录入费用元": yuan(_recorded_fees(report)),
             "主订单数":c["paid_orders"],"子订单数":c["paid_items"],"已核算子订单数":c["settled"],"待核对数":c["needs_review"],"暂估数":c["pending"],"订单实付快照元":yuan(report["source_snapshot"]["payment_fen"]),"快照口径说明":f"{_snapshot_label(report['items'])}，仅供核对，不等同净收入",
             "净销售额元":yuan(k["net_sales_fen"]) if c["settled"] else None,"成本元":yuan(k["cost_fen"]) if c["settled"] else None,"费用元":yuan(k["fees_fen"]) if c["settled"] else None,"贡献利润元":yuan(k["profit_fen"]) if c["settled"] else None,"已核算订单退款元":yuan(k["refund_fen"]) if c["settled"] else None}
+
+
+def verified_refund_amount(item):
+    if item["refund_review_id"] is not None:
+        return item["reviewed_refund_fen"] or 0
+    if item.get("refund_auto_verified"):
+        return item["refund_fen"] or 0
+    return None
+
+
+def safe_data(report: dict):
+    aliases={sku:f"商品{idx+1}" for idx,sku in enumerate(dict.fromkeys(x["sku"] for x in report["items"]))}
+    common = _summary(report)
     grouped={}
     for item in report["items"]:
         key=aliases[item["sku"]];g=grouped.setdefault(key,{"商品":key,"子订单数":0,"退款子订单数":0,"退款元":0})
@@ -120,12 +139,6 @@ def safe_data(report: dict):
     success_items=[x for x in report["items"] if x["refund_status"]=="success"]
     snapshot_summary={"成功退款子订单数":len(success_items),"退款快照合计元":yuan(sum(x["refund_fen"] or 0 for x in success_items)),
                       "说明":"金额来自订单导出快照，存在待核对订单时只能作为待核对金额"}
-    def verified_refund_amount(item):
-        if item["refund_review_id"] is not None:
-            return item["reviewed_refund_fen"] or 0
-        if item.get("refund_auto_verified"):
-            return item["refund_fen"] or 0
-        return None
     checked_success=[x for x in report["items"] if verified_refund_amount(x) is not None and x["refund_status"]=="success"]
     snapshot_summary["成功退款历史已核对子订单数"]=len(checked_success)
     snapshot_summary["成功退款历史已核对累计金额元"]=yuan(sum(verified_refund_amount(x) for x in checked_success))
@@ -154,15 +167,21 @@ def verified_answer(report: dict, question: str, aliases: dict[str,str]) -> str:
             metrics=[]
             if any(x in question for x in ("利润","赚","亏")): metrics.append(f"纯利润 {yuan(k['profit_fen'])} 元")
             if revenue_requested: metrics.append(f"营业额 {snapshot}")
-            if "成本" in question: metrics.append(f"商品成本 {yuan(k['cost_fen'])} 元")
-            if "费用" in question: metrics.append(f"已录入费用 {yuan(k['fees_fen'])} 元")
+            if "成本" in question: metrics.append(f"已核算子订单的商品成本 {yuan(k['cost_fen'])} 元")
+            if "费用" in question:
+                metrics.append(f"所选子订单已录入费用 {yuan(_recorded_fees(report))} 元，其中已计入利润核算 {yuan(k['fees_fen'])} 元")
             if valid_requested: metrics.append(f"有效订单 {c['settled']} 笔")
             if metrics:
                 parts.append("；".join(metrics)+"。")
             else:
                 parts.append(f"已核算 {c['settled']} 笔子订单，贡献利润为 {yuan(k['profit_fen'])} 元。")
         else:
-            parts.append("当前范围没有可核算的订单，贡献利润暂无法确定。")
+            if any(x in question for x in ("利润","赚","亏","经营")):
+                parts.append("当前范围没有可核算的订单，贡献利润暂无法确定。")
+            if "成本" in question:
+                parts.append("当前范围没有已核算的子订单，已核算商品成本暂无法确定。")
+            if "费用" in question:
+                parts.append(f"所选子订单已录入费用 {yuan(_recorded_fees(report))} 元，尚无已核算的子订单。")
             if "营业额" in question:
                 parts.append(f"营业额 {snapshot}。")
             elif any(x in question for x in ("收入","销售")):
@@ -173,15 +192,13 @@ def verified_answer(report: dict, question: str, aliases: dict[str,str]) -> str:
         missing=sum(x["refund_fen"] is None for x in success)
         total=sum(x["refund_fen"] or 0 for x in success)
         parts.append(f"订单快照中有 {len(success)} 笔子订单显示退款成功，已记录退款金额合计 {yuan(total)} 元。")
-        def verified_refund_amount(item):
-            if item["refund_review_id"] is not None:
-                return item["reviewed_refund_fen"] or 0
-            if item.get("refund_auto_verified"):
-                return item["refund_fen"] or 0
-            return None
-        checked_success=[x for x in report["items"] if verified_refund_amount(x) is not None and x["refund_status"]=="success"]
+        checked_success=[x for x in success if verified_refund_amount(x) is not None]
         if checked_success:
-            parts.append(f"其中 {len(checked_success)} 笔已自动核对完整退款历史，累计成功退款 {yuan(sum(verified_refund_amount(x) for x in checked_success))} 元；这些订单也包含在上述快照中。")
+            manual = sum(x["refund_review_id"] is not None for x in checked_success)
+            automatic = len(checked_success) - manual
+            checks = [f"{count} 笔已{method}核对完整退款历史" for count, method in ((manual, "人工"), (automatic, "自动")) if count]
+            amount = sum(verified_refund_amount(x) for x in checked_success)
+            parts.append(f"其中 {'，'.join(checks)}，累计成功退款 {yuan(amount)} 元。这些订单也包含在上述快照中。")
         reviewed=[x for x in report["items"] if x["refund_review_id"] is not None and x["refund_status"]!="success"]
         if reviewed:
             parts.append(f"另有 {len(reviewed)} 笔订单经人工核对，成功退款合计 {yuan(sum(x['reviewed_refund_fen'] for x in reviewed))} 元；与上述快照分开统计。")
@@ -224,6 +241,46 @@ def call_model(messages, specs, base_url, key, model):
         return message,data.get("usage",{})
     except (httpx.HTTPError,ValueError,KeyError,IndexError,TypeError): raise AgentProblem("模型服务暂不可用，请检查本机配置；核算功能不受影响") from None
 
+def _local_query(question: str) -> str | None:
+    # Match the entire question. Rankings, comparisons and mixed intents still
+    # require the restricted tool workflow.
+    text = question.strip().rstrip("？?。")
+    text = re.sub(r"^(?:今天|昨天|本周|这周|上周|本月|这个月|上月|上个月|最?近(?:7|30)天|近一周)的?\s*", "", text)
+    if text in ("哪些订单还缺成本", "哪些订单缺成本", "哪些订单缺少成本"):
+        return "missing_cost"
+    if re.fullmatch(r"(?:最近的?)?退款(?:情况(?:怎样|如何)?|金额|笔数)?(?:是多少|多少)?", text):
+        return "get_refund_summary"
+    if re.fullmatch(r"(?:纯利润|利润|营业额|商品成本|成本|费用|订单数|有效订单数)(?:是多少|多少|有多少)?", text):
+        return "get_profit_summary"
+    return None
+
+
+def _missing_cost_summary(report: dict) -> tuple[str, dict, dict]:
+    items = [row for row in report["items"] if row["cost_fen"] is None]
+    aliases = {}
+    examples = []
+    for row in items[:20]:
+        name = aliases.setdefault(row["sku"], f"商品{len(aliases)+1}")
+        examples.append({"付款日期": row["paid_at"][:10], "商品": name,
+                         "状态": "成本待复核" if row["cost_needs_review"] else "缺少成本"})
+    review = sum(bool(row["cost_needs_review"]) for row in items)
+    answer = f"所选范围内有 {len(items)-review} 笔子订单缺少成本，另有 {review} 笔成本待复核。"
+    if examples:
+        answer += f"请在订单明细中核对。这里列出 {len(examples)} 笔。\n" + "\n".join(
+            f"{row['付款日期']} · {row['商品']} · {row['状态']}" for row in examples
+        )
+    evidence = {"范围": _summary(report), "缺少成本数": len(items)-review, "成本待复核数": review,
+                "条目": examples, "条目上限": 20}
+    return answer, evidence, {v: k for k, v in aliases.items()}
+
+
+def _result(report: dict, answer: str, trace: list, evidence: list, aliases: dict) -> dict:
+    return {"answer": answer, "trace": trace, "evidence": evidence, "aliases": aliases,
+            "start": report["start"], "end": report["end"], "as_of": report["as_of"],
+            "batch_ids": report["batch_ids"], "output_mode": "verified_summary",
+            "cashflow_review_version": report["cashflow_review_version"]}
+
+
 def run(db: Session, store_id: int, start: str, end: str, question: str, *, sku_filter: str | None = None, model_call=call_model) -> dict:
     if not 1<=len(question.strip())<=500: raise AgentProblem("问题长度须为 1 到 500 字")
     intent=canonical_intent(question);start,end=period_from_question(question,start,end)
@@ -244,6 +301,24 @@ def run(db: Session, store_id: int, start: str, end: str, question: str, *, sku_
         elif parent:selection["order_id"]=identifier
         else:raise AgentProblem("当前店铺没有该订单，或订单尚未导入")
     report=calculate(db,store_id,start,end,**selection)
+    local = _local_query(question)
+    if local:
+        if local == "missing_cost":
+            answer, evidence, aliases = _missing_cost_summary(report)
+            local = "get_order_details"
+        elif local == "get_profit_summary":
+            aliases = {}
+            evidence = _summary(report)
+            answer = verified_answer(report, question, {})
+        else:
+            safe, aliases = safe_data(report)
+            evidence = safe[local]
+            answer = verified_answer(report, question, {v:k for k,v in aliases.items()})
+        trace = [{"tool": local, "status": "ok", "source": "local"}]
+        db.add(AgentRun(store_id=store_id, model="local", status="ok",
+                        trace={"tools": trace, "usage": {}, "output_mode": "verified_summary"}))
+        db.commit()
+        return _result(report, answer, trace, [evidence], aliases)
     safe,aliases=safe_data(report)
     base=os.environ.get("MULTISTORE_MODEL_URL","").strip();key=os.environ.get("MULTISTORE_MODEL_API_KEY","").strip();model=os.environ.get("MULTISTORE_MODEL_NAME","").strip()
     if not (base and key and model): raise AgentProblem("尚未配置模型；可以先使用利润看板和明细")
@@ -287,6 +362,6 @@ def run(db: Session, store_id: int, start: str, end: str, question: str, *, sku_
         verified=verified_answer(report,question,{v:k for k,v in aliases.items()})
         meta={"tools":trace,"usage":usage_total,"output_mode":"verified_summary","model_numeric_mismatch":not model_numbers.issubset(allowed)}
         db.add(AgentRun(store_id=store_id,model=model,status="ok",trace=meta));db.commit()
-        return {"answer":verified,"trace":trace,"evidence":evidence,"aliases":aliases,"start":start,"end":end,"as_of":report["as_of"],"batch_ids":report["batch_ids"],"output_mode":"verified_summary","cashflow_review_version":report["cashflow_review_version"]}
+        return _result(report, verified, trace, evidence, aliases)
     except AgentProblem:
         db.add(AgentRun(store_id=store_id,model=model,status="rejected",trace={"tools":trace,"usage":usage_total}));db.commit();raise
