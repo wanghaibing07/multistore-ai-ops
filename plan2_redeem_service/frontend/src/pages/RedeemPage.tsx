@@ -726,6 +726,11 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
     if (!prefetchedForCode) {
       void fetchRecord(false);
     }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void fetchRecord(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
   }, [fetchRecord, prefetchedForCode]);
 
   const handleBackHome = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -909,7 +914,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       prevHasRecheckCooldownRef.current = false;
       skipNextRecheckSyncRef.current = false;
       if (shouldSync) {
-        void fetchRecord(true);
+        void fetchRecord(true, true);
       }
       return;
     }

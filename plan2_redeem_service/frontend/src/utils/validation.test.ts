@@ -22,6 +22,17 @@ describe("buyer redemption clipboard", () => {
     }
   });
 
+  it.each(["\n", " "])("keeps distinct codes separate across %j", (separator) => {
+    const spaced = "U20E - T3ST - 8888";
+    expect(parseRedeemInput([spaced, another].join(separator))).toEqual({ kind: "multiple" });
+    expect(parseRedeemInput([spaced, code].join(separator))).toEqual({ kind: "single", code });
+  });
+
+  it("deduplicates a labeled spaced code and its link", () => {
+    expect(parseRedeemInput("兑换码：U20E - T3ST - 8888\nhttps://example.invalid/r/" + code))
+      .toEqual({ kind: "single", code });
+  });
+
   it.each([
     [code, another].join("\n"),
     [code, another].join(" "),

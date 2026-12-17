@@ -11,7 +11,7 @@ import { isImeComposing } from "../utils/ime";
 import { clearRecentCodes, readRecentCodes } from "../utils/recentCodes";
 import { parseRedeemInput, type RedeemInputResult } from "../utils/validation";
 import { prefersReducedMotion, runRedeemViewTransition } from "../utils/viewTransition";
-import { stageRedeemLookup } from "./redeemRequests";
+import { hasPendingWrite, stageRedeemLookup } from "./redeemRequests";
 
 const SUPPORTED_BRAND_GROUPS = [
   {
@@ -130,11 +130,12 @@ export function HomePage() {
     const extracted = result.code;
     setError(null);
     const targetUrl = `/r/${encodeURIComponent(extracted)}`;
+    const prefetch = hasPendingWrite(extracted) ? Promise.resolve(null) : getPublicCode(extracted).catch(() => null);
 
     if (prefersReducedMotion()) {
       setSubmitting(true);
       const prefetchedRecord = await Promise.race([
-        getPublicCode(extracted).catch(() => null),
+        prefetch,
         new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 160)),
       ]);
       if (!mountedRef.current) return;
@@ -154,7 +155,7 @@ export function HomePage() {
       submitTimerRef.current = window.setTimeout(resolve, 220);
     });
     const prefetchPromise = Promise.race([
-      getPublicCode(extracted).catch(() => null),
+      prefetch,
       new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 220)),
     ]);
 

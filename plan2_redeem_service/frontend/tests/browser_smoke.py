@@ -20,6 +20,7 @@ CODE = "U20E-T3ST-8888"
 WAIT_CODE = "U20E-T3ST-7777"
 SLOT_CODE = "U20S-T3ST-6666"
 OTHER_CODE = "U20E-T3ST-9999"
+RECHECK_CODE = "U20E-T3ST-5555"
 OLD_ADDRESS = "plan2.fixture.old.8888@gmail.com"
 NEW_ADDRESS = "plan2.fixture.new.8888@gmail.com"
 SHOP_ADDRESS = "plan2.fixture.shop.8888@gmail.com"
@@ -96,7 +97,11 @@ class FixtureOnlySite(SimpleHTTPRequestHandler):
             return
         if path == "/" or path.startswith(("/r/", "/admin")):
             self.path = "/index.html"
-        super().do_GET()
+        try:
+            super().do_GET()
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            # Navigation cancels outstanding static asset downloads.
+            return
 
     def log_message(self, _format, *_args):
         pass
@@ -105,6 +110,8 @@ class FixtureOnlySite(SimpleHTTPRequestHandler):
 def run(dist, screenshot_dir):
     report = {}
     held_admin_queries = []
+    held_writes = []
+    held_polls = []
     unexpected_writes = []
     buyer_calls = []
     fixture_redemptions = []
@@ -133,12 +140,27 @@ def run(dist, screenshot_dir):
                 if code == WAIT_CODE and state["fail_wait_refresh"]:
                     route.fulfill(status=503, json={"error_code": "TEST_NETWORK_ERROR", "message": "测试：暂不可用"})
                 elif request.method == "GET" and not action:
-                    route.fulfill(json=buyer(code, waiting=(code == WAIT_CODE)))
+                    if code == RECHECK_CODE:
+                        attempt = buyer_calls.count(("GET", code, None))
+                        if attempt == 2:
+                            held_polls.append(route)
+                            return
+                        data = buyer(code, waiting=True)
+                        data["status"] = "needs_manual_review"
+                        data["fulfillment"].update(
+                            progress_stage="action_required", action_reason="invite_missing",
+                            buyer_recheck_eligible=attempt > 2, buyer_recheck_remaining=1,
+                            buyer_recheck_cooldown_seconds=2 if attempt == 1 else 0,
+                        )
+                        route.fulfill(json=data)
+                    else:
+                        waiting = code == WAIT_CODE or (code == CODE and bool(state.get("redeemed")))
+                        route.fulfill(json=buyer(code, waiting=waiting))
                 elif request.method == "POST" and action == "refresh":
                     route.fulfill(json=buyer(code, waiting=True))
                 elif request.method == "POST" and action == "redeem":
                     fixture_redemptions.append(request.post_data_json)
-                    route.fulfill(json=buyer(code, waiting=True))
+                    held_writes.append(route)
                 else:
                     route.fulfill(status=403, json={"error_code": "UNRECOGNIZED_FIXTURE"})
                 return
@@ -189,6 +211,9 @@ def run(dist, screenshot_dir):
                     report["buyer_link_plus_same_code"] = True
                     email = page.get_by_role("textbox", name=re.compile("管理员 Gmail"))
                     expect(email).to_be_visible()
+                    report["buyer_history_holds_no_record"] = page.evaluate(
+                        "() => Object.keys(history.state?.usr ?? {}).every(key => key === 'lookupId')"
+                    )
                     email.fill("plan2-buyer@example.invalid")
                     onboarding_text = page.locator("body").inner_text()
                     report["buyer_no_false_workspace_claim"] = (
@@ -226,8 +251,28 @@ def run(dist, screenshot_dir):
                     dialog = page.get_by_role("dialog", name=re.compile("确认已关付款资料"))
                     expect(dialog).to_be_visible()
                     expect(dialog.get_by_text(NEW_ADDRESS, exact=True)).to_be_visible()
-                    dialog.get_by_role("button", name=re.compile("提交排队"), exact=False).click()
-                    expect(page.get_by_role("button", name="手动查一下进度")).to_be_visible()
+                    with page.expect_request_finished(lambda req: req.url.endswith("/redeem")):
+                        with page.expect_request(lambda req: req.url.endswith("/redeem")):
+                            dialog.get_by_role("button", name=re.compile("提交排队"), exact=False).click()
+                        page.go_back()
+                        expect(home).to_be_visible()
+                        before_return = len(buyer_calls)
+                        page.go_forward()
+                        try:
+                            expect(page.get_by_role("region", name="正在加载兑换码信息")).to_be_visible(timeout=1500)
+                            report["buyer_return_waits_for_pending_submit"] = len(buyer_calls) == before_return
+                        except AssertionError:
+                            report["buyer_return_waits_for_pending_submit"] = False
+                        state["redeemed"] = True
+                        held_writes.pop().fulfill(json=buyer(CODE, waiting=True))
+                    progress = page.get_by_role("button", name="手动查一下进度")
+                    try:
+                        expect(progress).to_be_visible()
+                        report["buyer_return_checks_fresh_status"] = buyer_calls[before_return:] == [("GET", CODE, None)]
+                    except AssertionError:
+                        report["buyer_return_checks_fresh_status"] = False
+                        page.reload()
+                        expect(progress).to_be_visible()
                     good_submit = len(fixture_redemptions) == 1 and (
                         fixture_redemptions[0].get("buyer_email") == NEW_ADDRESS
                     )
@@ -253,6 +298,21 @@ def run(dist, screenshot_dir):
                         refresh.click()
                         expect(error).to_have_count(0)
                         expect(page.get_by_test_id("exclusive-last-status-check")).to_be_visible()
+                    page.goto(origin + "/r/" + RECHECK_CODE)
+                    recheck = page.get_by_test_id("buyer-recheck-form")
+                    expect(recheck.locator(".recheck-cooldown-hint")).to_be_visible()
+                    recheck.get_by_role("checkbox").check()
+                    with page.expect_request(lambda req: req.url.endswith("/" + RECHECK_CODE)):
+                        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    try:
+                        expect(recheck.get_by_role("button")).to_be_enabled(timeout=6000)
+                        report["buyer_cooldown_supersedes_old_poll"] = buyer_calls.count(("GET", RECHECK_CODE, None)) == 3
+                    except AssertionError:
+                        report["buyer_cooldown_supersedes_old_poll"] = False
+                    with page.expect_request_finished(lambda req: req.url.endswith("/" + RECHECK_CODE)):
+                        held_polls.pop().fulfill(json=buyer(RECHECK_CODE, waiting=True))
+                    if report["buyer_cooldown_supersedes_old_poll"]:
+                        expect(recheck.get_by_role("button")).to_be_enabled()
                     page.goto(origin + "/r/" + SLOT_CODE)
                     expect(page.get_by_role("heading", name="填开通会员的邮箱")).to_be_visible()
                     slot_text = page.locator("body").inner_text()

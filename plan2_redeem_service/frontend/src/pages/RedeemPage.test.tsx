@@ -213,3 +213,72 @@ it("离开页面后返回的登记结果不更新记录或触发本地写入", a
   await submit;
   expect(stale).not.toHaveBeenCalled();
 });
+
+it.each(["refresh", "redeem", "warranty", "recheck"] as const)(
+  "%s 提交中离开再返回，须等同一码的提交结束后重新查询，其他码不受影响",
+  async (kind) => {
+    const stale = vi.fn();
+    const old = createRedeemRequests(unused.code, stale, vi.fn());
+    const response = deferredRecord();
+    const submit = old.run(kind, () => response.promise, stale, stale);
+    old.invalidate();
+    const commit = vi.fn();
+    const page = createRedeemRequests(unused.code, commit, vi.fn());
+    let current = unused;
+    const read = vi.fn(async () => current);
+    const loading = page.run("load", read, undefined, vi.fn());
+    const other = { ...unused, code: "TEST-OTHER" };
+    const independent = vi.fn();
+    await createRedeemRequests(other.code, independent, vi.fn()).run("load", async () => other, undefined, vi.fn());
+    const earlyCalls = read.mock.calls.length;
+    const prefetch = stageRedeemLookup(unused);
+    current = { ...unused, status: "waiting_fulfillment" };
+    response.resolve(current);
+    await Promise.all([loading, submit]);
+    expect(independent).toHaveBeenCalledOnce();
+    expect(earlyCalls).toBe(0);
+    expect(prefetch).toBeUndefined();
+    expect(stale).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(commit).toHaveBeenCalledWith(current, "load");
+  }
+);
+
+it("跨页等待中的提交失败也会解锁，已离开的页面不再发起查询", async () => {
+  const stale = vi.fn();
+  const old = createRedeemRequests(unused.code, stale, vi.fn());
+  const response = deferredRecord();
+  const submit = old.run("redeem", () => response.promise, stale, stale);
+  old.invalidate();
+  const page = createRedeemRequests(unused.code, stale, vi.fn());
+  const loading = page.run("load", stale, undefined, stale);
+  page.invalidate();
+  response.reject(new Error("提交失败"));
+  await Promise.all([submit, loading]);
+  expect(stale).not.toHaveBeenCalled();
+  const read = vi.fn(async () => unused);
+  await page.run("load", read, undefined, vi.fn());
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("提交迟迟未完成时让返回的页面提示重试，不提前展示旧表单", async () => {
+  vi.useFakeTimers();
+  const response = deferredRecord();
+  const original = createRedeemRequests(unused.code, vi.fn(), vi.fn());
+  const submit = original.run("redeem", () => response.promise, undefined, vi.fn());
+  original.invalidate();
+  try {
+    const read = vi.fn(async () => unused);
+    const error = vi.fn();
+    const page = createRedeemRequests(unused.code, vi.fn(), vi.fn());
+    const loading = page.run("load", read, undefined, error);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await loading;
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("稍后") }));
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    response.resolve(unused);
+    await submit;
+    vi.useRealTimers();
+  }
+});

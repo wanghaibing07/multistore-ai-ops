@@ -300,7 +300,10 @@ export type RedeemInputResult =
 
 export function parseRedeemInput(rawInput: string): RedeemInputResult {
   const prepared = toHalfWidthAscii(rawInput || "").replace(UNICODE_DASH_PATTERN, "-");
-  const trimmed = prepared.trim();
+  // Normalize only complete issued codes, before looking for links or labels.
+  // Keep separators intact so a second code cannot hide a spaced first one.
+  const codeLayout = /(?:^|[^A-Z0-9_-])([A-Z0-9]{2,12}(?:[ \t]*-[ \t]*[A-Z0-9]{4}){2})(?=$|[^A-Z0-9_-])/gi;
+  const trimmed = prepared.trim().replace(codeLayout, (token) => token.replace(/[ \t]*-[ \t]*/g, "-"));
   if (!trimmed) {
     return { kind: "invalid" };
   }
@@ -325,7 +328,6 @@ export function parseRedeemInput(rawInput: string): RedeemInputResult {
 
   // Issued codes can also appear without a label, in a mixed shop message.
   // Match complete tokens so part of a longer legacy code isn't a second candidate.
-  const codeLayout = /(?:^|[^A-Z0-9_-])([A-Z0-9]{2,12}-[A-Z0-9]{4}-[A-Z0-9]{4})(?=$|[^A-Z0-9_-])/gi;
   for (const match of trimmed.matchAll(codeLayout)) {
     add(match[1]);
   }

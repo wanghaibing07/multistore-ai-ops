@@ -8,9 +8,40 @@ type RequestKind = RedeemAction | "poll";
 let sequence = 0;
 let prefetch: { id: number; record: PublicCodeResponse; expires: number } | null = null;
 
+// A route can unmount while its POST is still running. Keep only a completion
+// signal across mounts, never the response or a callback from the old screen.
+const writes = new Map<string, Promise<void>>();
+
+export function hasPendingWrite(code: string) {
+  return writes.has(code);
+}
+
+async function write(code: string, request: () => Promise<PublicCodeResponse>) {
+  if (prefetch && isRecordForCode(code, prefetch.record)) prefetch = null;
+  let release!: () => void;
+  writes.set(code, new Promise<void>((resolve) => { release = resolve; }));
+  try {
+    return await request();
+  } finally {
+    writes.delete(code);
+    release();
+  }
+}
+
+async function waitForWrite(done: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([done, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("上一次提交仍在处理中，请稍后重新查询。")), 30_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function stageRedeemLookup(record: PublicCodeResponse | null) {
   prefetch = null;
-  if (!record) return undefined;
+  if (typeof record?.code !== "string" || hasPendingWrite(normalizeRedeemCode(record.code))) return undefined;
   const id = ++sequence;
   prefetch = { id, record, expires: Date.now() + 5000 };
   setTimeout(() => {
@@ -66,7 +97,17 @@ export function createRedeemRequests(
 
     let record: PublicCodeResponse;
     try {
-      record = await request();
+      if (kind === "load" || kind === "poll") {
+        const done = writes.get(code);
+        if (done) {
+          await waitForWrite(done);
+          if (current !== token) return;
+        }
+        record = await request();
+      } else {
+        if (hasPendingWrite(code)) throw new Error("上一次提交仍在处理中，请稍后重新查询。");
+        record = await write(code, request);
+      }
       if (!isRecordForCode(code, record)) {
         throw new Error("未能核对兑换码信息，请重新加载。");
       }
