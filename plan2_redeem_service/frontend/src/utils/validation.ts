@@ -291,43 +291,55 @@ export function validateGmailInput(raw: string): GmailValidationResult {
   return { valid: true, normalized };
 }
 
-export function extractRedeemCode(rawInput: string): string {
+const REDEEM_CODE_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9_-]{4,64}$/;
+
+export type RedeemInputResult =
+  | { kind: "single"; code: string }
+  | { kind: "multiple" }
+  | { kind: "invalid" };
+
+export function parseRedeemInput(rawInput: string): RedeemInputResult {
   const prepared = toHalfWidthAscii(rawInput || "").replace(UNICODE_DASH_PATTERN, "-");
   const trimmed = prepared.trim();
   if (!trimmed) {
-    return "";
+    return { kind: "invalid" };
   }
 
-  const urlMatch = trimmed.match(/\/r\/([^\s/?#]+)/i);
-  if (urlMatch && urlMatch[1]) {
-    const fromUrl = normalizeRedeemCode(urlMatch[1]);
-    if (/^[A-Za-z0-9_-]{4,64}$/.test(fromUrl)) {
-      return fromUrl;
+  const candidates = new Set<string>();
+  const add = (raw: string) => {
+    const code = normalizeRedeemCode(raw);
+    if (REDEEM_CODE_PATTERN.test(code) && !DATE_TOKEN_PATTERN.test(code)) {
+      candidates.add(code);
     }
+  };
+
+  for (const match of trimmed.matchAll(/\/r\/([^\s/?#]+)/gi)) {
+    add(match[1]);
   }
 
-  const labelMatch = trimmed.match(
-    /(?:兑换码|提货码|卡密|激活码|券码|提取码|code)\s*(?:[:：=]|是)?\s*([A-Za-z0-9_-]{4,64})/i
-  );
-  if (labelMatch && labelMatch[1]) {
-    const fromLabel = normalizeRedeemCode(labelMatch[1]);
-    if (fromLabel && !DATE_TOKEN_PATTERN.test(fromLabel)) {
-      return fromLabel;
-    }
+  for (const match of trimmed.matchAll(
+    /(?:兑换码|提货码|卡密|激活码|券码|提取码|\bcode\b)\s*(?:[:=]|是)?\s*([A-Z0-9_-]+)/gi
+  )) {
+    add(match[1]);
   }
 
-  const cleaned = normalizeRedeemCode(trimmed);
-  if (/^[A-Za-z0-9_-]{4,64}$/.test(cleaned) && !DATE_TOKEN_PATTERN.test(cleaned)) {
-    return cleaned;
+  // Issued codes can also appear without a label, in a mixed shop message.
+  // Match complete tokens so part of a longer legacy code isn't a second candidate.
+  const codeLayout = /(?:^|[^A-Z0-9_-])([A-Z0-9]{2,12}-[A-Z0-9]{4}-[A-Z0-9]{4})(?=$|[^A-Z0-9_-])/gi;
+  for (const match of trimmed.matchAll(codeLayout)) {
+    add(match[1]);
   }
 
-  const tokenMatches = trimmed.matchAll(/[A-Za-z0-9]{2,12}-[A-Za-z0-9-]{4,48}/g);
-  for (const match of tokenMatches) {
-    const candidate = normalizeRedeemCode(match[0]);
-    if (candidate && !DATE_TOKEN_PATTERN.test(candidate)) {
-      return candidate;
-    }
+  // Preserve standalone legacy codes and support spaces around dashes. Never
+  // concatenate two clipboard lines or unrelated words into a new code.
+  const standalone = trimmed
+    .replace(REDEEM_CODE_EDGE_PUNCT_PATTERN, "")
+    .replace(/[ \t]*-[ \t]*/g, "-");
+  if (REDEEM_CODE_PATTERN.test(standalone)) {
+    add(standalone);
   }
 
-  return cleaned;
+  if (candidates.size > 1) return { kind: "multiple" };
+  const [code] = candidates;
+  return code ? { kind: "single", code } : { kind: "invalid" };
 }

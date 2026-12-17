@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useToast } from "../../components/ToastProvider";
 import type {
+  AdminBatchActionResultItem,
   AdminBatchActionType,
   AdminCodeListResponse,
   AdminCodeSummary,
@@ -40,6 +42,7 @@ import {
   formatOrderErrorMessage,
   getDotStageLabel,
   getExclusiveTierMeta,
+  getRawStatusLabel,
 } from "../../utils/adminFormat";
 import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 import { isImeComposing } from "../../utils/ime";
@@ -164,6 +167,14 @@ const ALLOWED_QUICK_FILTERS = new Set<string>(QUICK_FILTER_OPTIONS.map((opt) => 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PAGE_SIZE = 20;
+const EMPTY_ORDERS: AdminCodeSummary[] = [];
+
+type BatchTarget = { snapshot: AdminCodeListResponse; codes: string[] };
+type ConfirmedBatchAction = Exclude<AdminBatchActionType, "recheck">;
+type BatchResults = {
+  action: AdminBatchActionType;
+  rows: Array<AdminBatchActionResultItem & { unconfirmed?: boolean }>;
+};
 
 function isDotTimeoutOrder(item: AdminCodeSummary): boolean {
   return item.status === "waiting_fulfillment" && Boolean(item.dot_timeout_alerted_at);
@@ -445,19 +456,57 @@ export function AdminOrdersPage({
   const [excludeInactiveExport, setExcludeInactiveExport] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
 
-  const [data, setData] = useState<AdminCodeListResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  // Scope is the exact current page/filter set. A refresh creates a new request for that same scope.
+  const listScope = useMemo(
+    () => ({
+      token,
+      params: {
+        status: statusFilter || undefined,
+        quick_filter: quickFilter || undefined,
+        channel: channelFilter || undefined,
+        sku_key: skuFilter || undefined,
+        batch_id: batchIdFilter || undefined,
+        error_code: errorCodeFilter || undefined,
+        start_date: startDateFilter || undefined,
+        end_date: endDateFilter || undefined,
+        q: searchQuery || undefined,
+        page,
+        page_size: PAGE_SIZE,
+      },
+    }),
+    [token, statusFilter, quickFilter, channelFilter, skuFilter, batchIdFilter,
+      errorCodeFilter, startDateFilter, endDateFilter, searchQuery, page]
+  );
+  const [reloadKey, setReloadKey] = useState(0);
+  const listRequest = useMemo(() => ({ listScope, refreshKey, reloadKey }), [listScope, refreshKey, reloadKey]);
+  const [loaded, setLoaded] = useState<{
+    request: typeof listRequest;
+    data?: AdminCodeListResponse;
+    error?: string;
+  } | null>(null);
+  const [selection, setSelection] = useState<{ scope: typeof listScope; codes: string[] } | null>(null);
   const [batchBusy, setBatchBusy] = useState<AdminBatchActionType | null>(null);
-  const [batchRevokeOpen, setBatchRevokeOpen] = useState(false);
+  const [batchConfirm, setBatchConfirm] = useState<{
+    action: ConfirmedBatchAction;
+    target: BatchTarget;
+  } | null>(null);
   const [batchRevokeReason, setBatchRevokeReason] = useState("后台批量作废");
-  const [batchRevokeError, setBatchRevokeError] = useState<string | null>(null);
-  const [batchConfirmAction, setBatchConfirmAction] = useState<
-    "retry" | "switch_to_canboso" | null
-  >(null);
-  const [batchConfirmError, setBatchConfirmError] = useState<string | null>(null);
-  const fetchSeqRef = useRef(0);
+  const [batchResults, setBatchResults] = useState<BatchResults | null>(null);
+  const batchInFlight = useRef(false);
+  const batchResultHeading = useRef<HTMLHeadingElement>(null);
+  const exportScopeId = useId();
+
+  useEffect(() => {
+    if (!batchResults) return;
+    // Restore meaningful focus after the native dialog closes; on mobile the
+    // sticky action bar can otherwise leave the result off-screen.
+    const frame = window.requestAnimationFrame(() => {
+      const heading = batchResultHeading.current;
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [batchResults]);
 
   useEffect(() => {
     setSearchDraft(searchQuery);
@@ -491,63 +540,39 @@ export function AdminOrdersPage({
     [searchParams, setSearchParams]
   );
 
-  const fetchList = useCallback(async () => {
-    if (dateRangeInvalid) {
-      fetchSeqRef.current += 1;
-      setLoading(false);
-      setError("开始日期不能晚于结束日期，请调整后再查。");
-      return;
-    }
-    const requestSeq = ++fetchSeqRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await listAdminCodes(token, {
-        status: statusFilter || undefined,
-        quick_filter: quickFilter || undefined,
-        channel: channelFilter || undefined,
-        sku_key: skuFilter || undefined,
-        batch_id: batchIdFilter || undefined,
-        error_code: errorCodeFilter || undefined,
-        start_date: startDateFilter || undefined,
-        end_date: endDateFilter || undefined,
-        q: searchQuery || undefined,
-        page,
-        page_size: PAGE_SIZE,
-      });
-      if (requestSeq !== fetchSeqRef.current) return;
-      setData(result);
-    } catch (caught) {
-      if (requestSeq !== fetchSeqRef.current) return;
-      if (caught instanceof ApiError && caught.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      setError(caught instanceof ApiError ? caught.message : "加载订单列表失败，请重试");
-    } finally {
-      if (requestSeq === fetchSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [
-    token,
-    statusFilter,
-    quickFilter,
-    channelFilter,
-    skuFilter,
-    batchIdFilter,
-    errorCodeFilter,
-    startDateFilter,
-    endDateFilter,
-    searchQuery,
-    page,
-    dateRangeInvalid,
-    onUnauthorized,
-  ]);
+  const currentList = !dateRangeInvalid && loaded?.request === listRequest ? loaded : null;
+  const data = currentList?.data ?? null;
+  const loading = !dateRangeInvalid && !currentList;
+  const error = dateRangeInvalid
+    ? "开始日期不能晚于结束日期，请调整后再查。"
+    : currentList?.error;
 
   useEffect(() => {
-    void fetchList();
-  }, [fetchList, refreshKey]);
+    if (dateRangeInvalid) return;
+    let ignored = false;
+    const loadList = async () => {
+      try {
+        const result = await listAdminCodes(listRequest.listScope.token, listRequest.listScope.params);
+        if (!Array.isArray(result?.items) || result.page !== listRequest.listScope.params.page) {
+          throw new Error("Unexpected order list response");
+        }
+        if (!ignored) setLoaded({ request: listRequest, data: result });
+      } catch (caught) {
+        if (ignored) return;
+        if (caught instanceof ApiError && caught.status === 401) {
+          onUnauthorized();
+        }
+        setLoaded({
+          request: listRequest,
+          error: caught instanceof ApiError ? caught.message : "加载订单列表失败，请重试",
+        });
+      }
+    };
+    void loadList();
+    return () => { ignored = true; };
+  }, [listRequest, dateRangeInvalid, onUnauthorized]);
+
+  const refreshList = () => setReloadKey((prev) => prev + 1);
 
   const handleSearchSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -609,85 +634,116 @@ export function AdminOrdersPage({
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(data?.page ?? page, totalPages);
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const items = data?.items ?? EMPTY_ORDERS;
+  const draftFiltersChanged = searchDraft.trim() !== searchQuery || errorCodeDraft.trim() !== errorCodeFilter;
+  const batchEnabled = data !== null && !draftFiltersChanged && batchBusy === null;
+  const selectedCodes = useMemo(() => {
+    if (!data || selection?.scope !== listScope) return [];
+    const visible = new Set(data.items.map((item) => item.code));
+    return selection.codes.filter((code) => visible.has(code));
+  }, [data, selection, listScope]);
 
   useEffect(() => {
     const visibleCodes = items.map((item) => item.code);
     onVisibleCodesChange?.(visibleCodes);
-    const visibleSet = new Set(visibleCodes);
-    setSelectedCodes((prev) => prev.filter((code) => visibleSet.has(code)));
-  }, [items, onVisibleCodesChange]);
+    setSelection((prev) => {
+      if (!prev || prev.scope !== listScope) return null;
+      if (!data) return prev; // Same-scope refresh preserves only the tentative selection.
+      const visible = new Set(visibleCodes);
+      const keptCodes = prev.codes.filter((code) => visible.has(code));
+      return keptCodes.length === prev.codes.length ? prev : { scope: listScope, codes: keptCodes };
+    });
+  }, [data, items, listScope, onVisibleCodesChange]);
 
   const selectedSet = useMemo(() => new Set(selectedCodes), [selectedCodes]);
   const allVisibleSelected = items.length > 0 && items.every((item) => selectedSet.has(item.code));
 
   const toggleSelectCode = (code: string) => {
-    setSelectedCodes((prev) =>
-      prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]
-    );
+    if (!batchEnabled || !items.some((item) => item.code === code)) return;
+    const next = selectedSet.has(code)
+      ? selectedCodes.filter((item) => item !== code)
+      : [...selectedCodes, code];
+    setSelection({ scope: listScope, codes: next });
   };
 
   const toggleSelectAllVisible = () => {
-    if (allVisibleSelected) {
-      setSelectedCodes([]);
-    } else {
-      setSelectedCodes(items.map((item) => item.code));
-    }
+    if (!batchEnabled) return;
+    setSelection(allVisibleSelected ? null : { scope: listScope, codes: items.map((item) => item.code) });
   };
 
-  const runBatchAction = async (
-    action: AdminBatchActionType,
-    options?: { reason?: string; tier_override?: "vip" | "standard" | "vip_pro" }
-  ) => {
-    if (selectedCodes.length === 0) return;
+  const captureBatchTarget = (): BatchTarget | null =>
+    batchEnabled && data && selectedCodes.length > 0 ? { snapshot: data, codes: [...selectedCodes] } : null;
+
+  const isCurrentBatchTarget = (target: BatchTarget) =>
+    batchEnabled && target.snapshot === data && target.codes.length > 0 &&
+    target.codes.length === selectedSet.size && target.codes.every((code) => selectedSet.has(code));
+
+  const openBatchConfirm = (action: ConfirmedBatchAction) => {
+    const target = captureBatchTarget();
+    if (!target) return;
+    if (action === "revoke") setBatchRevokeReason("后台批量作废");
+    setBatchConfirm({ action, target });
+  };
+
+  const runBatchAction = async (action: AdminBatchActionType, target: BatchTarget | null) => {
+    // Recheck inside the submission handler as well as disabling the rendered controls.
+    if (batchInFlight.current || !target || !isCurrentBatchTarget(target)) return;
+    batchInFlight.current = true;
     setBatchBusy(action);
-    setBatchRevokeError(null);
-    setBatchConfirmError(null);
+    setBatchResults(null);
+    const actionLabel = BATCH_ACTION_LABELS[action];
+    let refreshAfter = true;
     try {
       const resp = await batchActionAdminCodes(token, {
-        codes: selectedCodes,
+        codes: target.codes,
         action,
-        tier_override: options?.tier_override,
-        reason: options?.reason,
+        reason: action === "revoke" ? batchRevokeReason.trim() || "后台批量作废" : undefined,
       });
-      const failedSamples = resp.results
-        .filter((item) => !item.ok)
-        .slice(0, 2)
-        .map((item) => `${item.code}: ${item.message || item.error || item.error_code || "失败"}`);
-      const actionLabel = BATCH_ACTION_LABELS[action];
-      if (resp.failed === 0) {
-        pushToast(`批量${actionLabel}成功（共 ${resp.succeeded} 单）`, "success");
-      } else {
-        pushToast(
-          `批量${actionLabel}完成：成功 ${resp.succeeded}，失败 ${resp.failed}${
-            failedSamples.length > 0 ? `（${failedSamples.join("；")}）` : ""
-          }`,
-          resp.succeeded > 0 ? "info" : "error"
-        );
-      }
-      setBatchRevokeOpen(false);
-      setBatchConfirmAction(null);
-      setSelectedCodes([]);
-      await fetchList();
-      onMutated?.();
+      const rowsByCode = new Map(resp.results.map((item) => [item.code, item]));
+      const rows = target.codes.map((code) => rowsByCode.get(code) ?? {
+        code,
+        ok: false,
+        unconfirmed: true,
+        message: "未返回处理结果，请先核对订单。",
+      });
+      const succeeded = rows.filter((item) => item.ok).length;
+      setBatchResults({ action, rows });
+      pushToast(
+        `批量${actionLabel}：${succeeded} 单处理成功，${rows.length - succeeded} 单需查看明细`,
+        succeeded === rows.length ? "success" : succeeded > 0 ? "info" : "error"
+      );
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
+        refreshAfter = false;
         onUnauthorized();
         return;
       }
-      const message =
-        caught instanceof ApiError ? caught.message : "批量操作失败，请检查后端版本或稍后重试";
-      if (action === "revoke") {
-        setBatchRevokeError(message);
-      } else if (action === "retry" || action === "switch_to_canboso") {
-        setBatchConfirmError(message);
-      } else {
-        pushToast(message, "error");
-      }
+      // A connection or gateway failure does not prove that the server did nothing.
+      setBatchResults({
+        action,
+        rows: target.codes.map((code) => ({
+          code,
+          ok: false,
+          unconfirmed: true,
+          message: "未确认执行结果，请先核对订单，再决定是否重试。",
+        })),
+      });
+      pushToast("批量操作结果未确认，请查看明细，不要直接重试。", "error");
     } finally {
+      setBatchConfirm(null);
+      setSelection(null);
+      if (refreshAfter) {
+        refreshList();
+        onMutated?.();
+      }
+      batchInFlight.current = false;
       setBatchBusy(null);
     }
   };
+
+  const confirmationStale = batchConfirm !== null && batchBusy === null && !isCurrentBatchTarget(batchConfirm.target);
+  const batchSucceeded = batchResults?.rows.filter((item) => item.ok).length ?? 0;
+  const batchUnknown = batchResults?.rows.filter((item) => item.unconfirmed).length ?? 0;
 
   return (
     <div className="stack-lg">
@@ -699,7 +755,9 @@ export function AdminOrdersPage({
           </p>
         </div>
         <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <span className="badge badge-neutral">共 {total} 条</span>
+          <span className="badge badge-neutral" aria-live="polite">
+            {loading ? "正在更新订单" : error ? "订单列表未确认" : `共 ${total} 条`}
+          </span>
           <label
             className="admin-inline-check"
             title="排除已作废以及上游状态为 cancelled/refunded 的订单"
@@ -709,13 +767,14 @@ export function AdminOrdersPage({
               checked={excludeInactiveExport}
               onChange={(event) => setExcludeInactiveExport(event.target.checked)}
             />
-            <span>仅导出有效单</span>
+            <span>排除作废、取消和退款</span>
           </label>
           <button
             type="button"
             className={`btn btn-secondary btn-sm ${exportingCsv ? "is-loading" : ""}`}
             disabled={exportingCsv || dateRangeInvalid}
             aria-busy={exportingCsv}
+            aria-describedby={exportScopeId}
             onClick={() => void handleExportCsv()}
           >
             <CastoriceIcon name={exportingCsv ? "refresh" : "download"} size={16} spin={exportingCsv} />
@@ -726,13 +785,54 @@ export function AdminOrdersPage({
             className={`btn btn-secondary btn-sm ${loading ? "is-loading" : ""}`}
             disabled={loading}
             aria-busy={loading}
-            onClick={() => void fetchList()}
+            onClick={refreshList}
           >
             <CastoriceIcon name="refresh" size={16} spin={loading} />
             <span>刷新</span>
           </button>
         </div>
       </header>
+      <p id={exportScopeId} className="card-subtitle">
+        对账 CSV 仅按日期和渠道导出已关联上游单号的记录，不受列表的其他筛选或页码限制。仅用于辅助对账，不是付款凭证。
+      </p>
+
+      {batchResults && (
+        <section className="card stack-sm" aria-label="批量操作结果">
+          <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <h2 className="card-title" tabIndex={-1} ref={batchResultHeading}>
+              批量操作结果 · {BATCH_ACTION_LABELS[batchResults.action]}
+            </h2>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBatchResults(null)}>
+              关闭结果
+            </button>
+          </div>
+          <p className="card-subtitle" role="status">
+            {[
+              batchSucceeded > 0 ? `处理成功 ${batchSucceeded} 单` : "",
+              batchResults.rows.length > batchSucceeded + batchUnknown
+                ? `未成功 ${batchResults.rows.length - batchSucceeded - batchUnknown} 单`
+                : "",
+              batchUnknown > 0 ? `未确认 ${batchUnknown} 单` : "",
+            ].filter(Boolean).join("，")}。
+            {batchSucceeded > 0 ? "处理成功不等于已经交付。" : ""}
+          </p>
+          <ul className="stack-xs" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {batchResults.rows.map((item) => (
+              <li className="row" style={{ gap: 8, flexWrap: "wrap" }} key={item.code}>
+                <button type="button" className="btn btn-ghost btn-sm mono" onClick={() => onSelectCode(item.code)}>
+                  {item.code}
+                </button>
+                <span className={item.ok ? "badge badge-success" : "badge badge-neutral"}>
+                  {item.ok ? "处理成功" : item.unconfirmed ? "结果未确认" : "未成功"}
+                </span>
+                <span style={{ overflowWrap: "anywhere" }}>
+                  {item.ok ? item.status && getRawStatusLabel(item.status) : formatOrderErrorMessage(item.error_code, item.message || item.error)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="admin-toolbar-glass stack-sm" aria-label="订单筛选工具栏">
         <div className="pill-scroller" role="tablist" aria-label="按订单状态筛选">
@@ -920,8 +1020,8 @@ export function AdminOrdersPage({
         </div>
       )}
 
-      {loading && !data ? (
-        <div className="card stack">
+      {error ? null : loading ? (
+        <div className="card stack" aria-busy="true" aria-label="正在加载订单">
           <div className="skeleton" style={{ height: 22, width: "42%" }} />
           <div className="skeleton" style={{ height: 48, width: "100%" }} />
           <div className="skeleton" style={{ height: 48, width: "100%" }} />
@@ -950,6 +1050,11 @@ export function AdminOrdersPage({
               ? "「全部」不包含在库存码；可清空搜索词或切到「在库存」查看库存码。"
               : "可尝试清空搜索词或切换上方状态标签页查看其他记录。"}
           </p>
+          {page > 1 && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateParams({ page: 1 }, false)}>
+              回到第一页
+            </button>
+          )}
           {hasActiveFilters && (
             <button
               type="button"
@@ -971,6 +1076,7 @@ export function AdminOrdersPage({
                       type="checkbox"
                       aria-label="全选当前页订单"
                       checked={allVisibleSelected}
+                      disabled={!batchEnabled}
                       onChange={toggleSelectAllVisible}
                     />
                   </th>
@@ -1015,6 +1121,7 @@ export function AdminOrdersPage({
                         type="checkbox"
                         aria-label={`勾选订单 ${item.code}`}
                         checked={isSelected}
+                        disabled={!batchEnabled}
                         onKeyDown={(event) => event.stopPropagation()}
                         onChange={() => toggleSelectCode(item.code)}
                       />
@@ -1153,6 +1260,7 @@ export function AdminOrdersPage({
                       type="checkbox"
                       aria-label={`勾选订单 ${item.code}`}
                       checked={isSelected}
+                        disabled={!batchEnabled}
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                       onChange={() => toggleSelectCode(item.code)}
@@ -1264,15 +1372,16 @@ export function AdminOrdersPage({
         </>
       )}
 
-      {selectedCodes.length > 0 ? (
+      {selectedCodes.length > 0 && (
         <div className="admin-batch-bar" role="region" aria-label="批量订单操作栏">
           <div className="admin-batch-bar-meta">
-            <strong>已选 {selectedCodes.length} 单</strong>
+            <strong>当前页已选 {selectedCodes.length} 单</strong>
+            {draftFiltersChanged && <span role="status">筛选条件已修改，请先查询再操作。</span>}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={Boolean(batchBusy)}
-              onClick={() => setSelectedCodes([])}
+              disabled={batchBusy !== null}
+              onClick={() => setSelection(null)}
             >
               取消全选
             </button>
@@ -1281,118 +1390,82 @@ export function AdminOrdersPage({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={Boolean(batchBusy)}
-              onClick={() => void runBatchAction("recheck")}
+              disabled={!batchEnabled}
+              onClick={() => void runBatchAction("recheck", captureBatchTarget())}
             >
               {batchBusy === "recheck" ? "重查中…" : "批量重查"}
             </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={Boolean(batchBusy)}
-              onClick={() => {
-                setBatchConfirmError(null);
-                setBatchConfirmAction("retry");
-              }}
+              disabled={!batchEnabled}
+              onClick={() => openBatchConfirm("retry")}
             >
               {batchBusy === "retry" ? "重试中…" : "批量重试"}
             </button>
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={Boolean(batchBusy)}
-              onClick={() => {
-                setBatchConfirmError(null);
-                setBatchConfirmAction("switch_to_canboso");
-              }}
+              disabled={!batchEnabled}
+              onClick={() => openBatchConfirm("switch_to_canboso")}
             >
               {batchBusy === "switch_to_canboso" ? "切换中…" : "批量转 Canboso 直连"}
             </button>
             <button
               type="button"
               className="btn btn-danger-outline btn-sm"
-              disabled={Boolean(batchBusy)}
-              onClick={() => {
-                setBatchRevokeError(null);
-                setBatchRevokeOpen(true);
-              }}
+              disabled={!batchEnabled}
+              onClick={() => openBatchConfirm("revoke")}
             >
               批量作废
             </button>
           </div>
         </div>
-      ) : null}
+      )}
 
       <ConfirmDialog
-        open={batchRevokeOpen}
-        title={`确认批量作废 ${selectedCodes.length} 个兑换码？`}
-        confirmLabel="确认批量作废"
-        confirmVariant="danger"
-        busy={batchBusy === "revoke"}
-        errorMessage={batchRevokeError}
-        onConfirm={() => void runBatchAction("revoke", { reason: batchRevokeReason.trim() || "后台批量作废" })}
-        onClose={() => {
-          if (batchBusy !== "revoke") {
-            setBatchRevokeOpen(false);
-          }
-        }}
-      >
-        <p style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
-          作废后买家将无法继续提货或使用对应兑换码。已完成履约的订单会被后端自动跳过保护。
-        </p>
-        <div className="field-group">
-          <label className="field-label" htmlFor="batch-revoke-reason">
-            <span>作废原因</span>
-          </label>
-          <input
-            id="batch-revoke-reason"
-            type="text"
-            className="input"
-            value={batchRevokeReason}
-            onChange={(event) => setBatchRevokeReason(event.target.value)}
-            placeholder="例如：买家已退款 / 重复发码"
-          />
-        </div>
-      </ConfirmDialog>
-
-      <ConfirmDialog
-        open={batchConfirmAction !== null}
-        title={
-          batchConfirmAction === "switch_to_canboso"
-            ? `确认批量转 Canboso 直连（共 ${selectedCodes.length} 单）？`
-            : `确认批量重试履约（共 ${selectedCodes.length} 单）？`
-        }
-        confirmLabel={
-          batchConfirmAction === "switch_to_canboso"
-            ? "确认批量转 Canboso 直连"
-            : "确认批量重试"
-        }
-        confirmVariant="primary"
-        busy={Boolean(batchConfirmAction && batchBusy === batchConfirmAction)}
-        errorMessage={batchConfirmError}
+        open={batchConfirm !== null}
+        title={`确认批量${batchConfirm ? BATCH_ACTION_LABELS[batchConfirm.action] : ""}（共 ${batchConfirm?.target.codes.length ?? 0} 单）？`}
+        confirmLabel={`确认批量${batchConfirm ? BATCH_ACTION_LABELS[batchConfirm.action] : ""}`}
+        confirmVariant={batchConfirm?.action === "revoke" ? "danger" : "primary"}
+        busy={batchBusy !== null && batchBusy === batchConfirm?.action}
+        confirmDisabled={confirmationStale}
+        errorMessage={confirmationStale ? "清单已更新，请关闭后重新核对。" : null}
         onConfirm={() => {
-          if (batchConfirmAction) {
-            void runBatchAction(batchConfirmAction);
-          }
+          if (batchConfirm) void runBatchAction(batchConfirm.action, batchConfirm.target);
         }}
         onClose={() => {
-          if (!batchBusy) {
-            setBatchConfirmAction(null);
-            setBatchConfirmError(null);
-          }
+          if (!batchInFlight.current) setBatchConfirm(null);
         }}
       >
-        <div className="stack-sm">
-          <p style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
-            已选中 <strong>{selectedCodes.length}</strong> 个兑换码。
-            {batchConfirmAction === "switch_to_canboso"
-              ? "目标动作：强制切换至 Canboso 极速直连通道重新下单。"
-              : "目标动作：重新触发所选订单的上游履约流程。"}
-          </p>
-          <p style={{ fontSize: 13, color: "var(--danger, #c62828)" }}>
-            风险提醒：该操作可能立即向真实上游发起采购并产生账户扣费，请确认所选订单均允许重新下单。不可操作的订单将由后端校验跳过并返回明细。
-          </p>
-        </div>
+        {batchConfirm && (
+          <>
+            <p style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
+              {batchConfirm.action === "revoke"
+                ? "作废后买家无法继续使用这些兑换码；已完成履约的订单由后端保护。"
+                : batchConfirm.action === "switch_to_canboso"
+                  ? "切换至 Canboso 直连可能重新向上游采购并立即扣费。请先核对这些订单的上游付款状态。"
+                  : "重新触发履约可能立即向上游采购并扣费。请先核对这些订单的上游付款状态。"}
+            </p>
+            <ul aria-label="本次操作的兑换码" style={{ maxHeight: "9rem", overflowY: "auto", margin: 0, paddingInlineStart: 24 }}>
+              {batchConfirm.target.codes.map((code) => <li key={code} className="mono">{code}</li>)}
+            </ul>
+            {batchConfirm.action === "revoke" && (
+              <div className="field-group">
+                <label className="field-label" htmlFor="batch-revoke-reason"><span>作废原因</span></label>
+                <input
+                  id="batch-revoke-reason"
+                  type="text"
+                  className="input"
+                  value={batchRevokeReason}
+                  onChange={(event) => setBatchRevokeReason(event.target.value)}
+                  disabled={batchBusy !== null || confirmationStale}
+                  placeholder="例如：买家已退款 / 重复发码"
+                />
+              </div>
+            )}
+          </>
+        )}
       </ConfirmDialog>
     </div>
   );

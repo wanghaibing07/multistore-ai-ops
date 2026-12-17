@@ -233,17 +233,17 @@ function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneSt
       ? "需你配合处理"
       : stage === "manual_review"
       ? "人工复核中"
-      : "核验通过";
+      : "申请已受理";
   const step2Detail =
     stage === "queued" || stage === "submitted"
-      ? "已接入极速直连优先通道，正在自动核验家庭组邀请与付款资料状态"
+      ? "申请已登记，正在等待核对家庭组邀请与付款资料，无需重复提交"
       : stage === "dispatched"
       ? "正在核验你的家庭组邀请与付款资料状态，请稍候，无需重复操作"
       : stage === "action_required"
       ? "检测到有前置步骤尚未完成，请按页面指引处理后点击重新核对"
       : stage === "manual_review"
       ? `当前由${supportLabel}人工核对中，请耐心等待本页自动更新`
-      : "家庭组邀请与付款资料已核验通过，正在通过优先通道安排开通";
+      : "申请已受理，请留意本页开通进度或后续核对提示";
 
   const step3State: MilestoneStep["state"] =
     stage === "completed"
@@ -265,12 +265,12 @@ function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneSt
     stage === "completed"
       ? "管理员权限开通已完成，正在同步最终生效状态"
       : stage === "processing"
-      ? "极速直连优先通道正在为你开通管理员权限，请保持家庭组邀请有效，无需重复操作"
+      ? "正在安排开通，请保持家庭组邀请有效，无需重复提交"
       : stage === "accepted"
-      ? "已核验通过，正在通过优先通道自动为你开通管理员权限（高峰期最晚 24 小时内）"
+      ? "申请已受理，正在排队开通，具体进度以本页为准"
       : stage === "manual_review"
       ? `${supportLabel}人工核对完成后，会第一时间继续为你开通管理员权限`
-      : "核验通过后由优先通道自动开通管理员权限（高峰期最晚 24 小时内）";
+      : "等待核对后安排开通";
 
   const step4State: MilestoneStep["state"] = stage === "completed" ? "done" : "pending";
 
@@ -284,13 +284,13 @@ function buildDirectExclusiveMilestones(record: PublicCodeResponse): MilestoneSt
       meta: submittedAt ? formatDateTime(submittedAt) : "已完成",
     },
     {
-      title: "等待核验家庭组与付款资料",
+      title: "受理进组申请",
       detail: step2Detail,
       state: step2State,
       meta: step2State === "active" && updatedAt ? formatDateTime(updatedAt) : step2Meta,
     },
     {
-      title: "正在为你开通管理员权限",
+      title: "安排开通",
       detail: step3Detail,
       state: step3State,
       meta: step3State === "active" && updatedAt ? formatDateTime(updatedAt) : step3Meta,
@@ -405,7 +405,7 @@ function resolveCourierTrackMeta(record: PublicCodeResponse): {
       nodes: ["核对兑换码", "提交管理员 Gmail", "排队开通生效"],
       activeNode: 1,
       progressPct: 56,
-      caption: "已进入进组队列，一般 3-7 小时进组生效，最晚 24 小时",
+      caption: "已进入进组队列，具体进度以本页为准，无需重复提交",
       statusPill: "排队进组中",
       spriteSrc: EXCLUSIVE_CHECK_ASSET,
       spriteAlt: "Q 版瑕蝶核对排队出号进度",
@@ -1170,7 +1170,7 @@ export function CastoriceWaitingStage({
                     </span>
                     <span>
                       {isDirectExclusiveTea && directProgressUpdatedAt
-                        ? `最近同步 ${formatDateTime(directProgressUpdatedAt)}`
+                        ? `状态更新于 ${formatDateTime(directProgressUpdatedAt)}`
                         : "关掉页面也不会掉队"}
                     </span>
                   </>
