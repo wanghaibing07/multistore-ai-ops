@@ -21,15 +21,15 @@
 | `app/accounting.py`、`app/card_reconciliation.py`、`app/payment_basis_review.py`、`app/refund_review.py` | 利润核算、采购匹配确认、金额口径核对与历史退款完整性校验 |
 | `app/agent.py`、`app/card_query_ai.py`、`app/qianniu_chats.py` | 受限 AI 问账、卡网查询辅助与千牛聊天知识库 |
 | `app/static/`（`index.html`、`style.css`、`app.js`） | 根目录原生前端工作台（5 个视图） |
-| `migrations/versions/`、`tests/` | 根目录 12 份 Alembic 迁移与 99 项业务/API/隔离测试 |
-| `plan1_auto_restock/` | 方案 1 自动补库守护进程（`cli.py`、`engine.py`、`storage.py`、`pricing.py`、`exporter.py` 等 13 个模块 + 18 项测试） |
-| `plan2_redeem_service/backend/` | 方案 2 后端（`app.py`、`service.py`、`db.py`、`agiso.py`、`gateways.py`、`telegram_forwarder.py` 等 + 132 项测试） |
-| `plan2_redeem_service/frontend/` | 方案 2 前端 React 19 + TypeScript 5.8 + Vite 6.3（构建产物 `frontend/dist/` 随源码同步提交） |
+| `migrations/versions/`、`tests/` | 根目录 Alembic 迁移与业务/API/隔离测试 |
+| `plan1_auto_restock/` | 方案 1 自动补库守护进程（`cli.py`、`engine.py`、`storage.py`、`pricing.py`、`exporter.py` 等模块及测试） |
+| `plan2_redeem_service/backend/` | 方案 2 后端（`app.py`、`service.py`、`db.py`、`agiso.py`、`gateways.py`、`telegram_forwarder.py` 等模块及测试） |
+| `plan2_redeem_service/frontend/` | 方案 2 前端 React 19 + TypeScript 5 + Vite 6（构建产物 `frontend/dist/` 随源码同步提交） |
 | `scripts/start-desktop.ps1` | 根目录账本 Windows 本机桌面启动脚本 |
-| `scripts/evaluate_agent.py` | 根目录受限 AI 30 场景离线评测脚本 |
+| `scripts/evaluate_agent.py` | 用 30 个合成场景评测已配置的模型，可能联网并计费 |
 | `scripts/plan2-cloud.ps1` | 方案 2 云端主机（`plan2-prod`）状态、健康检查、日志、在线备份、排空发布与快照回滚脚本 |
 | `scripts/sync-thatim-ego.mjs` | 通过已登录 `ego-browser` 采集 Thatim 采购订单并写入本地 `data/thatim-orders.json`（运行期数据不入库） |
-| `docs/sku-and-copy-spec.md`、`docs/reconciliation-and-risk-ops.md` | 9 个 SKU 规格/文案合规红线，以及双轨对账、备用上游防双花与风控运维清单 |
+| `docs/sku-and-copy-spec.md`、`docs/reconciliation-and-risk-ops.md` | 商品规格/文案合规红线，以及双轨对账、备用上游防双花与风控运维清单 |
 | `.agents/skills/sourcing-ops-check/SKILL.md` | 仓库级只读只查运维巡检 Skill（云端状态/健康/待人工单/库存水位只读核查） |
 | `.githooks/`、`.github/workflows/ci.yml` | 本地 pre-commit/commit-msg 钩子与 5 个并行 CI Job |
 
@@ -112,7 +112,7 @@ uv run alembic check
 
 ### 本地与云端分工
 
-- **本地工作区**：负责修改前后端代码、运行 `pytest`、执行前端 `typecheck` / `build`、提交并推送 Git。本地仅允许以 `PLAN2_EXECUTION_MODE=dry_run` 调试。
+- **本地工作区**：负责修改前后端代码、运行 `pytest`、执行前端 `typecheck` / `test` / `build`、提交并推送 Git。本地仅允许以 `PLAN2_EXECUTION_MODE=dry_run` 调试。
 - **云端生产主机（`plan2-prod`）**：应用目录 `/opt/plan2_redeem_service`（非 Git 仓库，属主 `plan2:plan2`），运行 `plan2-redeem.service`（`127.0.0.1:8000`）与 `caddy.service`。排查线上接口报错、真实订单数据库、日志或发布重启一律通过 `scripts/plan2-cloud.ps1` 操作，不查本地数据库。
 
 ```powershell
@@ -130,9 +130,13 @@ pwsh -File .\scripts\plan2-cloud.ps1 -Action deploy
 pwsh -File .\scripts\plan2-cloud.ps1 -Action rollback
 ```
 
+- **发布前**保持 `scripts/plan2_release.py` 与 PowerShell 脚本同目录。云端需要 Python 3.12、`flock` 和能管理服务、切换到 plan2 账号的运维权限。预留新旧版本和备份空间。备份、发布和回滚互斥。发布先排空采购、在线备份并复查在途单。
+- **切换时**在应用目录暂存新包，校验路径、后端核心模块和语法、前端入口和分块。发布与回滚均由 plan2 账号在已有生产库上执行 `BEGIN IMMEDIATE`，再次确认没有在途采购并暂时阻止新写入，停服后释放锁。此步骤不更改订单数据。如果停服报错或停服期间丢失写锁，脚本先释放锁，再尝试启动原服务并报告失败。正常切换会短暂停机，逐项替换应用文件，保留旧版至验收完成。
+- **验收与恢复**检查 systemd 服务、`live` 模式、轮询存活、首页和入口资源。切换或验收失败时尝试恢复原版并重新验证，命令仍以失败退出。若新版本已经有在途采购，默认中止自动恢复。恢复失败时保留 `.release-*/`，对照 `old/`、`new/`、当前应用文件和快照人工处理。切换不是原子操作，断电或进程被强制终止也需人工检查。
+- **采购异常**若超时、网关报错、未取得订单号或卡在采购中，先核对原请求。未确认扣款结果时仅用原幂等键和载荷重试，禁止强重下、改邮箱或改用 Dot 派单。遇到退款中的淘宝单或已退款单，先核对退款状态。
 - **安全部署与回滚参数**：
   - `-KeepBackups <1..50>`（默认 `10`）：控制 `/opt/plan2_redeem_service/backups/` 下保留的 `YYYYMMDDTHHMMSSZ` 快照份数，每次备份用 SQLite Online Backup 生成库副本并执行 `PRAGMA quick_check`。
-  - `-DrainWaitSeconds <0..120>`（默认 `20`）：`deploy` / `rollback` 前以只读模式等待在途 `purchasing` 订单排空；超时仍存在在途单时会中止，确认无风险后可显式加 `-Force` 跳过等待。
+  - `-DrainWaitSeconds <0..120>`（默认 `20`）：`deploy` / `rollback` 预检以只读模式等待在途 `purchasing` 订单排空；超时仍存在在途单时会中止，确认无风险后可显式加 `-Force` 跳过等待与最终在途单数量拦截。
   - `-BackupName <名称>`：`rollback` 指定要回滚的备份目录；未传时自动选择最新的有效时间戳快照。回滚仅恢复后端代码与 `frontend/dist`，**不会自动覆盖生产 `redeem.sqlite3`**，避免丢失回滚前新产生的订单（若确实需要恢复数据库，须人工比对并处理对应快照里的 `redeem.sqlite3`）。
 
 ### 管理后台异常处置与渠道自动化运维
@@ -144,7 +148,7 @@ pwsh -File .\scripts\plan2-cloud.ps1 -Action rollback
   - **事件流与补发**：支持一键拉单补发、按外部 `tid` 重试、分页查事件流并从发货明细直达订单抽屉。
 - **16688 OpenAPI 暂停或降级放行待补验的人工核验**：当 16688 OpenAPI 暂不可用、超时或返回 `503`/`504` 时，自动补卡视图会降级展示接口提示与单行 `error` 详情而不中断其它运维动作；对于因 16688 接口降级而放行待补验或处于争议态的订单，须在订单抽屉人工核对买家收件邮箱（必要时填写新邮箱后再操作）与上游实单状态，涉及 16688 争议码时按系统护栏禁止盲目强重下，先完成人工复核与举证归档。
 - **余额不足自动恢复与退回待提货**：对于尚未生成上游单号的 `LOW_BALANCE` 预检失败单，系统默认启用 `PLAN2_LOW_BALANCE_AUTO_RECOVERY_ENABLED=true`（后台每 60 秒扫描 + 买家刷新触发），检测到 Canboso 钱包余额充足且通过价格/库存校验后自动退回 `unused`（待提货）并邮件通知商家，由买家凭原兑换码重新提交（不会自动重下单）；其它尚无上游单号的预检失败单也可手动通过 `reset-unused` 退回 `unused`。
-- **成品号直发（6 个 SKU）与空交付处理**：`gpt_plus_apple`、`gpt_plus_ggpay`、`gpt_pro_100` 及 3 个 Gmail SKU 均走 `direct_account` 链路（`gpt_pro_100` 为 24h 异步配号，其余即时返回凭据并直接 `completed`）。若上游成单但凭据为空（`UPSTREAM_EMPTY_DELIVERY`），系统自动转入 `needs_manual_review`；此时先核对 Canboso 实单再决定人工补发或记录上游退款，禁止未核实就强重下。
+- **直发商品与空交付处理**：按[商品矩阵](sku-and-copy-spec.md)区分直发内容及预计交付时间。若上游成单但凭据为空（`UPSTREAM_EMPTY_DELIVERY`），系统自动转入 `needs_manual_review`；此时先核对 Canboso 实单再决定人工补发或记录上游退款，禁止未核实就强重下。
 - **备用上游防双花与紧俏品补卡上限**：使用 Thatim 等备用上游为买家手工补发前，**必须先在 Plan 2 后台作废对应兑换码**，防止买家后续再次核销扣款；16688 紧俏 SKU 补卡数量以实查上游可售库存为上限，不直接批量补入 30 码，详见 [商品规格与文案红线](sku-and-copy-spec.md) 与 [对账与风控运维](reconciliation-and-risk-ops.md)。
 - **多上游采购对账采集**：Plan 2 采购记录通过管理后台「仅导出有效单」或 `GET /api/v1/admin/reconciliation-export` 导出零明文 CSV；Thatim 备用上游在已登录的 `ego-browser` 会话下执行 `ego run scripts/sync-thatim-ego.mjs` 导出本地 `data/thatim-orders.json` 后入账核对。
 
@@ -154,6 +158,7 @@ pwsh -File .\scripts\plan2-cloud.ps1 -Action rollback
 
 ```powershell
 npm --prefix plan2_redeem_service/frontend run typecheck
+npm --prefix plan2_redeem_service/frontend test
 npm --prefix plan2_redeem_service/frontend run build
 ```
 
@@ -177,6 +182,7 @@ uv run --no-project --with-editable ./plan1_auto_restock --with pytest pytest pl
 
 # 4. 方案 2 前端
 npm --prefix plan2_redeem_service/frontend run typecheck
+npm --prefix plan2_redeem_service/frontend test
 npm --prefix plan2_redeem_service/frontend run build
 
 # 5. 空白与暂存状态检查
@@ -199,6 +205,6 @@ git status -sb
 - [ ] 明确变更影响的数据表、业务规则和页面/CLI 入口
 - [ ] 涉及模型改动已补 Alembic 迁移并通过 `alembic upgrade head && alembic check`
 - [ ] 修改方案 2 前端源码时已重新构建并暂存 `frontend/dist/`
-- [ ] 所有受影响模块的 `pytest` / `typecheck` / `build` 全部通过
+- [ ] 所有受影响模块的 `pytest` / `typecheck` / `test` / `build` 全部通过
 - [ ] 核对 `git status -sb` 与 `git diff --cached --stat`，确认无临时文件、真实数据或敏感配置
 - [ ] 使用 Conventional Commits 提交并推送 `origin master`；涉及方案 2 线上改动先核实工作区已构建 `frontend/dist/`，再执行 `plan2-cloud.ps1 -Action backup` / `deploy` / `health`（异常时用 `-Action rollback` 恢复）

@@ -4,12 +4,12 @@
 
 ## 总体设计原则
 
-MultiStore AI Ops 由三个物理隔离的模块组成，分别解决账本核算、成品号低水位自动补库与高客单自助提货履约问题。仓库没有把三类不同风险等级的业务合并进单一进程和单一数据库，原因有两点：
+MultiStore AI Ops 由三个独立运行的模块组成，分别解决账本核算、成品号低水位自动补库与高客单自助提货履约问题。仓库没有把三类不同风险等级的业务合并进单一进程和单一数据库，原因有两点：
 
-1. **故障域与资金权限隔离**：根目录账本只做统计核对，不持有上游采购密钥；方案 1 与方案 2 持有上游扣款和发卡凭据，且按商品类型拆分为“成品号直接入卡密库”和“兑换码按需采购”两条独立链路。
+1. **核算与履约分工**：账本负责同步、核算和查询。`app/upstream_sync.py` 可读取方案 1、方案 2 和根目录的本地环境文件。隔离部署时可用 `MULTISTORE_DISABLE_ENV_FALLBACK=1` 关闭文件回退，按需注入同步凭据，优先使用只读权限。采购和发卡由对应履约模块执行。
 2. **部署形态差异**：根目录偏本机或私有容器内网使用；方案 1 是无 UI 的 CLI / 常驻守护进程；方案 2 是长期运行在云端主机（`systemd + Caddy`）的公网全栈服务。
 
-三个模块拥有各自独立的 Python 虚拟环境、依赖清单、鉴权体系和 SQLite 文件。当前生产链路以**方案 2 统一按需履约**为主（已覆盖共享车位、独享整组 1m/2m 与 8 个成品号直发共 12 个 SKU），**方案 1 保留为预购制归档参考实现**（严禁与方案 2 对同一 16688 SKU 并行跑 `--live`）。运行期的跨模块数据交互统一采用零卡密明文的对账导出：方案 2 通过 `GET /api/v1/admin/reconciliation-export` 导出采购对账 CSV/JSON（方案 1 亦保留 `export-csv`），再导入根目录账本核对。
+三个模块分别维护依赖、鉴权和 SQLite 文件。方案 2 负责按需履约，方案 1 仅作预购制归档参考，禁止两者对同一 16688 SKU 并行运行 `--live`。账本支持对账文件导入，也可通过 `GET /api/v1/admin/reconciliation-export` 和上游查询接口同步。
 
 ```mermaid
 flowchart TD
@@ -42,7 +42,9 @@ flowchart TD
         SVC2 --> APICAN2["Canboso API（slot / upgrade_account / account）"]
         SVC2 --> API16688B["16688 核销校验与自动补货"]
         SVC2 --> TGFWD["Telegram 双通道保修转发"]
-        DB2 -. "reconciliation-export（零明文）" .-> API1
+        API2 -. "采购对账导出" .-> API1
+        APICAN2 -. "采购记录" .-> API1
+        API16688B -. "订单记录" .-> API1
     end
 ```
 
@@ -134,8 +136,8 @@ flowchart LR
 
 ### 部署与存储拓扑
 
-- **同源全栈**：后端为 FastAPI + Uvicorn 单进程（`--workers 1`），前端为 React 19 + TypeScript 5.8 + Vite 6.3 SPA，构建产物 `frontend/dist/` 随源码一并提交并由后端同源托管。
-- **23 个 SKU 与 4 类履约链路**：覆盖 Google 家庭组席位（`google_ultra_slot`）、通用席位（`generic_slot`）、独享整组（`ultra_exclusive_admin`）及多格式成品/链接/API/兑换券直发（`direct_account`），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
+- **同源全栈**：后端为 FastAPI + Uvicorn 单进程（`--workers 1`），前端为 React 19 + TypeScript 5 + Vite 6 SPA，构建产物 `frontend/dist/` 随源码一并提交并由后端同源托管。
+- **注册商品的履约链路**：覆盖 Google 家庭组席位（`google_ultra_slot`）、通用席位（`generic_slot`）、独享整组（`exclusive_admin`）及多格式成品/链接/API/兑换券直发（`direct_account`），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
 - **SQLite WAL 数据模型（`backend/db.py`，共 8 张表）**：`sku_settings`、`codes`、`audit_events`、`batches`、`notification_keys`、`agiso_sku_mappings`、`agiso_deliveries`、`agiso_events`。
 - **生产托管**：云端固定运行于 `plan2-prod` 主机 `/opt/plan2_redeem_service`，由 `plan2-redeem.service`（监听 `127.0.0.1:8000`）与 `caddy.service` 反向代理提供 HTTPS，日常运维统一通过根目录 `scripts/plan2-cloud.ps1` 执行（`status`/`health`/`logs`/`backup`/`deploy`/`rollback`；发布与回滚前自动等待 `purchasing` 在途单排空，回滚仅恢复代码与 `frontend/dist` 而不覆盖生产数据库）。
 
@@ -170,7 +172,7 @@ flowchart LR
 
 ### 独享整组双通道 Telegram 保修报备（`backend/telegram_forwarder.py`）
 
-独享整组（`ultra_exclusive_admin`）在直传下单 0 秒即时返回店铺凭据回退自动保修（`exclusive_auto_warranty_submitted`）以及存量 `delivered_pending_warranty` 旧单免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息（直连队列进入 `waiting_fulfillment` 后完成的订单直接以 `exclusive_fulfillment_completed` 完结，不再走该保修转发流程）：
+独享整组（`exclusive_admin`）在直传下单 0 秒即时返回店铺凭据回退自动保修（`exclusive_auto_warranty_submitted`）以及存量 `delivered_pending_warranty` 旧单免截图提交家庭组主邮箱后，自动向 Canboso 管理员发送保修报备消息（直连队列进入 `waiting_fulfillment` 后完成的订单直接以 `exclusive_fulfillment_completed` 完结，不再走该保修转发流程）：
 
 - **通道一（`telethon`）**：基于 MTProto `StringSession` 直连发送，支持纯数字 `peerId` 或 `@username`。
 - **通道二（`PlaywrightTelegramWebForwarder`）**：基于持久化 Chromium Profile 操作 Telegram Web K，强制校验纯数字 `peerId` 防误发，配合 Profile 文件锁（`_profile_file_lock`）与 `systemd ProtectHome=true` 路径回退策略避免会话冲突。

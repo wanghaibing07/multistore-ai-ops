@@ -447,7 +447,7 @@
 - `POST /api/v1/admin/codes/{code}/manual-delivery`：管理员人工补录直发成品号/凭据类商品交付内容并标记完成（仅当 `can_manual_deliver=true`，即非独享 `account`、已存在 `upstream_order_code`、状态为 `needs_manual_review` 或 `waiting_fulfillment` 且上游未取消时允许）。请求体 `{ "delivery_text": "...", "note": "" }`（`delivery_text` 1–4000 字符，自动清洗 Telegram `copy` 按钮前缀并复用标准凭据解析；`note` 最长 200 字符，在截断前执行凭据敏感片段检测，命中时自动剔除不落审计）。成功返回最新 `AdminCodeDetail`（状态流转至 `completed`，审计原因 `admin_manual_delivery` 或 `admin_manual_delivery:<note>`）。错误码：`404 CODE_NOT_FOUND`、`409 MANUAL_DELIVERY_NOT_APPLICABLE`、`409 NO_UPSTREAM_ORDER`、`409 MANUAL_DELIVERY_NOT_ALLOWED`、`422 MANUAL_DELIVERY_EMPTY`。
 - `POST /api/v1/admin/codes/{code}/revoke`：请求 `{ "reason": "买家退款", "force": false }`，作废兑换码并返回最新 `AdminCodeDetail`。已完成的单返回 `409 CANNOT_REVOKE_COMPLETED`；若已存在活跃（未取消）上游单且 `force=false`，默认返回 `409 UPSTREAM_ORDER_ACTIVE` 防误废，核实上游退款或确认需本地强制作废时传 `"force": true`。
 - `POST /api/v1/admin/codes/{code}/reset-unused`：请求 `{ "note": "" }`（`note` 最长 200 字符），仅允许将尚未生成上游单号的预检失败单（如余额不足、缺货、超限价）退回 `unused` 状态，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 CONCURRENT_IN_PROGRESS`、`409 UPSTREAM_ORDER_EXISTS`、`409 RESET_NOT_AVAILABLE`。
-- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254，已废弃仅保留兼容，不再强制校验）、`force_new_order`（默认 `false`，仅在原上游单已明确取消后允许生成新幂等键重下，否则返回 `409 UPSTREAM_ORDER_ACTIVE`）、`new_buyer_email`（在 `force_new_order=true` 时支持对 `slot` 类 SKU 与 `ultra_exclusive_admin` 更换买家/管理员邮箱，格式非法返回 `422 INVALID_EMAIL`；对 `ultra_exclusive_admin` 若新邮箱或目标邮箱等于店铺邀请邮箱 `exclusive_invite_email`，返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。对 `ultra_exclusive_admin` 执行 `force_new_order=true` 或确认无历史下单尝试的纯预检失败单重试时，默认传 `customer_email`（仅当实时商品声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`）且要求邮箱合法；对已发出过下单请求且尚无上游单号的订单默认原样复用已落库载荷与 `Idempotency-Key`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
+- `POST /api/v1/admin/codes/{code}/retry`：对 `needs_manual_review` 订单执行重放或重下，返回最新 `AdminCodeDetail`。请求字段：`override_price_limit`（默认 `false`）、`note`、`merchant_verified_order_no`（最长 100）、`merchant_verified_recipient_email`（最长 254，已废弃仅保留兼容，不再强制校验）、`force_new_order`（默认 `false`，已有上游单须确认取消或退款后才能重下，活跃订单返回 `409 UPSTREAM_ORDER_ACTIVE`。无上游单号但扣款结果未确认时返回 `409 RETRY_NOT_AVAILABLE`）、`new_buyer_email`（在 `force_new_order=true` 时支持对 `slot` 类 SKU 与 `ultra_exclusive_admin` 更换买家/管理员邮箱，格式非法返回 `422 INVALID_EMAIL`；对 `ultra_exclusive_admin` 若新邮箱或目标邮箱等于店铺邀请邮箱 `exclusive_invite_email`，返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。对 `ultra_exclusive_admin` 执行 `force_new_order=true` 或确认无历史下单尝试的纯预检失败单重试时，默认传 `customer_email`（仅当实时商品声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`）且要求邮箱合法；对已发出过下单请求且尚无上游单号的订单默认原样复用已落库载荷与 `Idempotency-Key`；若上游成单但返回空凭据，返回 `503 UPSTREAM_EMPTY_DELIVERY` 并保留核对信息。
 - `POST /api/v1/admin/codes/{code}/upstream-refund`：请求 `{ "upstream_refund_usd": 13.47, "note": "" }`（`upstream_refund_usd >= 0`，`note` 最长 300 字符），为已有关联上游采购单号的记录登记上游实退金额（USD）以核算净损耗，返回最新 `AdminCodeDetail`。错误码：`404 CODE_NOT_FOUND`、`409 NO_UPSTREAM_ORDER`。
 - `POST /api/v1/admin/codes/{code}/warranty-ack`：请求 `{ "note": "已发Canboso管理员" }`，将独享保修状态标记为 `registered_upstream`，返回最新 `AdminCodeDetail`。
 - `POST /api/v1/admin/codes/{code}/exclusive-activated`：请求 `{ "activated": true, "note": "" }`（`note` 最长 200 字符），适用于含 `warranty.admin_email` 的独享整组（`ultra_exclusive_admin`）历史旧单与过渡期自动保修单，维护 `fulfillment.exclusive_activated_at` 进组生效标记，返回最新 `AdminCodeDetail`（新机制直连队列完成的独享单已直接视为生效，无需调用此接口）。错误码：`404 CODE_NOT_FOUND`、`409 WARRANTY_NOT_APPLICABLE`、`409 WARRANTY_NOT_ALLOWED`。
@@ -484,9 +484,9 @@
 - 事件行为：
   - `fromPlatform=Open`：开放平台「模拟推送」验签探测，直接落审计事件 `simulated_verified` 并返回 `200 ""`，不生成兑换码。
   - `aopic=2`（付款推送含明细）/ `aopic=2097152`（简化付款推送，自动调用 `TradeInfo` 反查）：仅处理 `Status=WAIT_SELLER_SEND_GOODS`；严格按已启用 SKU 映射匹配（优先级 `outer_sku_id > sku_id > num_iid+sku_props_contains > outer_iid > sku_props_contains > num_iid`，未命中商品安全忽略，单子单数量超过 50 暂停并告警）。按 `delivery_key = "{tid}:{oid}:{seq}"` 原子幂等签发兑换码，合并同单所有命中子单执行 `CreateOrderResult` -> `LogisticsDummySend` -> 可选 `SendTbAppCard` / `WwMsg/Send`。若订单已存在原生卡密库绑定记录或外部绑定码，自动跳过重复发码（`already_bound_external`）。自动发货成功**不发邮件**，失败或部分失败才告警。
-  - `aopic=256`（申请退款）/ `aopic=65536`（退款成功）：按 `Oid` 精确匹配（避免多子单混合订单跨子单误伤）；`unused` 码自动作废且不发邮件，已使用/履约中/已完成码（或未开启自动作废时）不作废并发送人工核对告警邮件。
-  - `aopic=32768`（撤销退款/退款关闭）：仅当开启 `PLAN2_AGISO_AUTO_RESTORE_ON_REFUND_CLOSE`、该子单未发生 `aopic=65536` 退款成功、兑换码从未提交提货/无上游单号、且最近一次作废确由同订单/同退款单 `aopic=256` 自动触发（`last_error_code=REFUNDED`）时，安全恢复为 `unused` 并恢复 `agiso_deliveries` 状态；其余人工作废或异常情况不自动恢复并发送人工核对告警邮件。
-  - `aopic=2048`（阿奇索卡密池自动发货成功）：`PLAN2_CODE_RE` 由全部 24 个 SKU 的 `code_prefix`（含 `U20F`/`CNVA`/`GPTB`/`ADBA`/`ADBS`/`CL10`/`CL50`/`CL1H`/`CL2H`/`EL13`/`EL30`/`EL1M`）与历史兼容前缀动态编译生成，从已发卡密中提取兑换码并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；自动发货指引文案严格按各 SKU 的 `agiso_guide_key` 独立分流（含 `ultra_exclusive_slot` 专用模板 `google_ultra_antigravity_slot`，防止 `generic_slot` 或新直发品类混入 Google 家庭组/ChatGPT/Gmail 串台词，ElevenLabs 文案明确标注通过 Vibi.Pro 兑换激活，且所有买家可见模板严禁出现“上游”“$5”或供应商名称）。发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
+  - `aopic=256`（申请退款）/ `aopic=65536`（退款成功）：按主单 `Tid` 与子单 `Oid` 匹配。只有 `Oid` 时按已有绑定定位主单，若通知先到，后续制码或绑码按相同子单号重新核对。系统先记录退款，再处理关联码和告警。未结申请或成功退款会拦截关联制码、发货任务领取、首次采购、重试和改派，即使已关闭自动作废也会拦截。开启自动作废时，未使用的码自动作废，其他情况发送人工核对告警。
+  - `aopic=32768`（撤销退款/退款关闭）：仅当开启 `PLAN2_AGISO_AUTO_RESTORE_ON_REFUND_CLOSE`、该子单无其他未结退款且未发生 `aopic=65536` 退款成功、兑换码从未提交提货/无上游单号、且最近一次作废确由同订单/同退款单 `aopic=256` 自动触发（`last_error_code=REFUNDED`）时，安全恢复为 `unused` 并按已完成的发货步骤恢复状态。后续付款通知只补未完成的步骤。人工作废或异常情况保留作废并告警。已关闭的同一 `RefundId` 不受迟到申请影响，后续退款成功仍生效。
+  - `aopic=2048`（阿奇索卡密池自动发货成功）：`PLAN2_CODE_RE` 由当前注册 SKU 的 `code_prefix`（含 `U20F`/`CNVA`/`GPTB`/`ADBA`/`ADBS`/`CL10`/`CL50`/`CL1H`/`CL2H`/`EL13`/`EL30`/`EL1M`）与历史兼容前缀动态编译生成，从已发卡密中提取兑换码并绑定 `external_order_id` 及 `native:{tid}:{oid}:{code}` 发货记录；自动发货指引文案严格按各 SKU 的 `agiso_guide_key` 独立分流（含 `ultra_exclusive_slot` 专用模板 `google_ultra_antigravity_slot`，防止 `generic_slot` 或新直发品类混入 Google 家庭组/ChatGPT/Gmail 串台词，ElevenLabs 文案明确标注通过 Vibi.Pro 兑换激活，且所有买家可见模板严禁出现“上游”“$5”或供应商名称）。发现跨单冲突时发送告警邮件；若同子单此前乱序收到未匹配的退款推送（且尚未撤销），绑定后自动重放退款核对；开启 `PLAN2_AGISO_RESTOCK_ENABLED` 时，响应 `200 ""` 后在后台触发对应 SKU 的低水位补卡检查。
   - 独享整组默认发货引导模板（`agiso_guide_key="ultra_exclusive"`，`backend/agiso.py` 中的 `EXCLUSIVE_DELIVERY_GUIDE`）已同步更新为 4 步前置建组与邀请店铺邮箱流程（关闭付款资料不删卡 -> 建家庭组 -> 提货页复制店铺邮箱发邀请 -> 回提货页提交管理员 Gmail 排队，质保自成功开通日起算 30 天），`link_label` 更新为「`点链接查店铺邮箱并填管理员 Gmail 提货：`」。
 
 ### 6.2 阿奇索集成状态（管理员鉴权）
@@ -661,6 +661,10 @@
 ## 7. 健康检查
 `GET /api/v1/health` -> `{ "status": "ok", "execution_mode": "dry_run", "poller_health": { "alive", "last_tick_at", "last_fast_tick_at", "last_error", "consecutive_errors" } }`
 
+顶层 `status` 仅表示接口可响应。生产验收还需检查 `execution_mode=live` 和 `poller_health.alive=true`。限流中止、轮询失败或选中记录漏查时，轮询状态为 `degraded`，不更新对应的成功时间。公开接口隐藏队列规模和具体异常。
+
+管理后台概览的 `poller_health.last_sweep` 记录最近一轮是否快速扫描、符合条件的总数、选中数、尝试数、成功数、失败数、未成功处理数、最久等待秒数和中止原因。`polled` 沿用尝试次数，`unprocessed` 包含本轮未选中和处理失败的记录。
+
 ## 8. 老客续费与升级运营接口 (`/api/v1/admin/retention/*`，需管理员鉴权)
 
 ### 8.1 获取老客续费与拼车升级候选名单
@@ -780,7 +784,7 @@
 
 ### 10.3 上游目录健康巡检与一键换绑
 - `GET /api/v1/admin/upstream/catalog-health`（可选查询参数 `refresh=true` / `force_refresh=true`）
-  - 实时核对全部 31 个 SKU 的 `product_id`、`max_cost_usd` 与 Canboso 目录，返回：`{ "ok", "checked_at", "total_skus", "healthy_count", "out_of_stock_count", "over_cap_count", "missing_id_count", "error", "items": [{ "sku_key", "title", "configured_product_id", "max_cost_usd", "health", "live_price_usd", "live_available", "live_name", "candidates" }] }`。
+  - 实时核对当前注册 SKU 的 `product_id`、`max_cost_usd` 与 Canboso 目录，返回：`{ "ok", "checked_at", "total_skus", "healthy_count", "out_of_stock_count", "over_cap_count", "missing_id_count", "error", "items": [{ "sku_key", "title", "configured_product_id", "max_cost_usd", "health", "live_price_usd", "live_available", "live_name", "candidates" }] }`。
   - 对 `missing_id` / `out_of_stock` 的 SKU 基于确定性关键词、`productType` 与价格接近度推荐 Top 3 `candidates`。
 - `POST /api/v1/admin/upstream/rebind-sku`
   - 请求体：`{ "sku_key": "...", "product_id": "...", "max_cost_usd": 1.80 }`（`max_cost_usd` 可选）。

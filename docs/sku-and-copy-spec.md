@@ -2,9 +2,11 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md)
 
-本文档是 `plan2_redeem_service` 全部 **31 个在售 SKU** 的配置、交付模式、库存防超卖与买家端文案单一事实源（与 `plan2_redeem_service/backend/service.py` 保持同步）。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
+本文档记录 `plan2_redeem_service` 注册商品的配置、交付模式、防超卖规则与买家端文案，需与 `plan2_redeem_service/backend/service.py` 中的商品注册表保持同步。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
 
-## 1. Plan 2 在售 31 SKU 矩阵
+## 1. Plan 2 注册 SKU 矩阵
+
+注册表说明代码支持的商品。实时在售状态、渠道映射和可售库存须以上架渠道及上游实查为准。
 
 以下 31 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 

@@ -30,7 +30,7 @@ Repository-scoped operational workflow for `ai-commerce-sourcing-ledger`. Keep a
 
 ## 2. Pre-Restock, Pricing & Copy Gate
 
-- Check `docs/sku-and-copy-spec.md` before updating any listing, FAQ, or restock batch across the 9 active Plan 2 SKUs.
+- Check `docs/sku-and-copy-spec.md` before updating any listing, FAQ, or restock batch for Plan 2. Verify live listings and stock separately from the SKU registry.
 - **Tight-stock anti-oversell cap**: never apply a flat batch size (e.g., 30 codes) to low-inventory SKUs. Cap uploaded codes below the verified upstream sellable stock.
 - **16688 degraded mode**: when 16688 OpenAPI returns 503/unavailable, follow the degraded manual restock & post-verification SOP in `docs/maintenance.md` and run conflict checks before uploading codes.
 - **Buyer-facing copy boundary**: keep buyer pages clear, neutral, and action-oriented. Never leak upstream names, internal error codes, or defensive merchant jargon on buyer-facing UI.
@@ -45,9 +45,9 @@ Repository-scoped operational workflow for `ai-commerce-sourcing-ledger`. Keep a
 ## 4. Safe Local Validation & Cloud Deploy / Rollback
 
 - Run all affected module gates locally before any deploy or commit:
-  - Root: `uv run pytest -q` and `uv run alembic check`
+  - Root: `uv run pytest -q`, `uv run alembic upgrade head` on an isolated test database and `uv run alembic check`
   - Plan 1: `uv run --no-project --with-editable ./plan1_auto_restock --with pytest pytest plan1_auto_restock/tests -q`
   - Plan 2 backend: `.\plan2_redeem_service\.venv\Scripts\python.exe -X utf8 -m pytest plan2_redeem_service\tests -q`
-  - Plan 2 frontend: `npm --prefix plan2_redeem_service/frontend run typecheck` and `npm --prefix plan2_redeem_service/frontend run build`
+  - Plan 2 frontend: `npm --prefix plan2_redeem_service/frontend run typecheck`, `npm --prefix plan2_redeem_service/frontend test` and `npm --prefix plan2_redeem_service/frontend run build`
 - Deploy or roll back strictly via `.\scripts\plan2-cloud.ps1 -Action backup | deploy | rollback`, respecting the built-in `purchasing` drain check.
 - Never print `.env` secrets, tokens, real customer contacts, order IDs, or card credentials in logs, docs, or versioned files.

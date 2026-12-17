@@ -2,12 +2,9 @@
 
 > 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](../docs/architecture.md) · 接口定义见 [API_CONTRACT.md](API_CONTRACT.md) · 商品矩阵见 [SKU 与文案规范](../docs/sku-and-copy-spec.md) · 视觉规范见 [DESIGN_REFERENCE.md](frontend/DESIGN_REFERENCE.md)
 
-后端使用 Python 3.12、FastAPI、Uvicorn、SQLite WAL、httpx、Telethon（可选 Playwright Web K）和 SMTP；前端使用 React 19、TypeScript 5.8、Vite 6.3 与 React Router 7.6，构建产物 `frontend/dist/` 由 FastAPI 同源托管。
+后端使用 Python 3.12、FastAPI、Uvicorn、SQLite WAL、httpx、Telethon（可选 Playwright Web K）和 SMTP；前端使用 React 19、TypeScript 5、Vite 6 与 React Router 7，构建产物 `frontend/dist/` 由 FastAPI 同源托管。
 
-当前线上支持 **9 个在售 SKU**，覆盖三类按需履约模式（详情见 [`docs/sku-and-copy-spec.md`](../docs/sku-and-copy-spec.md)）：
-- **共享车位（`slot`）**：`ultra_shared_slot`、`ultra_shared_slot_random`
-- **独享整组（`exclusive_admin`）**：`ultra_exclusive_admin`（交付商店套餐邮箱 + 免截图保修报备 + 后台 `exclusive-activated` 生效标记）
-- **直登成品号（`direct_account`，零预购按需核销）**：`gpt_plus_apple`、`gpt_plus_ggpay`、`gpt_pro_100`、`gmail_ytb_trial`、`gmail_new_recovery`、`gmail_multi_trial`
+[商品矩阵](../docs/sku-and-copy-spec.md)与后台 `SKUS` 注册表对应，覆盖 Google 家庭组席位、通用席位、独享整组和多格式直发。上架状态和库存按渠道核实。
 
 ## 本机开发
 
@@ -90,10 +87,11 @@ python -m backend.tg_login --verify-only
 
 ## 前端开发与构建同步门禁
 
-修改 `plan2_redeem_service/frontend/src/`、`public/` 或 `index.html` 后，提交前必须在仓库根目录运行类型检查和生产构建，并将生成的 `plan2_redeem_service/frontend/dist/` 一并提交（`.githooks/pre-commit` 与 CI 会强校验前后端产物一致）：
+修改 `plan2_redeem_service/frontend/src/`、`public/` 或 `index.html` 后，提交前必须在仓库根目录运行类型检查、买家流程测试和生产构建，并将生成的 `plan2_redeem_service/frontend/dist/` 一并提交（`.githooks/pre-commit` 与 CI 会强校验前后端产物一致）：
 
 ```powershell
 npm --prefix plan2_redeem_service/frontend run typecheck
+npm --prefix plan2_redeem_service/frontend test
 npm --prefix plan2_redeem_service/frontend run build
 ```
 
@@ -103,5 +101,5 @@ npm --prefix plan2_redeem_service/frontend run build
 .\plan2_redeem_service\.venv\Scripts\python.exe -X utf8 -m pytest plan2_redeem_service\tests -q
 ```
 
-132 项后端测试全部使用 Mock 网关与 `dry_run`，不会发起真实扣款、真实 16688 收费、真实 Telegram 发送或真实邮件发送。
+后端履约测试使用 Mock 网关和 `dry_run`，不会发起真实扣款、真实 16688 收费、真实 Telegram 发送或真实邮件发送。
 
