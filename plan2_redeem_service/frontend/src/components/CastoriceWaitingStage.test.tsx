@@ -30,9 +30,9 @@ const waitingRecord: PublicCodeResponse = {
 
 describe("exclusive buyer waiting card", () => {
   it.each([
-    ["submitted", "等待核对家庭组邀请与付款资料"],
-    ["accepted", "申请已受理"],
-    ["processing", "正在安排开通"],
+    ["submitted", "已提交，等待店铺发邀请"],
+    ["accepted", "店铺已接受申请，等待加入"],
+    ["processing", "正在安排加入家庭组"],
   ] as const)("renders facts only in the %s stage", (progressStage, expectedText) => {
     const record = {
       ...waitingRecord,

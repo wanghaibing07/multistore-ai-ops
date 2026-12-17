@@ -58,7 +58,7 @@ function isSkuAbnormal(sku: AdminSkuStatus): boolean {
     sku.current_price_usd >= sku.max_cost_usd * 0.85;
   const isLowStock =
     sku.is_available && sku.available !== null && sku.available > 0 && sku.available <= 10;
-  return Boolean(sku.price_exceeded || !sku.is_available || isLowStock || isNearPriceCap);
+  return Boolean(sku.price_exceeded || !sku.is_available || sku.available == null || sku.available === 0 || isLowStock || isNearPriceCap);
 }
 
 export function AdminOverviewPage({
@@ -176,6 +176,7 @@ export function AdminOverviewPage({
         }
         if (!q) return true;
         return (
+          (getSkuCategory(sku.sku_key) === "google_ultra" && "家庭组".includes(q)) ||
           sku.sku_key.toLowerCase().includes(q) ||
           sku.title.toLowerCase().includes(q) ||
           getSkuShortLabel(sku.sku_key).toLowerCase().includes(q) ||
@@ -199,47 +200,6 @@ export function AdminOverviewPage({
       ? filteredHealthySkus
       : [];
 
-  const priorityItems: Array<{
-    key: string;
-    label: string;
-    value: number;
-    meta: string;
-    target: AdminOrdersJumpTarget;
-    highlight: "idle" | "purple" | "amber" | "alert";
-  }> = [
-    {
-      key: "dispatched_unused",
-      label: "已发出待提货",
-      value: counts.dispatched_unused ?? 0,
-      meta: "已发给买家，等买家自助提货",
-      target: { status: "dispatched_unused" },
-      highlight: (counts.dispatched_unused ?? 0) > 0 ? "purple" : "idle",
-    },
-    {
-      key: "waiting",
-      label: "排队处理中",
-      value: counts.waiting_fulfillment,
-      meta: "系统自动轮询上游进度（席位开通 / 人工配号队列）",
-      target: { status: "waiting_fulfillment" },
-      highlight: counts.waiting_fulfillment > 0 ? "amber" : "idle",
-    },
-    {
-      key: "review",
-      label: "需人工处理",
-      value: manualAttentionCount,
-      meta: "异常停单、独享待交保修与待你报备",
-      target: { status: "manual_attention" },
-      highlight: manualAttentionCount > 0 ? "alert" : "idle",
-    },
-    {
-      key: "overdue",
-      label: "超 24 小时未完",
-      value: overdue24hCount,
-      meta: "点这里精准筛选超时订单",
-      target: { quick_filter: "overdue_24h" },
-      highlight: overdue24hCount > 0 ? "alert" : "idle",
-    },
-  ];
 
   const summaryItems: Array<{
     key: string;
@@ -249,6 +209,22 @@ export function AdminOverviewPage({
     status?: AdminOrderStatusFilter | "";
     highlight: "idle" | "amber" | "success";
   }> = [
+    {
+      key: "dispatched_unused",
+      label: "已发出待提货",
+      value: counts.dispatched_unused ?? 0,
+      meta: "已发给买家，不能重复发放",
+      status: "dispatched_unused",
+      highlight: "idle",
+    },
+    {
+      key: "waiting",
+      label: "排队处理中",
+      value: counts.waiting_fulfillment,
+      meta: "等待上游履约",
+      status: "waiting_fulfillment",
+      highlight: counts.waiting_fulfillment > 0 ? "amber" : "idle",
+    },
     {
       key: "in_stock",
       label: "在库存",
@@ -310,10 +286,7 @@ export function AdminOverviewPage({
     <div className="admin-overview-flow">
       <header className="admin-header admin-header--minimal">
         <div className="admin-header-copy">
-          <h1 className="admin-page-title">经营驾驶舱</h1>
-          <p className="admin-page-sub">
-            先看经营脉搏与紧急异常单，再按分类核查全品类库存健康；支持 Ctrl+K 全局直达。
-          </p>
+          <h1 className="admin-page-title">经营概览</h1>
         </div>
         <div className="row">
           <button
@@ -350,7 +323,59 @@ export function AdminOverviewPage({
         </div>
       )}
 
-      <section className="exec-pulse-grid" aria-label="经营脉搏与风控红灯">
+      <section className="exec-pulse-grid" aria-label="待办与经营数据">
+        <article className="exec-pulse-card">
+          <div className="row-between">
+            <h2 className="card-title" style={{ fontSize: 14.5 }}>订单异常</h2>
+            <span
+              className={`badge ${
+                overdue24hCount + manualAttentionCount + dotTimeoutCount + stuckPurchasingCount > 0
+                  ? "badge-danger"
+                  : "badge-success"
+              }`}
+            >
+              {overdue24hCount + manualAttentionCount + dotTimeoutCount + stuckPurchasingCount > 0
+                ? "有待处理项"
+                : "暂无待办"}
+            </span>
+          </div>
+
+          <div className="exec-redlight-grid">
+            <button
+              type="button"
+              className={`exec-redlight-pill ${overdue24hCount > 0 ? "is-danger" : ""}`}
+              onClick={() => onJumpToOrders({ quick_filter: "overdue_24h" })}
+            >
+              <span>超 24h 未完</span>
+              <strong className="tabular">{overdue24hCount}</strong>
+            </button>
+            <button
+              type="button"
+              className={`exec-redlight-pill ${manualAttentionCount > 0 ? "is-danger" : ""}`}
+              onClick={() => onJumpToOrders({ status: "manual_attention" })}
+            >
+              <span>需人工处理</span>
+              <strong className="tabular">{manualAttentionCount}</strong>
+            </button>
+            <button
+              type="button"
+              className={`exec-redlight-pill ${dotTimeoutCount > 0 ? "is-warn" : ""}`}
+              onClick={() => onJumpToOrders({ quick_filter: "dot_timeout" })}
+            >
+              <span>Dot 超时</span>
+              <strong className="tabular">{dotTimeoutCount}</strong>
+            </button>
+            <button
+              type="button"
+              className={`exec-redlight-pill ${stuckPurchasingCount > 0 ? "is-warn" : ""}`}
+              onClick={() => onJumpToOrders({ quick_filter: "stuck_purchasing" })}
+            >
+              <span>下单停滞</span>
+              <strong className="tabular">{stuckPurchasingCount}</strong>
+            </button>
+          </div>
+        </article>
+
         <article className="exec-pulse-card">
           <div className="row-between">
             <div className="row" style={{ gap: 8 }}>
@@ -361,8 +386,8 @@ export function AdminOverviewPage({
                 Canboso 余额与续航
               </h2>
             </div>
-            <span className={`badge ${canboso.is_low_balance ? "badge-danger" : "badge-success"}`}>
-              {canboso.is_low_balance ? "余额偏低" : "余额充足"}
+            <span className={`badge ${canboso.is_low_balance ? "badge-danger" : canboso.balance_usd == null ? "badge-neutral" : "badge-success"}`}>
+              {canboso.is_low_balance ? "余额偏低" : canboso.balance_usd == null ? "待核实" : "余额充足"}
             </span>
           </div>
 
@@ -453,65 +478,13 @@ export function AdminOverviewPage({
 
         <article className="exec-pulse-card">
           <div className="row-between">
-            <h2 className="card-title" style={{ fontSize: 14.5 }}>风控红灯直达</h2>
-            <span
-              className={`badge ${
-                overdue24hCount + manualAttentionCount + dotTimeoutCount + stuckPurchasingCount > 0
-                  ? "badge-danger"
-                  : "badge-success"
-              }`}
-            >
-              {overdue24hCount + manualAttentionCount + dotTimeoutCount + stuckPurchasingCount > 0
-                ? "有待处理项"
-                : "全线平稳"}
-            </span>
-          </div>
-
-          <div className="exec-redlight-grid">
-            <button
-              type="button"
-              className={`exec-redlight-pill ${overdue24hCount > 0 ? "is-danger" : ""}`}
-              onClick={() => onJumpToOrders({ quick_filter: "overdue_24h" })}
-            >
-              <span>超 24h 未完</span>
-              <strong className="tabular">{overdue24hCount}</strong>
-            </button>
-            <button
-              type="button"
-              className={`exec-redlight-pill ${manualAttentionCount > 0 ? "is-danger" : ""}`}
-              onClick={() => onJumpToOrders({ status: "manual_attention" })}
-            >
-              <span>需人工复核</span>
-              <strong className="tabular">{manualAttentionCount}</strong>
-            </button>
-            <button
-              type="button"
-              className={`exec-redlight-pill ${dotTimeoutCount > 0 ? "is-warn" : ""}`}
-              onClick={() => onJumpToOrders({ quick_filter: "dot_timeout" })}
-            >
-              <span>Dot 超时</span>
-              <strong className="tabular">{dotTimeoutCount}</strong>
-            </button>
-            <button
-              type="button"
-              className={`exec-redlight-pill ${stuckPurchasingCount > 0 ? "is-warn" : ""}`}
-              onClick={() => onJumpToOrders({ quick_filter: "stuck_purchasing" })}
-            >
-              <span>下单卡死</span>
-              <strong className="tabular">{stuckPurchasingCount}</strong>
-            </button>
-          </div>
-        </article>
-
-        <article className="exec-pulse-card">
-          <div className="row-between">
-            <h2 className="card-title" style={{ fontSize: 14.5 }}>巡检心跳与上游健康</h2>
+            <h2 className="card-title" style={{ fontSize: 14.5 }}>上游巡检</h2>
             <button
               type="button"
               className={`exec-health-pill ${brokenSkuCount > 0 ? "is-warn" : "is-ok"}`}
               onClick={onJumpToSettings}
             >
-              {brokenSkuCount > 0 ? `${brokenSkuCount} 规格需关注 · 去处理` : "上游规格正常"}
+              {brokenSkuCount > 0 ? `${brokenSkuCount} 规格需关注 · 去处理` : "未发现停单"}
             </button>
           </div>
 
@@ -594,7 +567,7 @@ export function AdminOverviewPage({
               key={err.error_code}
               type="button"
               className="exec-error-chip"
-              title={err.sample_message || err.error_code}
+              title={err.error_code}
               onClick={() => onJumpToOrders({ error_code: err.error_code })}
             >
               <span className="mono">{err.error_code}</span>
@@ -607,7 +580,7 @@ export function AdminOverviewPage({
       <section className="exec-urgent-section" aria-label="紧急异常直达处理队列">
         <div className="admin-section-bar">
           <h2 className="admin-section-title">
-            紧急异常直达队列 {urgentOrders.length > 0 ? `（Top ${urgentOrders.length}）` : ""}
+            紧急订单 {urgentOrders.length > 0 ? `（前 ${urgentOrders.length} 笔）` : ""}
           </h2>
           <button
             type="button"
@@ -679,15 +652,8 @@ export function AdminOverviewPage({
                       </span>
                     </div>
                     <div className="exec-urgent-sub">
-                      {item.buyer_email_masked || item.buyer_email ? (
-                        <span className="mono">{item.buyer_email_masked || item.buyer_email}</span>
-                      ) : null}
-                      <span>
-                        {item.urgent_reason ||
-                          item.last_error_message ||
-                          item.last_error_code ||
-                          item.status}
-                      </span>
+                      {item.buyer_email_masked && <span className="mono">{item.buyer_email_masked}</span>}
+                      <span>{item.urgent_reason || item.last_error_code || item.status}</span>
                     </div>
                   </div>
                   <div className="exec-urgent-actions">
@@ -696,7 +662,7 @@ export function AdminOverviewPage({
                       className="btn btn-secondary btn-sm"
                       onClick={() => onSelectCode(item.code)}
                     >
-                      打开抽屉
+                      查看详情
                     </button>
                     {canRetry ? (
                       <button
@@ -732,36 +698,6 @@ export function AdminOverviewPage({
       <section className="ops-orders-section" aria-label="订单状态统计">
         <div className="admin-section-bar">
           <h2 className="admin-section-title">订单处理进度</h2>
-          <span className="admin-section-hint">
-            <CastoriceIcon name="admin-wait" size={19} />
-            <span>后台每 60 秒静默同步 · 点卡片直达订单明细</span>
-          </span>
-        </div>
-
-        <div className="kpi-priority-grid" aria-label="重点待办订单">
-          {priorityItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`kpi-tile kpi-priority-card ${
-                item.highlight === "alert"
-                  ? "kpi-tile-alert"
-                  : item.highlight === "amber"
-                  ? "kpi-tile-warn"
-                  : item.highlight === "purple"
-                  ? "kpi-tile-accent"
-                  : ""
-              }`}
-              onClick={() => onJumpToOrders(item.target)}
-            >
-              <div className="kpi-card-top">
-                <span className="kpi-label">{item.label}</span>
-                <CastoriceIcon name="external" size={16} className="kpi-arrow" />
-              </div>
-              <span className="kpi-value tabular">{item.value}</span>
-              <span className="kpi-meta">{item.meta}</span>
-            </button>
-          ))}
         </div>
 
         <div className="kpi-summary-strip" aria-label="订单汇总胶囊">
@@ -789,13 +725,14 @@ export function AdminOverviewPage({
       <section className="exec-sku-section" aria-label="全品类库存与健康表">
         <div className="admin-section-bar">
           <h2 className="admin-section-title">
-            全品类库存与进价健康（{skus.length} 规格 · 异常置顶 {abnormalSkusAll.length}）
+            库存与进价（{skus.length} 款 · {abnormalSkusAll.length} 款需关注）
           </h2>
-          <div className="row-nowrap" style={{ gap: 8, flexShrink: 0 }}>
+          <div className="exec-sku-tools">
             <input
               type="search"
               className="input exec-sku-search"
-              placeholder="搜规格名 / sku_key / 16688 编号…"
+              aria-label="搜索库存规格"
+              placeholder="家庭组、规格或 16688 编号"
               value={skuSearch}
               onChange={(event) => setSkuSearch(event.target.value)}
             />
@@ -830,7 +767,7 @@ export function AdminOverviewPage({
                 className={`exec-sku-tab ${skuCategory === cat.category ? "is-active" : ""}`}
                 onClick={() => setSkuCategory(cat.category)}
               >
-                {cat.label} ({count})
+                {cat.category === "google_ultra" ? "家庭组" : cat.shortLabel} ({count})
               </button>
             );
           })}
@@ -844,7 +781,7 @@ export function AdminOverviewPage({
                 <th>健康状态</th>
                 <th>实时进价 / 上限</th>
                 <th>上游库存</th>
-                <th>在库（淘 / 16688 / 链动）</th>
+                <th>在库未发（淘 / 16688 / 链动 / 代理）</th>
                 <th>16688 编号</th>
                 <th>操作</th>
               </tr>
@@ -892,21 +829,12 @@ export function AdminOverviewPage({
                     </td>
                     <td>
                       <div className="ops-status-badges">
-                        <span
-                          className={`badge ${
-                            sku.price_exceeded
-                              ? "badge-danger"
-                              : !sku.is_available
-                              ? "badge-warning"
-                              : "badge-success"
-                          }`}
-                        >
-                          {sku.price_exceeded
-                            ? "超价停单"
-                            : !sku.is_available
-                            ? "上游无货"
-                            : "正常"}
-                        </span>
+                        {sku.price_exceeded && <span className="badge badge-danger">超价停单</span>}
+                        {(!sku.is_available || sku.available === 0) && (
+                          <span className="badge badge-warning">{sku.available === 0 ? "上游无货" : "上游不可用"}</span>
+                        )}
+                        {sku.is_available && sku.available == null && <span className="badge badge-neutral">余量待核实</span>}
+                        {!isSkuAbnormal(sku) && <span className="badge badge-success">正常</span>}
                         {isNearPriceCap ? <span className="badge badge-warning">近熔断</span> : null}
                         {isLowStock ? <span className="badge badge-warning">低库存</span> : null}
                       </div>
@@ -926,12 +854,12 @@ export function AdminOverviewPage({
                       </div>
                     </td>
                     <td className={`mono tabular ${isLowStock ? "is-warning" : ""}`}>
-                      {sku.available === null ? "充足" : `${sku.available}`}
+                      {sku.available ?? "待核实"}
                     </td>
                     <td className="mono tabular">
-                      {sku.in_stock_codes_taobao ?? sku.unused_codes_taobao} /{" "}
-                      {sku.in_stock_codes_16688 ?? sku.unused_codes_16688} /{" "}
-                      {sku.in_stock_codes_ldxp ?? sku.unused_codes_ldxp ?? 0}
+                      {[sku.in_stock_codes_taobao, sku.in_stock_codes_16688,
+                        sku.in_stock_codes_ldxp, sku.in_stock_codes_agent]
+                        .map((count) => count ?? "待核实").join(" / ")}
                     </td>
                     <td>
                       <button
@@ -976,7 +904,7 @@ export function AdminOverviewPage({
             >
               {showHealthySkus
                 ? `收起 ${filteredHealthySkus.length} 个正常规格`
-                : `展开其余 ${filteredHealthySkus.length} 个正常规格`}
+                : `展开其余 ${filteredHealthySkus.length} 个规格`}
             </button>
           </div>
         ) : null}

@@ -1,0 +1,204 @@
+.buyer-page.redeem-page {
+  --accent: #6935ae;
+  --accent-hover: #502791;
+  --focus-ring: #6935ae;
+  --ink-1: #281d3b;
+  --ink-2: #493d5b;
+  --ink-3: #605472;
+  --r-sm: 10px;
+  --panel-2: #f6f3fa;
+  background: #f4f1f9;
+  overflow-wrap: anywhere;
+}
+
+.redeem-branded::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: url("/media/preview.jpg") center / cover;
+  opacity: .16;
+  pointer-events: none;
+}
+
+.redeem-page .buyer-container {
+  max-width: 684px;
+  gap: 12px;
+}
+
+.redeem-page .buyer-topbar,
+.redeem-page .card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 0;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 6px 28px -14px rgb(60 35 85 / 20%);
+}
+
+.redeem-page .buyer-topbar {
+  background: transparent;
+  box-shadow: none;
+  padding: 0 4px;
+  min-height: 44px;
+}
+
+.redeem-page .buyer-topbar-actions { flex-shrink: 0; }
+.redeem-page .buyer-topbar .btn-ghost { background: #fffcff; }
+.redeem-page .btn { clip-path: none; border-radius: 10px; white-space: normal; line-height: 1.4; }
+.redeem-page .btn-primary:not(:disabled):not(.is-success):not(.is-error) {
+  background: var(--accent);
+  color: #fff;
+  border: 0;
+  box-shadow: none;
+}
+.redeem-page .btn-primary:hover:not(:disabled):not(.is-success):not(.is-error) {
+  background: var(--accent-hover);
+}
+.redeem-page .btn-primary:focus-visible { outline: 2px solid var(--accent); }
+.redeem-page .btn-secondary { color: var(--accent); box-shadow: none; }
+.redeem-page .card.voucher-summary-card {
+  gap: 4px;
+  padding: 18px 26px 10px;
+  margin-top: 0;
+}
+.redeem-page .voucher-head {
+  flex-direction: row;
+  text-align: left;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+}
+.redeem-page .voucher-head h1 {
+  flex: 1 1 200px;
+  font-size: 18px;
+  text-wrap: pretty;
+}
+.redeem-page .voucher-meta-bar,
+.redeem-page .voucher-code-pill,
+.redeem-page .voucher-meta-bar > button {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  gap: 8px;
+}
+.redeem-page .voucher-meta-bar { justify-content: space-between; }
+.redeem-page .voucher-code-pill { color: var(--ink-3); }
+.redeem-page .voucher-code-value {
+  font-size: 14px;
+  letter-spacing: 0;
+  white-space: normal;
+  color: inherit;
+}
+.redeem-page .voucher-meta-bar > button { padding-inline: 4px; flex-shrink: 0; }
+.redeem-page .voucher-code-label { flex-shrink: 0; }
+.redeem-page .voucher-code-pill { min-width: 0; }
+.redeem-page .redeem-stagger-block { animation: none; }
+
+.redeem-page .family-form {
+  padding: 24px 28px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+.family-intro h2, .family-wait h2 { font-size: 22px; }
+.family-intro p, .family-wait p { margin-top: 8px; }
+.family-intro p, .family-next, .family-details, .buyer-status-check {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+.redeem-page .exclusive-step-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 20px 0;
+  border: 0;
+  border-bottom: 1px solid #ebe6f1;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.exclusive-step-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+}
+.exclusive-step-card h3 span {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+  background: #f1eafb;
+  border-radius: 50%;
+  font-size: 15px;
+}
+.exclusive-step-card:has(> h3:only-child) { padding-block: 14px; }
+.exclusive-step-card h3:only-child { color: var(--ink-3); }
+.redeem-page .input { background: #fcfbfe; border-color: #bab0c8; font-size: 16px; }
+.redeem-page .input::placeholder { color: #756780; }
+.redeem-page .field-helper, .redeem-page .field-hint { font-size: 14px; color: var(--ink-3); }
+.redeem-page .exclusive-step-card > .field-hint {
+  padding: 10px 12px;
+  background: #fff6e7;
+  border-radius: 10px;
+  color: #75410c;
+}
+.redeem-page .payment-example-trigger { min-height: 44px; color: var(--accent); }
+.redeem-page summary { cursor: pointer; padding-block: 10px; color: var(--accent); font-weight: 600; }
+.family-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+.family-check input {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  margin: 3px 0 0;
+}
+.family-check:has(:disabled) { color: var(--ink-3); cursor: default; }
+.family-check:has(:checked) { color: var(--up); }
+.family-recipient {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: #f5f0fb;
+  padding: 14px;
+  border-radius: 12px;
+}
+.family-recipient div { flex: 1 1 240px; min-width: 0; }
+.family-recipient strong { display: block; user-select: all; color: var(--ink-1); }
+.family-recipient span { font-size: 14px; }
+.family-next { padding-top: 14px; }
+.family-form > button { margin-top: 10px; }
+.family-error { color: var(--down); }
+.buyer-status-check { padding-inline: 8px; }
+.buyer-status-check:empty { display: none; }
+.redeem-page .family-wait p { color: var(--ink-2); }
+.redeem-page .family-details { border-top: 1px solid var(--border); padding-top: 6px; }
+.redeem-page .payment-confirm-email-highlight { background: #f7f3fc; border: 0; }
+
+@media (max-width: 600px) {
+  .redeem-page .card.voucher-summary-card { padding: 14px 16px 6px; }
+  .redeem-page .family-form { padding: 18px 16px; }
+  .redeem-page .voucher-head h1 { font-size: 16px; flex-basis: 180px; }
+  .family-intro h2, .family-wait h2 { font-size: 20px; }
+  .family-recipient button { width: 100%; }
+  .redeem-page .row { gap: 8px; }
+  .redeem-page .btn { padding-inline: 12px; }
+  .redeem-page .exclusive-step-card { gap: 8px; padding-block: 16px; }
+}

@@ -1,14 +1,8 @@
-import { Suspense, lazy, useEffect, useState } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Suspense, lazy, useEffect } from "react";
+import { Route, Routes } from "react-router-dom";
 import { CastoriceIcon } from "./components/CastoriceIcon";
 import { HomePage } from "./pages/HomePage";
 import { AGENT_WHITELABEL_NAME } from "./utils/brand";
-
-const ButterflyBurstFX = lazy(() =>
-  import("./components/ButterflyBurstFX").then((mod) => ({
-    default: mod.ButterflyBurstFX,
-  }))
-);
 
 const RedeemPage = lazy(() =>
   import("./pages/RedeemPage").then((mod) => ({
@@ -25,39 +19,6 @@ const AgentPortalPage = lazy(() =>
     default: mod.AgentPortalPage,
   }))
 );
-
-function DeferredButterflyBurst() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    const activate = () => {
-      if (!cancelled) setMounted(true);
-    };
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof idleWindow.requestIdleCallback === "function") {
-      const id = idleWindow.requestIdleCallback(activate, { timeout: 1200 });
-      return () => {
-        cancelled = true;
-        idleWindow.cancelIdleCallback?.(id);
-      };
-    }
-    const timer = window.setTimeout(activate, 450);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, []);
-
-  if (!mounted) return null;
-  return (
-    <Suspense fallback={null}>
-      <ButterflyBurstFX />
-    </Suspense>
-  );
-}
 
 function PorcelainRouteFallback({ label }: { label: string }) {
   return (
@@ -106,15 +67,8 @@ function NotFoundPage() {
 }
 
 export function App() {
-  const location = useLocation();
-  const showBrandBurst =
-    location.pathname === "/" ||
-    location.pathname === "/admin" ||
-    location.pathname.startsWith("/admin/");
-
   return (
     <div className="app-shell">
-      {showBrandBurst ? <DeferredButterflyBurst /> : null}
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route

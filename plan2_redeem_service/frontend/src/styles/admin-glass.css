@@ -869,7 +869,7 @@
 /* Row 2: Compact Capsule Summary Strip (frees vertical breathing room for wallpaper) */
 .kpi-summary-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1416,8 +1416,7 @@
 }
 
 @media (max-width: 600px) {
-  .kpi-priority-grid,
-  .kpi-summary-strip {
+  .kpi-priority-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1509,7 +1508,7 @@
 
 .admin-filter-secondary {
   display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 10px;
   align-items: center;
 }
@@ -1829,6 +1828,9 @@
 }
 
 .admin-glass-stage .issue-filter-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   flex: 1 1 220px;
   min-width: 180px;
 }
@@ -2066,57 +2068,106 @@
   line-height: 1.45;
 }
 
-.admin-glass-stage .issue-tier-summary-row {
-  display: flex;
-  flex-wrap: wrap;
+.admin-glass-stage .issue-sku-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
-.admin-glass-stage .issue-tier-summary-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(122, 92, 170, 0.18);
-  background: rgba(255, 255, 255, 0.78);
-  color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.admin-glass-stage .issue-tier-summary-pill strong {
-  color: var(--ink-1);
-  font-weight: 700;
-}
-
-.admin-glass-stage .issue-tier-summary-pill.is-active {
-  border-color: var(--accent-border);
+.admin-glass-stage .issue-batch-summary {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding: 10px 12px;
   background: var(--accent-soft);
-  color: var(--ink-1);
+  color: var(--ink-2);
+  border-radius: 10px;
+  font-size: 13px;
 }
 
-.admin-glass-stage .issue-tier-summary-pill.is-warn {
-  border-color: var(--warn-border);
-  background: var(--warn-bg);
-  color: #92400e;
+.admin-glass-stage :is(.issue-sku-options, .admin-quick-filters) .filter-pill {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-radius: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.admin-glass-stage .issue-tier-summary-pill.is-oos {
-  border-color: var(--down-border);
-  background: var(--down-bg);
-  color: var(--down);
+.admin-glass-stage :is(.issue-sku-options, .admin-quick-filters) .filter-pill.is-active {
+  background: #f2eafa;
+  border-color: #ad8acf;
+  color: #63368c;
+  box-shadow: none;
 }
 
-.admin-glass-stage .issue-tier-summary-sep {
-  opacity: 0.55;
+.admin-glass-stage .admin-orders-page .admin-quick-pill:not(.is-active) {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--border);
+  color: var(--ink-2);
 }
 
-.admin-glass-stage .issue-tier-summary-flag {
-  margin-left: 2px;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--warn);
+.admin-orders-page .admin-quick-filter-label {
+  min-width: 3em;
+}
+
+.admin-orders-page .order-error-badge,
+.admin-orders-page .mobile-order-card,
+.admin-overview-flow .exec-error-chip,
+.admin-overview-flow .exec-urgent-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.admin-glass-stage .exec-sku-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+
+@media (max-width: 720px) {
+  .admin-orders-page .admin-quick-filters,
+  .admin-orders-page .filter-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .admin-orders-page .admin-quick-filter-label,
+  .admin-orders-page .filter-bar :is(.input-wrap, button) {
+    grid-column: 1 / -1;
+  }
+
+  .admin-orders-page .mobile-order-card .row-between,
+  .admin-overview-flow .exec-pulse-card .row-between {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .admin-glass-stage :is(.issue-sku-options, .admin-quick-filters) .filter-pill,
+  .admin-glass-stage .admin-overview-flow .exec-error-chip {
+    min-height: 44px;
+    padding-inline: 5px;
+  }
+
+  .admin-glass-stage .admin-overview-flow .exec-sku-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .admin-overview-flow .exec-sku-tab {
+    flex: none;
+  }
+
+  .admin-overview-flow .kpi-summary-pill {
+    padding: 6px 10px;
+    gap: 4px;
+    flex-wrap: wrap;
+    border-radius: 12px;
+  }
 }
 
 .admin-glass-stage .tier-mini-badge {
@@ -2206,10 +2257,7 @@
 }
 
 .admin-glass-stage .agent-kpi-value.is-highlight {
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--accent);
 }
 
 .admin-glass-stage .agent-kpi-value.is-success {
@@ -2683,10 +2731,7 @@
   line-height: 1.1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--accent);
 }
 
 .agent-portal-stage .agent-hero-actions {

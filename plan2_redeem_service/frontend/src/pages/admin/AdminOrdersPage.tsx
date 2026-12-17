@@ -33,6 +33,7 @@ import {
   formatElapsedMinutes,
   formatUsd,
   getChannelLabel,
+  getSkuCategory,
   getSkuShortLabel,
   groupBySkuCategory,
   isDirectAccountSku,
@@ -112,9 +113,26 @@ const COMMON_ERROR_CODES: Array<{ code: string; label: string }> = [
   { code: "DOT_EMAIL_SEND_FAILED", label: "Dot 派单邮件发送失败" },
   { code: "DOT_PAYMENT_PROFILE_OPEN", label: "付款资料尚未关闭" },
   { code: "DOT_INVITE_MISSING", label: "未收到家庭组邀请" },
+  { code: "DOT_REPLY_TIMEOUT", label: "Dot 回信超时" },
   { code: "DOT_BUYER_ACTION_REQUIRED", label: "需买家补充配合" },
   { code: "DOT_FULFILLMENT_FAILED", label: "Dot 自动履约失败" },
 ];
+
+const FAMILY_OPTIONS = ALL_SKU_OPTIONS.filter(({ value }) => getSkuCategory(value) === "google_ultra");
+const ERROR_LABELS = new Map(COMMON_ERROR_CODES.map(({ code, label }) => [code, label]));
+
+function OrderErrorBadge({ item }: { item: AdminCodeSummary }) {
+  const code = item.last_error_code;
+  if (!code || (code === "DOT_REPLY_TIMEOUT" && isDotTimeoutOrder(item))) return null;
+  return (
+    <span
+      className="badge badge-danger order-error-badge"
+      title={`${code} · ${formatOrderErrorMessage(code, null)}`}
+    >
+      {ERROR_LABELS.get(code) ?? code}
+    </span>
+  );
+}
 
 type QuickFilterValue = "" | AdminQuickFilter;
 
@@ -127,19 +145,19 @@ const QUICK_FILTER_OPTIONS: Array<{
   {
     value: "overdue_24h",
     label: "超 24h 未完",
-    title: "服务端精准筛选排队或处理超过 24 小时的订单",
+    title: "提交后排队超过 24 小时",
     tone: "danger",
   },
   {
     value: "dot_timeout",
     label: "Dot 回信超时",
-    title: "筛选排队中且已触发 Dot 回信超时告警的订单",
+    title: "排队或待复核的 Dot 超时订单",
     tone: "danger",
   },
   {
     value: "stuck_purchasing",
-    label: "下单卡死",
-    title: "筛选停留在 purchasing 状态的异常单",
+    label: "下单停滞",
+    title: "下单中超过 5 分钟未更新",
     tone: "danger",
   },
   {
@@ -156,8 +174,8 @@ const QUICK_FILTER_OPTIONS: Array<{
   },
   {
     value: "exclusive_vip",
-    label: "独享整组专线",
-    title: "筛选 ultra_exclusive_admin 独享整组订单",
+    label: "整组 VIP 专线",
+    title: "独享整组中锁定或实际使用 VIP、VIP Pro 的订单",
     tone: "warning",
   },
 ];
@@ -177,7 +195,8 @@ type BatchResults = {
 };
 
 function isDotTimeoutOrder(item: AdminCodeSummary): boolean {
-  return item.status === "waiting_fulfillment" && Boolean(item.dot_timeout_alerted_at);
+  return (item.status === "waiting_fulfillment" || item.status === "needs_manual_review") &&
+    Boolean(item.dot_timeout_alerted_at);
 }
 
 function parseQuickFilterParam(raw: string | null): QuickFilterValue {
@@ -274,7 +293,7 @@ function renderExclusiveTierBadges(item: AdminCodeSummary) {
 }
 
 function renderOrderEmails(item: AdminCodeSummary) {
-  const buyerEmail = item.buyer_email || item.buyer_email_masked;
+  const buyerEmail = item.buyer_email_masked || item.buyer_email;
   const storeEmail = item.store_email;
   const isInStock =
     item.status === "unused" &&
@@ -574,6 +593,12 @@ export function AdminOrdersPage({
 
   const refreshList = () => setReloadKey((prev) => prev + 1);
 
+  const changeSkuFilter = (sku: string) => {
+    // VIP 专线自带整组限制，换到其他规格时不能保留这个互斥条件。
+    const clearVip = quickFilter === "exclusive_vip" && !isExclusiveUltraSku(sku);
+    updateParams({ sku_key: sku, ...(clearVip ? { quick_filter: "", quick: "" } : {}) });
+  };
+
   const handleSearchSubmit = (event: FormEvent) => {
     event.preventDefault();
     updateParams({
@@ -746,12 +771,12 @@ export function AdminOrdersPage({
   const batchUnknown = batchResults?.rows.filter((item) => item.unconfirmed).length ?? 0;
 
   return (
-    <div className="stack-lg">
+    <div className="stack-lg admin-orders-page">
       <header className="admin-header">
         <div>
           <h1 className="admin-page-title">订单</h1>
           <p className="admin-page-sub">
-            点开任意订单可查看买家与商店邮箱、保修主邮箱、TG 自动报备状态与越南语话术，以及查进度、退回待提货、重下或作废。
+            打开订单核对履约进度。重试前先确认上游是否已下单。
           </p>
         </div>
         <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
@@ -793,7 +818,7 @@ export function AdminOrdersPage({
         </div>
       </header>
       <p id={exportScopeId} className="card-subtitle">
-        对账 CSV 仅按日期和渠道导出已关联上游单号的记录，不受列表的其他筛选或页码限制。仅用于辅助对账，不是付款凭证。
+        对账 CSV 仅按日期和渠道导出有上游单号的记录，忽略其他筛选和分页，仅供对账。
       </p>
 
       {batchResults && (
@@ -837,7 +862,9 @@ export function AdminOrdersPage({
       <section className="admin-toolbar-glass stack-sm" aria-label="订单筛选工具栏">
         <div className="pill-scroller" role="tablist" aria-label="按订单状态筛选">
           {STATUS_TABS.map((tab) => {
-            const tabCount = tab.countKey && counts ? counts[tab.countKey] : undefined;
+            const tabCount = tab.countKey && counts && !skuFilter && !channelFilter && !batchIdFilter &&
+              !errorCodeFilter && !searchQuery && !startDateFilter && !endDateFilter
+              ? counts[tab.countKey] : undefined;
             const isActiveTab = !quickFilter && statusFilter === tab.value;
             return (
               <button
@@ -867,8 +894,23 @@ export function AdminOrdersPage({
           })}
         </div>
 
+        <div className="admin-quick-filters order-family" role="group" aria-label="家庭组规格">
+          <span className="admin-quick-filter-label">家庭组</span>
+          {FAMILY_OPTIONS.map(({ value, shortLabel }) => (
+            <button
+              key={value}
+              type="button"
+              className={`filter-pill ${skuFilter === value ? "is-active" : ""}`}
+              aria-pressed={skuFilter === value}
+              onClick={() => changeSkuFilter(skuFilter === value ? "" : value)}
+            >
+              {shortLabel}
+            </button>
+          ))}
+        </div>
+
         <div className="admin-quick-filters" role="group" aria-label="异常快捷筛选">
-          <span className="admin-quick-filter-label">快捷筛选：</span>
+          <span className="admin-quick-filter-label">快筛</span>
           {QUICK_FILTER_OPTIONS.map((option) => {
             const isActiveQuick = quickFilter === option.value;
             return (
@@ -885,10 +927,11 @@ export function AdminOrdersPage({
                     quick_filter: isActiveQuick ? "" : option.value,
                     quick: "",
                     status: "",
+                    ...(option.value === "exclusive_vip" && !isActiveQuick
+                      ? { sku_key: "ultra_exclusive_admin" } : {}),
                   })
                 }
               >
-                <CastoriceIcon name="admin-alert" size={14} />
                 <span>{option.label}</span>
               </button>
             );
@@ -913,7 +956,7 @@ export function AdminOrdersPage({
               <input
                 type="search"
                 className="input"
-                placeholder="搜兑换码 / 平台单号 / 上游单号 / 买家或商店邮箱 / 备注"
+                placeholder="兑换码、单号、邮箱或备注"
                 aria-label="搜索订单关键词"
                 enterKeyHint="search"
                 value={searchDraft}
@@ -939,7 +982,7 @@ export function AdminOrdersPage({
               className="select"
               aria-label="按商品规格筛选"
               value={skuFilter}
-              onChange={(event) => updateParams({ sku_key: event.target.value })}
+              onChange={(event) => changeSkuFilter(event.target.value)}
             >
               <option value="">全部规格</option>
               {groupedSkuOptions.map((group) => (
@@ -965,7 +1008,7 @@ export function AdminOrdersPage({
                 type="text"
                 list="admin-error-code-options"
                 className="input mono"
-                placeholder="按错误码筛选（如 LOW_BALANCE / CANBOSO_ORDER_CANCELLED）"
+                placeholder="错误码（可选常见异常）"
                 aria-label="按错误码筛选"
                 value={errorCodeDraft}
                 onChange={(event) => setErrorCodeDraft(event.target.value)}
@@ -1190,18 +1233,7 @@ export function AdminOrdersPage({
                             Dot: {getDotStageLabel(item.dot_stage)}
                           </span>
                         )}
-                        {item.last_error_code && (
-                          <span
-                            className="badge badge-danger mono"
-                            style={{ fontSize: 11 }}
-                            title={formatOrderErrorMessage(
-                              item.last_error_code,
-                              item.last_error_message
-                            )}
-                          >
-                            {item.last_error_code}
-                          </span>
-                        )}
+                        <OrderErrorBadge item={item} />
                       </div>
                     </td>
                     <td>{renderOrderEmails(item)}</td>
@@ -1329,11 +1361,7 @@ export function AdminOrdersPage({
                         Dot: {getDotStageLabel(item.dot_stage)}
                       </span>
                     )}
-                    {item.last_error_code && (
-                      <span className="badge badge-danger mono" style={{ fontSize: 11 }}>
-                        {item.last_error_code}
-                      </span>
-                    )}
+                    <OrderErrorBadge item={item} />
                   </div>
                   <span className="mono">{formatMobileOrderTime(item, statusFilter)}</span>
                 </div>

@@ -118,10 +118,12 @@ export function GmailDoubleInput({
 
   return (
     <div className="stack">
-      <div className="callout callout-warning callout-strong">
-        <CastoriceIcon name="alert" size={19} className="callout-icon" />
-        <div>{warningText}</div>
-      </div>
+      {warningText ? (
+        <div className="callout callout-warning callout-strong">
+          <CastoriceIcon name="alert" size={19} className="callout-icon" />
+          <div>{warningText}</div>
+        </div>
+      ) : null}
 
       <div className="field-group">
         <label className="field-label" htmlFor={primaryId}>

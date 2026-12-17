@@ -28,6 +28,7 @@ import {
   formatDateTime,
   formatUsd,
   getChannelLabel,
+  getSkuCategory,
   getSkuShortLabel,
   groupBySkuCategory,
   isExclusiveUltraSku,
@@ -247,32 +248,20 @@ function SkuIntelStrip({
   exclusiveTier?: ExclusiveTierOverride | "";
 }) {
   const orderedTiers = isExclusiveUltraSku(skuKey) ? getOrderedExclusiveTiers(skuStatus) : [];
-  const effectiveTierKey: ExclusiveTierOverride | null =
-    orderedTiers.length > 0
-      ? exclusiveTier || getPrimaryExclusiveTierForStrategy(skuStatus?.exclusive_tier_strategy)
-      : null;
-  const effectiveTierStatus = effectiveTierKey
-    ? orderedTiers.find((item) => item.tier === effectiveTierKey) ?? orderedTiers[0]
-    : undefined;
-  const effectiveTierMeta = effectiveTierStatus
-    ? getExclusiveTierMeta(effectiveTierStatus.tier)
+  const effectiveTierKey = isExclusiveUltraSku(skuKey)
+    ? exclusiveTier || getPrimaryExclusiveTierForStrategy(skuStatus?.exclusive_tier_strategy)
     : null;
-
-  const upstreamAvailable = effectiveTierStatus
-    ? effectiveTierStatus.available
-    : (skuStatus?.available ?? null);
-  const currentPriceUsd = effectiveTierStatus
-    ? effectiveTierStatus.current_price_usd
-    : skuStatus?.current_price_usd;
-  const maxCostUsd = effectiveTierStatus
-    ? effectiveTierStatus.max_cost_usd
-    : skuStatus?.max_cost_usd;
-  const isPriceExceeded = effectiveTierStatus
-    ? effectiveTierStatus.price_exceeded
-    : Boolean(skuStatus?.price_exceeded);
+  const effectiveTierStatus = orderedTiers.find((item) => item.tier === effectiveTierKey);
+  const effectiveTierMeta = getExclusiveTierMeta(effectiveTierKey);
+  // 未同步的档位不能借用其他档位的价格或余量。
+  const source = effectiveTierKey ? effectiveTierStatus : skuStatus;
+  const upstreamAvailable = source?.available ?? null;
+  const currentPriceUsd = source?.current_price_usd;
+  const maxCostUsd = source?.max_cost_usd;
+  const isPriceExceeded = Boolean(source?.price_exceeded);
   const stock = getIssueStock(
     upstreamAvailable,
-    effectiveTierStatus?.is_available ?? (skuStatus?.current_price_usd != null)
+    source?.is_available ?? false
   );
   const strategyHasFallback =
     !skuStatus?.exclusive_tier_strategy ||
@@ -361,33 +350,6 @@ function SkuIntelStrip({
           <strong>{formatCodeCount(dispatchedUnused)}</strong>
         </span>
       </div>
-      {orderedTiers.length > 0 && (
-        <div className="issue-tier-summary-row" aria-label="三档实时价位概览">
-          {orderedTiers.map((tierItem) => {
-            const meta = getExclusiveTierMeta(tierItem.tier);
-            if (!meta) return null;
-            const isActive = effectiveTierStatus?.tier === tierItem.tier;
-            const isTierOos = tierItem.available === 0;
-            const tierStock = getIssueStock(tierItem.available, tierItem.is_available);
-            return (
-              <span
-                key={tierItem.tier}
-                className={`issue-tier-summary-pill tabular${isActive ? " is-active" : ""}${
-                  tierItem.price_exceeded ? " is-warn" : ""
-                }${isTierOos ? " is-oos" : ""}`}
-              >
-                <strong>{meta.shortLabel}</strong>
-                <span>{formatUsd(tierItem.current_price_usd)}</span>
-                <span className="issue-tier-summary-sep">·</span>
-                <span>{tierStock.label}</span>
-                {tierItem.price_exceeded && (
-                  <span className="issue-tier-summary-flag">超熔断</span>
-                )}
-              </span>
-            );
-          })}
-        </div>
-      )}
       <div className="issue-intel-hint">{getSkuIssueHint(skuKey)}</div>
       {warnings.map((warning) => (
         <div key={warning} className="issue-intel-warning" role="status">
@@ -443,7 +405,7 @@ export function AdminIssuePage({
 
   const defaultSku: SkuKey = allSkuOptions[0]?.value ?? "gpt_plus_apple";
 
-  // Filter controls for 31 SKUs
+  // 筛选只改变候选项，单笔和批量分别选定规格。
   const [skuKeyword, setSkuKeyword] = useState("");
   const [showMaintenanceSkus, setShowMaintenanceSkus] = useState(false);
   const [focusedMode, setFocusedMode] = useState<"single" | "batch" | null>(null);
@@ -618,49 +580,67 @@ export function AdminIssuePage({
     void loadRecentBatches();
   }, [loadRecentBatches]);
 
-  const visibleSkuCount = useMemo(() => {
+  const matchingOptions = useMemo(() => {
     const kw = skuKeyword.trim().toLowerCase();
-    return allSkuOptions.filter((option) => {
-      if (!showMaintenanceSkus && MAINTENANCE_SKU_KEYS.has(option.value)) {
-        return false;
-      }
-      if (!kw) return true;
-      return (
-        option.label.toLowerCase().includes(kw) ||
-        option.shortLabel.toLowerCase().includes(kw) ||
-        option.value.toLowerCase().includes(kw)
-      );
-    }).length;
+    return allSkuOptions.filter(({ value, label, shortLabel }) => {
+      if (!showMaintenanceSkus && MAINTENANCE_SKU_KEYS.has(value)) return false;
+      const family = getSkuCategory(value) === "google_ultra" ? "家庭组" : "";
+      return !kw || [label, shortLabel, value, family].some((text) => text.toLowerCase().includes(kw));
+    });
   }, [allSkuOptions, showMaintenanceSkus, skuKeyword]);
 
-  const buildGroupedOptions = useCallback(
-    (activeSku: SkuKey) => {
-      const kw = skuKeyword.trim().toLowerCase();
-      const filtered = allSkuOptions.filter((option) => {
-        if (option.value === activeSku) return true;
-        if (!showMaintenanceSkus && MAINTENANCE_SKU_KEYS.has(option.value)) {
-          return false;
-        }
-        if (!kw) return true;
-        return (
-          option.label.toLowerCase().includes(kw) ||
-          option.shortLabel.toLowerCase().includes(kw) ||
-          option.value.toLowerCase().includes(kw)
-        );
-      });
-      return groupBySkuCategory(filtered, (item) => item.value);
-    },
-    [allSkuOptions, showMaintenanceSkus, skuKeyword]
-  );
-
-  const singleGroupedOptions = useMemo(
-    () => buildGroupedOptions(singleSku),
-    [buildGroupedOptions, singleSku]
-  );
-  const batchGroupedOptions = useMemo(
-    () => buildGroupedOptions(batchSku),
-    [buildGroupedOptions, batchSku]
-  );
+  const renderSkuSelect = (id: string, selected: SkuKey, change: (sku: SkuKey) => void, busy: boolean) => {
+    const matches = matchingOptions.some(({ value }) => value === selected);
+    const options = matches ? matchingOptions : allSkuOptions.filter(
+      (option) => option.value === selected || matchingOptions.includes(option)
+    );
+    const shortcuts = skuKeyword.trim()
+      ? matchingOptions.length <= 4 ? matchingOptions : []
+      : matchingOptions.filter(({ value }) => getSkuCategory(value) === "google_ultra");
+    return (
+      <>
+        {shortcuts.length > 0 && (
+          <div className="issue-sku-options" role="group" aria-label={skuKeyword.trim() ? "匹配规格" : "家庭组规格"}>
+            {shortcuts.map(({ value, shortLabel }) => (
+              <button
+                key={value}
+                type="button"
+                className={`filter-pill ${value === selected ? "is-active" : ""}`}
+                aria-pressed={value === selected}
+                disabled={busy}
+                onClick={() => { if (value !== selected) change(value); }}
+              >
+                {shortLabel}
+              </button>
+            ))}
+          </div>
+        )}
+        <select
+          id={id}
+          className="select"
+          value={selected}
+          disabled={busy}
+          onChange={(event) => change(event.target.value as SkuKey)}
+        >
+          {groupBySkuCategory(options, (option) => option.value).map((group) => (
+            <optgroup key={group.category} label={group.label}>
+              {group.items.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                  {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        {!matches && (
+          <small className="field-hint" role="status">
+            当前仍选中「{getSkuShortLabel(selected)}」，不在筛选结果中。请重新选择或清空筛选。
+          </small>
+        )}
+      </>
+    );
+  };
 
   const handleSingleSkuChange = (nextSku: SkuKey) => {
     setSingleSku(nextSku);
@@ -715,7 +695,7 @@ export function AdminIssuePage({
       setSingleResult(response);
       setExternalOrderId("");
       setRemark("");
-      pushToast(`已生成兑换码 ${response.code}`, "success");
+      pushToast("已生成兑换码，请在结果中复制", "success");
       onIssued();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
@@ -801,12 +781,12 @@ export function AdminIssuePage({
   const batchResultTierMeta = getExclusiveTierMeta(batchResult?.exclusive_tier);
 
   return (
-    <div className="stack-lg">
+    <div className="stack-lg admin-issue-page">
       <header className="admin-header">
         <div>
           <h1 className="admin-page-title">发兑换码</h1>
           <p className="admin-page-sub">
-            支持全部 {allSkuOptions.length} 款在售及维护规格分组发码：买家提货时才向上游下单，不提前占压货款；支持单笔直发与 16688 / 链动小铺 / 淘宝 / 代理批量制码导出。
+            单笔发给买家，批量用于备货。买家提货时才向上游下单。
           </p>
         </div>
       </header>
@@ -820,7 +800,7 @@ export function AdminIssuePage({
             id={skuSearchId}
             type="search"
             className="input"
-            placeholder="关键词快筛 31 款 SKU（如：GPT、Codex、Ultra、Gmail、Claude、Adobe...）"
+            placeholder="搜家庭组、商品名或规格编号"
             value={skuKeyword}
             onChange={(event) => setSkuKeyword(event.target.value)}
           />
@@ -841,11 +821,11 @@ export function AdminIssuePage({
             checked={showMaintenanceSkus}
             onChange={(event) => setShowMaintenanceSkus(event.target.checked)}
           />
-          <span>显示已停售 / 维护规格（elevenlabs_1m、capcut_pro_30d）</span>
+          <span>显示停售或维护规格</span>
         </label>
 
         <span className="issue-filter-count">
-          当前可选 {visibleSkuCount} / {allSkuOptions.length} 款
+          匹配 {matchingOptions.length} / {allSkuOptions.length} 款
         </span>
       </section>
 
@@ -857,42 +837,15 @@ export function AdminIssuePage({
           <div className="row">
             <CastoriceIcon name="admin-craft" size={28} />
             <div>
-              <h2 className="card-title">单笔发码（链动 / 淘宝 / 线下代理 / 补发）</h2>
-              <p className="card-subtitle">生成 1 个一次性兑换码，并自动生成可直接发给买家的发货话术</p>
+              <h2 className="card-title">单笔发码</h2>
+              <p className="card-subtitle">生成 1 个兑换码和发货话术</p>
             </div>
           </div>
 
           <form className="stack" onSubmit={handleSingleSubmit} noValidate>
             <div className="field-group">
-              <label htmlFor={singleSkuId} className="field-label">
-                <span>商品规格</span>
-                <span
-                  className={`sku-tag ${
-                    isExclusiveUltraSku(singleSku)
-                      ? "sku-tag-exclusive"
-                      : "sku-tag-shared"
-                  }`}
-                >
-                  {getSkuShortLabel(singleSku)}
-                </span>
-              </label>
-              <select
-                id={singleSkuId}
-                className="select"
-                value={singleSku}
-                onChange={(event) => handleSingleSkuChange(event.target.value as SkuKey)}
-              >
-                {singleGroupedOptions.map((group) => (
-                  <optgroup key={group.category} label={group.label}>
-                    {group.items.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                        {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+              <label htmlFor={singleSkuId} className="field-label">商品规格</label>
+              {renderSkuSelect(singleSkuId, singleSku, handleSingleSkuChange, singleLoading)}
               <SkuIntelStrip
                 skuKey={singleSku}
                 skuStatus={skuStatusMap.get(singleSku)}
@@ -926,7 +879,7 @@ export function AdminIssuePage({
               </select>
               {singleChannel === "16688" && (
                 <span className="field-hint" style={{ color: "#b45309" }}>
-                  提示：16688 单笔发码仅适合已成交订单人工补发；正常铺货请使用右侧「批量制码」。
+                  16688 单笔仅用于已成交补发，正常上货请用「批量制码」。
                 </span>
               )}
             </div>
@@ -1008,7 +961,7 @@ export function AdminIssuePage({
             <div className="inset-panel stack-sm">
               <div className="row-between">
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <strong style={{ fontSize: 14 }}>最新生成结果</strong>
+                  <strong style={{ fontSize: 14 }}>已生成 · {getSkuShortLabel(singleResult.item.sku_key)} · {getChannelLabel(singleResultChannel)}</strong>
                   {singleResultTierMeta && (
                     <ToneBadge
                       label={`锁定 ${singleResultTierMeta.label}`}
@@ -1066,42 +1019,15 @@ export function AdminIssuePage({
           <div className="row">
             <CastoriceIcon name="admin-settings" size={28} />
             <div>
-              <h2 className="card-title">批量制码（16688 / 链动 / 淘宝 / 代理）</h2>
-              <p className="card-subtitle">一次最多生成 500 个兑换码，买家提货时才向上游下单，支持多格式导出 TXT</p>
+              <h2 className="card-title">批量制码</h2>
+              <p className="card-subtitle">每批最多 500 个，支持导出 TXT</p>
             </div>
           </div>
 
           <form className="stack" onSubmit={handleBatchSubmit} noValidate>
             <div className="field-group">
-              <label htmlFor={batchSkuId} className="field-label">
-                <span>商品规格</span>
-                <span
-                  className={`sku-tag ${
-                    isExclusiveUltraSku(batchSku)
-                      ? "sku-tag-exclusive"
-                      : "sku-tag-shared"
-                  }`}
-                >
-                  {getSkuShortLabel(batchSku)}
-                </span>
-              </label>
-              <select
-                id={batchSkuId}
-                className="select"
-                value={batchSku}
-                onChange={(event) => handleBatchSkuChange(event.target.value as SkuKey)}
-              >
-                {batchGroupedOptions.map((group) => (
-                  <optgroup key={group.category} label={group.label}>
-                    {group.items.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                        {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+              <label htmlFor={batchSkuId} className="field-label">商品规格</label>
+              {renderSkuSelect(batchSkuId, batchSku, handleBatchSkuChange, batchLoading)}
               <SkuIntelStrip
                 skuKey={batchSku}
                 skuStatus={skuStatusMap.get(batchSku)}
@@ -1167,7 +1093,7 @@ export function AdminIssuePage({
                     key={preset}
                     type="button"
                     className={`filter-pill ${batchCount === String(preset) ? "is-active" : ""}`}
-                    style={{ minHeight: 30, padding: "0 12px" }}
+                    aria-pressed={batchCount === String(preset)}
                     onClick={() => {
                       setBatchCount(String(preset));
                       if (batchError) setBatchError(null);
@@ -1229,6 +1155,16 @@ export function AdminIssuePage({
               />
             </div>
 
+            <div className="issue-batch-summary" role="status">
+              <strong>{getSkuShortLabel(batchSku)} · {validBatchQty && validBatchQty <= 500 ? `${validBatchQty} 个` : "请核对数量"}</strong>
+              <span>
+                {isExclusiveUltraSku(batchSku) && `${getExclusiveTierMeta(batchExclusiveTier)?.label ?? "跟随全局策略"} · `}
+                {batchChannel === "16688"
+                  ? skipChannelPush ? "仅本地导出，不推送 16688" : "生成后直推 16688 库存"
+                  : `${getChannelLabel(batchChannel)} · 本地导出`}
+              </span>
+            </div>
+
             {batchError && (
               <p className="field-error" role="alert">
                 <CastoriceIcon name="alert" size={16} />
@@ -1262,7 +1198,7 @@ export function AdminIssuePage({
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 14 }}>批次 {batchResult.batch_id}</strong>
                   <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-                    共 {batchResult.count} 条
+                    {getSkuShortLabel(batchResult.sku_key)} · {getChannelLabel(batchResult.channel)} · {batchResult.count} 个
                   </span>
                   {batchResultTierMeta && (
                     <ToneBadge

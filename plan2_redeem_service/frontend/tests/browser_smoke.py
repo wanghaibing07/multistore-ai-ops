@@ -20,6 +20,8 @@ CODE = "U20E-T3ST-8888"
 WAIT_CODE = "U20E-T3ST-7777"
 SLOT_CODE = "U20S-T3ST-6666"
 OTHER_CODE = "U20E-T3ST-9999"
+LEGACY_CODE = "U20E-T3ST-4444"
+DONE_CODE = "U20E-T3ST-3333"
 RECHECK_CODE = "U20E-T3ST-5555"
 OLD_ADDRESS = "plan2.fixture.old.8888@gmail.com"
 NEW_ADDRESS = "plan2.fixture.new.8888@gmail.com"
@@ -73,6 +75,14 @@ def buyer(code, waiting=False):
         },
         "support_hint": "测试客服提示", "buyer_notice": None, "created_at": SUBMITTED, "updated_at": NOW,
     }
+    if code == OTHER_CODE:
+        data.update(exclusive_invite_email=None, channel="agent")
+    if code == LEGACY_CODE:
+        data.update(status="completed", warranty={"status": "registered_upstream", "submitted_at": SUBMITTED})
+        data["fulfillment"].update(warranty_elapsed_minutes=12, warranty_submitted_at=SUBMITTED)
+    if code == DONE_CODE:
+        data.update(status="completed")
+        data["fulfillment"].update(completed_at=NOW, exclusive_activated_at=NOW)
     if code == SLOT_CODE:
         data.update(sku_key="ultra_shared_slot", sku_title="Ultra 席位（测试）", product_type="slot",
                     fulfillment_flow="google_ultra_slot", delivery_format="slot_invite")
@@ -209,48 +219,68 @@ def run(dist, screenshot_dir):
                     home.press("Enter")
                     page.wait_for_url(origin + "/r/" + CODE)
                     report["buyer_link_plus_same_code"] = True
-                    email = page.get_by_role("textbox", name=re.compile("管理员 Gmail"))
+                    email = page.get_by_role("textbox", name=re.compile("你用来建组的 Gmail"))
                     expect(email).to_be_visible()
                     report["buyer_history_holds_no_record"] = page.evaluate(
                         "() => Object.keys(history.state?.usr ?? {}).every(key => key === 'lookupId')"
                     )
+                    def fits_viewport(node):
+                        return node.evaluate("""el => {
+                          const box = el.getBoundingClientRect()
+                          return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth
+                            && document.documentElement.scrollWidth <= innerWidth
+                        }""")
+
+                    report["buyer_email_in_first_screen"] = fits_viewport(email)
+                    payment_link = page.get_by_role("link", name="查看付款设置")
+                    for wrong in (SHOP_ADDRESS, "fixture@qq.com"):
+                        email.fill(wrong)
+                        expect(page.locator(".family-error")).to_be_visible()
+                        expect(payment_link).to_have_count(0)
+                    report["buyer_wrong_email_cannot_start_payment"] = True
                     email.fill("plan2-buyer@example.invalid")
-                    onboarding_text = page.locator("body").inner_text()
+                    expect(payment_link).to_have_count(0)
+                    page.get_by_role("checkbox", name=re.compile("个人 Google 账号")).check()
+                    expect(payment_link).to_be_visible()
                     report["buyer_no_false_workspace_claim"] = (
-                        "只有已开通 Google Workspace" not in onboarding_text
-                    )
-                    payment_step = page.locator(".exclusive-step-card").first
-                    report["buyer_sees_irreversible_payment_warning"] = bool(
-                        re.search(r"不可撤销|不可恢复|无法恢复|永久", payment_step.inner_text())
+                        "只有已开通 Google Workspace" not in page.locator("body").inner_text()
                     )
                     email.fill(OLD_ADDRESS)
-
-                    def acknowledge_preconditions():
-                        for node in page.locator(".exclusive-step-card input[type=checkbox]").all():
-                            if node.is_visible():
-                                node.check()
-                        page.get_by_role("checkbox", name=re.compile("知晓生效与售后规则")).check()
-
-                    acknowledge_preconditions()
-                    invite = page.get_by_test_id("exclusive-invite-confirm").or_(
-                        page.get_by_role("checkbox", name=re.compile("已向店铺会员邮箱发送家庭组邀请"))
+                    payment_step = page.locator(".exclusive-step-card").first
+                    report["buyer_sees_irreversible_payment_warning"] = (
+                        "关闭付款资料不可撤销" in payment_step.inner_text()
                     )
-                    expect(invite).to_be_checked()
+                    payment = page.get_by_role("checkbox", name=re.compile("付款资料已关闭或未开通"))
+                    group = page.get_by_role("checkbox", name=re.compile("建好家庭组"))
+                    invite = page.get_by_test_id("exclusive-invite-confirm")
+                    terms = page.get_by_role("checkbox", name=re.compile("知晓生效与售后规则"))
+                    submit = page.get_by_role("button", name="核对邮箱并提交")
+                    expect(invite).to_have_count(0)
+                    payment.check()
+                    group.check()
+                    invite.check()
+                    terms.check()
+                    expect(submit).to_be_enabled()
                     email.fill(NEW_ADDRESS)
-                    try:
-                        expect(invite).not_to_be_checked(timeout=1300)
-                        report["buyer_changed_email_rechecks_invitation"] = True
-                    except AssertionError:
-                        report["buyer_changed_email_rechecks_invitation"] = False
-                    submit = page.get_by_role("button", name=re.compile("提交管理员 Gmail"))
-                    if report["buyer_changed_email_rechecks_invitation"]:
+                    expect(payment).not_to_be_checked()
+                    expect(invite).to_have_count(0)
+                    payment.check()
+                    for check in (group, invite, terms):
+                        expect(check).not_to_be_checked()
                         expect(submit).to_be_disabled()
-                    acknowledge_preconditions()
+                        check.check()
+                    report["buyer_changed_email_rechecks_invitation"] = True
                     expect(submit).to_be_enabled()
                     submit.click()
-                    dialog = page.get_by_role("dialog", name=re.compile("确认已关付款资料"))
+                    dialog = page.get_by_role("dialog", name="核对两个邮箱")
                     expect(dialog).to_be_visible()
                     expect(dialog.get_by_text(NEW_ADDRESS, exact=True)).to_be_visible()
+                    expect(dialog.get_by_text(SHOP_ADDRESS, exact=True)).to_be_visible()
+                    report["buyer_confirmation_fits_mobile"] = fits_viewport(
+                        dialog.get_by_role("button", name=re.compile("提交排队"))
+                    )
+                    if screenshot_dir:
+                        page.screenshot(path=screenshot_dir / "buyer-confirm.png", animations="disabled")
                     with page.expect_request_finished(lambda req: req.url.endswith("/redeem")):
                         with page.expect_request(lambda req: req.url.endswith("/redeem")):
                             dialog.get_by_role("button", name=re.compile("提交排队"), exact=False).click()
@@ -285,6 +315,7 @@ def run(dist, screenshot_dir):
                     page.goto(origin + "/r/" + WAIT_CODE)
                     refresh = page.get_by_role("button", name="手动查一下进度")
                     expect(refresh).to_be_visible()
+                    report["buyer_progress_in_first_screen"] = fits_viewport(refresh)
                     state["fail_wait_refresh"] = True
                     refresh.click()
                     error = page.get_by_test_id("exclusive-progress-refresh-error")
@@ -314,11 +345,48 @@ def run(dist, screenshot_dir):
                     if report["buyer_cooldown_supersedes_old_poll"]:
                         expect(recheck.get_by_role("button")).to_be_enabled()
                     page.goto(origin + "/r/" + SLOT_CODE)
-                    expect(page.get_by_role("heading", name="填开通会员的邮箱")).to_be_visible()
+                    expect(page.get_by_role("heading", name=re.compile("店铺邀请你"))).to_be_visible()
+                    slot_email = page.get_by_role("textbox", name=re.compile("收邀请的 Gmail"))
+                    slot_email.fill(OLD_ADDRESS)
+                    expect(payment_link).to_have_count(0)
+                    page.get_by_role("checkbox", name=re.compile("目前不在家庭组")).check()
                     slot_text = page.locator("body").inner_text()
                     report["buyer_slot_warns_about_payment_information"] = (
                         "关闭付款资料不可撤销" in slot_text
                         and "不会删除绑定的银行卡" not in slot_text
+                    )
+                    payment.check()
+                    page.get_by_role("checkbox", name=re.compile("同意以上规则")).check()
+                    expect(page.get_by_role("button", name=re.compile("等待店铺发邀请"))).to_be_enabled()
+                    slot_email.fill(NEW_ADDRESS)
+                    expect(payment).to_have_count(0)
+                    expect(page.get_by_role("checkbox", name=re.compile("目前不在家庭组"))).not_to_be_checked()
+                    report["buyer_slot_confirmations_bound_to_email"] = True
+
+                    page.goto(origin + "/r/" + LEGACY_CODE)
+                    page.get_by_test_id("exclusive-dismiss-wait-btn").click()
+                    expect(page.get_by_test_id("exclusive-restore-wait-bar")).to_be_visible()
+                    expect(page.get_by_test_id("exclusive-activated-card")).to_have_count(0)
+                    expect(page.get_by_text("等待会员邮箱进组", exact=True)).to_be_visible()
+                    with page.expect_request_finished(lambda req: req.url.endswith("/" + LEGACY_CODE)):
+                        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    report["buyer_collapse_keeps_polling"] = True
+                    page.goto(origin + "/r/" + DONE_CODE)
+                    expect(page.get_by_test_id("exclusive-activated-card")).to_be_visible()
+                    expect(page.get_by_test_id("exclusive-waiting-action-card")).to_have_count(0)
+                    report["buyer_activation_card_only_on_completion"] = True
+
+                    page.set_viewport_size({"width": 320, "height": 740})
+                    page.goto(origin + "/r/" + OTHER_CODE)
+                    retry = page.get_by_role("button", name="重新检查")
+                    expect(retry).to_be_visible()
+                    visible_setup = page.locator(
+                        'a[href*="google.com"], a[href*="yourfamily"], form'
+                    ).evaluate_all(
+                        "(nodes) => nodes.filter((node) => { const r = node.getBoundingClientRect(); return getComputedStyle(node).display !== 'none' && r.width > 0 && r.height > 0; }).length"
+                    )
+                    report["buyer_missing_shop_stops_before_google"] = (
+                        fits_viewport(retry) and visible_setup == 0
                     )
                     mobile.close()
 
@@ -332,6 +400,14 @@ def run(dist, screenshot_dir):
                     admin.goto(origin + "/admin/orders")
                     row = admin.get_by_role("checkbox", name=f"勾选订单 {CODE}").first
                     expect(row).to_be_visible()
+                    family = admin.get_by_role("group", name="家庭组规格").get_by_role("button")
+                    expect(family).to_have_count(4)
+                    row.check()
+                    with admin.expect_request_finished(lambda req: "/admin/codes?" in req.url and "sku_key=" in req.url):
+                        family.first.click()
+                    expect(row).not_to_be_checked()
+                    expect(family.first).to_have_attribute("aria-pressed", "true")
+                    report["merchant_family_filter_resets_selection"] = True
                     row.check()
                     destructive = admin.get_by_role("button", name="批量重试")
                     expect(destructive).to_be_enabled()

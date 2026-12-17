@@ -1,0 +1,210 @@
+.pickup-home {
+  --home-ink: #2d2240;
+  --home-muted: #625574;
+  --home-accent: #743aba;
+  position: relative;
+  isolation: isolate;
+  color-scheme: light;
+  color: var(--home-ink);
+  background: #f4eef9;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  padding: max(76px, env(safe-area-inset-top)) max(5vw, (100vw - 1200px) / 2)
+    max(76px, env(safe-area-inset-bottom));
+}
+
+.pickup-home__motion {
+  position: absolute;
+  z-index: 1;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(20px, env(safe-area-inset-right));
+}
+
+.pickup-home__card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 474px);
+  min-width: 0;
+  padding: clamp(26px, 3vw, 40px);
+  border: 1px solid #fff;
+  border-radius: 24px;
+  background: rgb(255 253 255 / 92%);
+  box-shadow: 0 18px 56px -20px rgb(64 38 98 / 28%);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+.pickup-home__brand,
+.pickup-home__recent-head,
+.pickup-home__card button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pickup-home__brand {
+  color: var(--home-accent);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.pickup-home h1 {
+  margin: 12px 0 28px;
+  color: var(--home-ink);
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.pickup-home label,
+.pickup-home h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--home-ink);
+}
+
+.pickup-home__card button {
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  color: var(--home-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.pickup-home button:focus-visible {
+  outline: 2px solid var(--home-accent);
+  outline-offset: 3px;
+}
+
+.pickup-home button:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.pickup-home__field {
+  position: relative;
+  margin-top: 8px;
+}
+
+.pickup-home textarea {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  resize: vertical;
+  min-height: 80px;
+  border-radius: 12px;
+  border: 1px solid #b9adc9;
+  color: var(--home-ink);
+  background: #fff;
+  font: inherit;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  caret-color: var(--home-accent);
+}
+
+.pickup-home textarea:not(:placeholder-shown) {
+  padding-right: 46px;
+}
+
+.pickup-home textarea::placeholder {
+  color: #776a84;
+  opacity: 1;
+}
+
+.pickup-home textarea:focus {
+  outline: none;
+  border-color: var(--home-accent);
+  box-shadow: 0 0 0 3px rgb(116 58 186 / 14%);
+}
+
+.pickup-home textarea[aria-invalid] {
+  border-color: #b43154;
+}
+
+.pickup-home [role="alert"] {
+  margin-top: 8px;
+  font-size: 14px;
+  color: #a32246;
+}
+
+.pickup-home__reset {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  border-radius: 10px;
+}
+
+.pickup-home .pickup-home__submit {
+  margin-top: 16px;
+  width: 100%;
+  min-height: 50px;
+  background: var(--home-accent);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+
+.pickup-home__recent {
+  margin-top: 24px;
+  border-top: 1px solid #e5dfec;
+  padding-top: 6px;
+}
+
+.pickup-home__recent-head {
+  justify-content: space-between;
+}
+
+.pickup-home__codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pickup-home__codes button {
+  padding: 0 10px;
+  border-radius: 10px;
+  background: #f1edf8;
+  color: #49345f;
+  font-family: var(--font-mono);
+}
+
+@media (hover: hover) {
+  .pickup-home__card button:enabled:hover {
+    color: var(--home-accent);
+  }
+
+  .pickup-home .pickup-home__submit:enabled:hover {
+    color: white;
+    background: #622e9e;
+  }
+}
+
+@media (max-width: 767px) {
+  .pickup-home {
+    justify-content: center;
+    align-items: flex-end;
+    padding: max(72px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+      max(6dvh, env(safe-area-inset-bottom), 16px) max(14px, env(safe-area-inset-left));
+  }
+
+  .pickup-home__card {
+    padding: clamp(18px, 6vw, 28px);
+    border-radius: 20px;
+  }
+
+  .pickup-home h1 {
+    margin: 8px 0 20px;
+    font-size: clamp(21px, 6.6vw, 28px);
+  }
+
+  .pickup-home__recent {
+    margin-top: 18px;
+  }
+}

@@ -1,1 +1,0 @@
-import{j as e}from"./vendor-react-GtA9Q6rX.js";function t({label:a,tone:s,pulse:d=!1,shimmer:n=!1}){return e.jsxs("span",{className:`badge badge-${s}${n?" badge-shimmer":""}`,children:[e.jsx("span",{className:d?"badge-dot badge-dot-pulse":"badge-dot","aria-hidden":"true"}),e.jsx("span",{children:a})]})}export{t as T};
