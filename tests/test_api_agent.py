@@ -290,6 +290,33 @@ def test_verified_answer_uses_ui_metric_names(client):
     assert '有效订单 1 笔' in answer
 
 
+@pytest.mark.parametrize("bases, label", [
+    (["net"], "已扣退款净额"),
+    (["gross", "net"], "混合口径"),
+    (["unknown"], "口径待确认"),
+    (["gross", "unknown"], "口径待确认"),
+])
+def test_snapshot_basis_uses_all_selected_items_even_before_settlement(client, bases, label):
+    from test_accounting import HEADER, import_file
+
+    _, factory = client
+    with factory() as db:
+        for i, basis in enumerate(bases):
+            import_file(db, "orders", HEADER + f"i{i},o{i},A,1,2026-10-01,completed,10,success,2\n", basis)
+        for with_cost in (False, True):
+            if with_cost:
+                import_file(db, "costs", "sku,valid_from,unit_cost,supplier\nA,2026-01-01,3,test\n")
+            report = agent.calculate(db, 1, "2026-10-01", "2026-10-31")
+            evidence, _ = agent.safe_data(report)
+            summary = evidence["get_profit_summary"]
+            assert summary["订单实付快照元"] == f"{len(bases) * 10}.00"
+            assert label in summary["快照口径说明"]
+            for question in ("营业额", "销售收入", "买家实付"):
+                answer = agent.verified_answer(report, question, {})
+                assert "退款前实付" not in answer and label in answer
+                assert summary["订单实付快照元"] in answer
+
+
 def test_specific_order_is_resolved_locally_without_sending_id_to_model(client,monkeypatch):
     c,factory=client;headers=auth(c)
     with factory() as db:

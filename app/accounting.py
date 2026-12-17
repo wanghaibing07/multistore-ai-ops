@@ -8,6 +8,8 @@ from .models import Adjustment, CardMatch, Cashflow, CostVersion, ImportBatch, I
 from .refund_review import fingerprint, eligible as review_eligible
 from .payment_basis_review import fingerprint as basis_fingerprint
 
+PURCHASE_COST_REVIEW = "采购净额或分摊数量已变化，请核对原成本和返款后重新设置逐单成本"
+
 CHANNEL_LABELS = {
     "qianniu": "千牛淘宝",
     "16688": "16688",
@@ -82,33 +84,37 @@ def calculate(
     missing_stmt = select(func.count(OrderItem.id)).where(OrderItem.store_id==store_id,OrderItem.paid_at.is_(None))
     if channel_filter: missing_stmt = missing_stmt.where(OrderItem.channel==channel_filter)
     missing_paid_time=db.scalar(missing_stmt) or 0
-    refunds=list(db.scalars(select(Refund).where(Refund.store_id==store_id)))
-    refund_cashflows=list(db.scalars(select(Cashflow).where(Cashflow.store_id==store_id,Cashflow.kind=='refund')))
-    all_cashflows=list(db.scalars(select(Cashflow).where(Cashflow.store_id==store_id)))
-    basis_reviews=list(db.scalars(select(PaymentBasisReview).where(PaymentBasisReview.store_id==store_id).order_by(PaymentBasisReview.id)))
-    adjustments=list(db.scalars(select(Adjustment).where(Adjustment.store_id==store_id)))
-    card_matches=list(db.scalars(select(CardMatch).where(CardMatch.store_id==store_id,CardMatch.status=="confirmed")))
-    reviews=list(db.scalars(select(RefundReview).where(RefundReview.store_id==store_id).order_by(RefundReview.id)))
+    # Scope by the selected sales, never by the dates of later refunds or reviews.
+    selected_items = query.with_only_columns(OrderItem.item_external_id)
+
+    def related(model, *filters):
+        if not orders:
+            return ()
+        return db.scalars(select(model).where(
+            model.store_id == store_id, model.item_external_id.in_(selected_items), *filters
+        ).order_by(model.id))
+
     cost_ids={o.cost_version_id for o in orders if o.cost_version_id is not None}
     import_batch_ids={o.batch_id for o in orders}
     import_rows=list(db.scalars(select(ImportRow).where(ImportRow.batch_id.in_(import_batch_ids)))) if import_batch_ids else []
     source_rows_by_item={row.data.get("item_external_id"): (row.raw_data or {}) for row in import_rows if row.data.get("item_external_id")}
     cost_batches={c.id:c.batch_id for c in db.scalars(select(CostVersion).where(CostVersion.store_id==store_id,CostVersion.id.in_(cost_ids)))} if cost_ids else {}
-    by_ref=defaultdict(list);by_cashflow=defaultdict(list);by_all_cashflow=defaultdict(list);by_adj=defaultdict(list);by_card_match=defaultdict(list);latest_review={};latest_basis={}
-    for r in refunds: by_ref[r.item_external_id].append(r)
-    for flow in refund_cashflows: by_cashflow[(flow.order_external_id,flow.item_external_id)].append(flow)
-    for flow in all_cashflows: by_all_cashflow[(flow.order_external_id,flow.item_external_id)].append(flow)
-    for entry in basis_reviews: latest_basis[entry.item_external_id]=entry
-    for a in adjustments: by_adj[a.item_external_id].append(a)
-    for match in card_matches: by_card_match[match.item_external_id].append(match)
-    for review in reviews: latest_review[review.item_external_id]=review
+    by_ref=defaultdict(list);by_cashflow=defaultdict(list);by_adj=defaultdict(list);by_card_match=defaultdict(list);latest_review={};latest_basis={}
+    for r in related(Refund): by_ref[r.item_external_id].append(r)
+    for flow in related(Cashflow): by_cashflow[(flow.order_external_id,flow.item_external_id)].append(flow)
+    for entry in related(PaymentBasisReview): latest_basis[entry.item_external_id]=entry
+    for a in related(Adjustment): by_adj[a.item_external_id].append(a)
+    for match in related(CardMatch, CardMatch.status=="confirmed"): by_card_match[match.item_external_id].append(match)
+    for review in related(RefundReview): latest_review[review.item_external_id]=review
     items=[];batch_ids=set();known_profit=0;unknown_count=0;pending_count=0;known_cost=0;known_fee=0;confirmed_sales=0;refund_total=0
     source_payment=sum(o.payment_fen or 0 for o in orders)
     source_refunds=sum(o.refund_snapshot_fen or 0 for o in orders if o.refund_status=="success")
     source_refund_missing=sum(o.refund_snapshot_fen is None for o in orders if o.refund_status=="success")
     channel_acc: dict[str, dict] = {}
     for o in orders:
-        reasons=[];ref_rows=by_ref[o.item_external_id]; cashflow_rows=by_cashflow[(o.order_external_id,o.item_external_id)]; adj=by_adj[o.item_external_id]
+        reasons=[];ref_rows=by_ref[o.item_external_id]; adj=by_adj[o.item_external_id]
+        all_flows = by_cashflow[(o.order_external_id, o.item_external_id)]
+        cashflow_rows = [flow for flow in all_flows if flow.kind == "refund"]
         fulfillment=effective_fulfillment_status(o, source_rows_by_item.get(o.item_external_id))
         last_invalid=max((a for a in adj if a.kind=="cost_invalidate"),key=lambda a:a.id,default=None)
         cost_override=max((a for a in adj if a.kind=="cost_set" and (not last_invalid or a.id>last_invalid.id)),key=lambda a:a.id,default=None)
@@ -128,7 +134,7 @@ def calculate(
             and (not successful or event_sum==snapshot)
         )
         refund_verified=bool(active_review or refund_auto_verified)
-        basis_hash=basis_fingerprint(o,ref_rows,by_all_cashflow[(o.order_external_id,o.item_external_id)],active_review)
+        basis_hash=basis_fingerprint(o,ref_rows,all_flows,active_review)
         basis_review=latest_basis.get(o.item_external_id)
         active_basis=basis_review if basis_review and basis_review.source_fingerprint==basis_hash else None
         effective_basis=active_basis.basis if active_basis else ("unknown" if basis_review else o.payment_basis)
@@ -142,7 +148,8 @@ def calculate(
         if effective_basis=="unknown": reasons.append("未确认金额是否已扣退款")
         if o.status=="unknown": reasons.append("订单状态未识别")
         if o.status in ("completed", "closed") and fulfillment=="unknown": reasons.append("未确认是否已发货")
-        if cost_needs_review: reasons.append("订单信息已变化，请核对原成本和调整后重新设置逐单成本")
+        if cost_needs_review:
+            reasons.append(PURCHASE_COST_REVIEW if last_invalid.note == PURCHASE_COST_REVIEW else "订单信息已变化，请核对原成本和调整后重新设置逐单成本")
         if o.refund_status=="success" and (snapshot is None or snapshot==0): reasons.append("缺少已成功退款金额")
         if not active_review:
             if successful and (snapshot is None or snapshot!=event_sum): reasons.append("退款流水与订单快照不一致")
@@ -240,7 +247,7 @@ def calculate(
             "cashflow_refund_records":[{"refund_id":x.refund_external_id,"amount_fen":x.amount_fen,"settled_at":x.settled_at,"batch_id":x.batch_id} for x in cashflow_rows],
             "adjustment_ids":[a.id for a in adj],"refund_batch_ids":sorted({r.batch_id for r in ref_rows})})
         items[-1]["card_match_ids"]=[match.id for match in by_card_match[o.item_external_id]]
-    batches=list(db.scalars(select(ImportBatch).where(ImportBatch.store_id==store_id,ImportBatch.status=="committed").order_by(ImportBatch.committed_at.desc())))
+    as_of=db.scalar(select(func.max(ImportBatch.committed_at)).where(ImportBatch.store_id==store_id,ImportBatch.status=="committed"))
     channel_order = {"qianniu": 0, "16688": 1}
     channel_breakdown = [
         {
@@ -261,7 +268,7 @@ def calculate(
         }
         for bucket in sorted(channel_acc.values(), key=lambda b: (channel_order.get(b["channel"], 99), b["channel"]))
     ]
-    return {"cashflow_review_version":2,"start":start,"end":end,"as_of":batches[0].committed_at if batches else None,"as_of_note":"最近一次导入时间，不代表平台实时数据",
+    return {"cashflow_review_version":2,"start":start,"end":end,"as_of":as_of,"as_of_note":"最近一次导入时间，不代表平台实时数据",
         "channel":channel_filter or "all","channel_breakdown":channel_breakdown,
         "counts":{"paid_orders":len({(getattr(o,"channel",None) or "qianniu", o.order_external_id) for o in orders}),"paid_items":len(orders),"settled":sum(x["profit_fen"] is not None for x in items),"needs_review":unknown_count,"pending":pending_count,
                   "cost_known":sum(x["cost_fen"] is not None for x in items),"missing_paid_time_all_dates":missing_paid_time},

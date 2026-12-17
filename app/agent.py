@@ -90,11 +90,23 @@ def refund_ranking_data(items: list[dict], sku_aliases: dict[str,str]) -> dict:
         return {"value":value,"winners":names[:20],"winner_count":len(names)}
     return {"count":top("count"),"amount":top("amount"),"missing":sum(v["missing"] for v in grouped.values())}
 
+def _snapshot_label(items: list[dict]) -> str:
+    # The export total includes unsettled orders and uses each item's effective basis.
+    bases = {item.get("basis") for item in items}
+    if bases == {"gross"}:
+        return "退款前实付快照"
+    if bases == {"net"}:
+        return "已扣退款净额快照"
+    if bases == {"gross", "net"}:
+        return "混合口径实付快照"
+    return "实付快照口径待确认" if bases else "暂无实付快照"
+
+
 def safe_data(report: dict):
     aliases={sku:f"商品{idx+1}" for idx,sku in enumerate(dict.fromkeys(x["sku"] for x in report["items"]))}
     k=report["known"];c=report["counts"]
     common={"开始日期":report["start"],"结束日期":report["end"],"最近导入":report["as_of"],"口径":"按支付日期，完成订单的已核算部分，费用仅包括已录入项目",
-            "主订单数":c["paid_orders"],"子订单数":c["paid_items"],"已核算子订单数":c["settled"],"待核对数":c["needs_review"],"暂估数":c["pending"],"订单实付快照元":yuan(report["source_snapshot"]["payment_fen"]),"快照口径说明":"订单导出金额，仅供核对，不等同净收入",
+            "主订单数":c["paid_orders"],"子订单数":c["paid_items"],"已核算子订单数":c["settled"],"待核对数":c["needs_review"],"暂估数":c["pending"],"订单实付快照元":yuan(report["source_snapshot"]["payment_fen"]),"快照口径说明":f"{_snapshot_label(report['items'])}，仅供核对，不等同净收入",
             "净销售额元":yuan(k["net_sales_fen"]) if c["settled"] else None,"成本元":yuan(k["cost_fen"]) if c["settled"] else None,"费用元":yuan(k["fees_fen"]) if c["settled"] else None,"贡献利润元":yuan(k["profit_fen"]) if c["settled"] else None,"已核算订单退款元":yuan(k["refund_fen"]) if c["settled"] else None}
     grouped={}
     for item in report["items"]:
@@ -130,6 +142,7 @@ def safe_data(report: dict):
 def verified_answer(report: dict, question: str, aliases: dict[str,str]) -> str:
     """Render business facts from the calculation; never display unverified model claims."""
     c=report["counts"];k=report["known"];parts=[]
+    snapshot = f"{yuan(report['source_snapshot']['payment_fen'])} 元（{_snapshot_label(report['items'])}）"
     refund=any(x in question for x in ("退款","退货","退单"))
     profit=any(x in question for x in ("利润","赚","收入","营业额","成本","费用","销售","亏","经营","有效订单"))
     detail=any(x in question for x in ("订单明细","哪一单","哪些订单","需要核对的订单"))
@@ -140,7 +153,7 @@ def verified_answer(report: dict, question: str, aliases: dict[str,str]) -> str:
             valid_requested="有效订单" in question
             metrics=[]
             if any(x in question for x in ("利润","赚","亏")): metrics.append(f"纯利润 {yuan(k['profit_fen'])} 元")
-            if revenue_requested: metrics.append(f"营业额 {yuan(report['source_snapshot']['payment_fen'])} 元（退款前实付快照）")
+            if revenue_requested: metrics.append(f"营业额 {snapshot}")
             if "成本" in question: metrics.append(f"商品成本 {yuan(k['cost_fen'])} 元")
             if "费用" in question: metrics.append(f"已录入费用 {yuan(k['fees_fen'])} 元")
             if valid_requested: metrics.append(f"有效订单 {c['settled']} 笔")
@@ -150,10 +163,10 @@ def verified_answer(report: dict, question: str, aliases: dict[str,str]) -> str:
                 parts.append(f"已核算 {c['settled']} 笔子订单，贡献利润为 {yuan(k['profit_fen'])} 元。")
         else:
             parts.append("当前范围没有可核算的订单，贡献利润暂无法确定。")
-            if any(x in question for x in ("收入","销售")):
-                parts.append(f"订单导出实付快照合计 {yuan(report['source_snapshot']['payment_fen'])} 元，仅供核对，不等同净收入。")
             if "营业额" in question:
-                parts.append(f"营业额 {yuan(report['source_snapshot']['payment_fen'])} 元（退款前实付快照）。")
+                parts.append(f"营业额 {snapshot}。")
+            elif any(x in question for x in ("收入","销售")):
+                parts.append(f"订单导出实付快照合计 {snapshot}，仅供核对，不等同净收入。")
             if "有效订单" in question: parts.append("有效订单 0 笔。")
     if refund:
         success=[x for x in report["items"] if x["refund_status"]=="success"]
@@ -191,7 +204,7 @@ def verified_answer(report: dict, question: str, aliases: dict[str,str]) -> str:
     payment=any(x in question for x in ("实付","支付金额","买家支付"))
     if payment:
         if not report["items"]:parts.append("所选范围内没有已付款子订单，无法读取实付快照。")
-        else:parts.append(f"所选子订单的实付快照合计为 {yuan(report['source_snapshot']['payment_fen'])} 元，退款口径仍以导入确认信息为准。")
+        else:parts.append(f"所选子订单的实付快照合计为 {snapshot}。")
     if detail or (count and not refund) or (not profit and not refund and "订单" in question):
         parts.append(f"按付款日期共有 {c['paid_orders']} 笔主订单，涉及 {c['paid_items']} 笔子订单，其中 {c['settled']} 笔子订单已核算。")
     if c["needs_review"]:parts.append(f"有 {c['needs_review']} 笔子订单需要核对，具体原因可在订单明细查看。")

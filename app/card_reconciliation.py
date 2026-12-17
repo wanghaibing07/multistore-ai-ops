@@ -20,7 +20,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .accounting import CHANNEL_LABELS, normalize_channel_filter
+from .accounting import CHANNEL_LABELS, PURCHASE_COST_REVIEW, normalize_channel_filter
 from .importer import ImportProblem, money, read_table, timestamp
 from .models import Adjustment, CardMatch, CardPurchase, CostVersion, ImportBatch, OrderItem, StoreSetting
 
@@ -1492,6 +1492,58 @@ def _merge_purchase_row(existing: CardPurchase, incoming: dict) -> tuple[dict, b
     return merged, changed
 
 
+def _uses_purchase_cost(cost: Adjustment, matches: list[CardMatch], previous: dict[int, tuple[int, int]]) -> bool:
+    if not any(m.purchase_id in previous for m in matches):
+        return False
+    if all(m.metadata_json.get("cost_source") == "purchase" for m in matches):
+        return True
+    # Older confirmations did not distinguish an entered amount from a computed
+    # one. Only accept those whose recorded shares explain the original cost.
+    total = 0
+    for match in matches:
+        if match.metadata_json.get("cost_source") is not None:
+            return False
+        share = match.evidence.get("allocated_cost_fen") if isinstance(match.evidence, dict) else None
+        if type(share) is not int:
+            return False
+        if match.purchase_id in previous:
+            net, quantity = previous[match.purchase_id]
+            if share != round(net * max(1, match.allocated_quantity or 1) / max(1, quantity)):
+                return False
+        total += share
+    return total == cost.amount_fen
+
+
+def _invalidate_purchase_costs(db: Session, store_id: int, previous: dict[int, tuple[int, int]]) -> None:
+    confirmed = select(CardMatch).where(CardMatch.store_id == store_id, CardMatch.status == "confirmed")
+    affected = confirmed.with_only_columns(CardMatch.item_external_id).where(CardMatch.purchase_id.in_(previous))
+    costs = select(Adjustment).where(
+        Adjustment.store_id == store_id,
+        Adjustment.item_external_id.in_(affected),
+        Adjustment.kind.in_(("cost_set", "cost_invalidate")),
+    ).order_by(Adjustment.id)
+    latest = {row.item_external_id: row for row in db.scalars(costs)}
+    if not latest:
+        return
+
+    # One purchase may supply many items. Conversely every part of a bundle
+    # belongs to the same cost_set and must be released together.
+    linked: dict[str, list[CardMatch]] = defaultdict(list)
+    for match in db.scalars(confirmed.where(CardMatch.item_external_id.in_(affected))):
+        cost = latest.get(match.item_external_id)
+        meta = match.metadata_json if isinstance(match.metadata_json, dict) else {}
+        if cost and cost.kind == "cost_set" and meta.get("adjustment_id") == cost.id:
+            linked[match.item_external_id].append(match)
+    for item_id, matches in linked.items():
+        cost = latest[item_id]
+        if not _uses_purchase_cost(cost, matches, previous):
+            continue
+        db.add(Adjustment(store_id=store_id, item_external_id=item_id, kind="cost_invalidate",
+                          amount_fen=cost.amount_fen, note=PURCHASE_COST_REVIEW))
+        for match in matches:
+            match.status = "superseded"
+
+
 def import_purchases(db: Session, store_id: int, name: str, data: bytes, *, source_hint: str = "") -> dict:
     usd_rate, vnd_rate = get_store_fx_rates(db, store_id)
     rows = parse_purchases(name, data, source_hint=source_hint, usd_cny_rate=usd_rate, vnd_cny_rate=vnd_rate)
@@ -1511,6 +1563,7 @@ def import_purchases(db: Session, store_id: int, name: str, data: bytes, *, sour
     db.add(batch)
     db.flush()
     inserted = updated = skipped = 0
+    previous_costs: dict[int, tuple[int, int]] = {}
     for row in rows:
         existing = db.scalar(select(CardPurchase).where(
             CardPurchase.store_id == store_id,
@@ -1540,8 +1593,11 @@ def import_purchases(db: Session, store_id: int, name: str, data: bytes, *, sour
         if existing:
             merged_row, changed = _merge_purchase_row(existing, row)
             if changed:
+                previous_costs.setdefault(existing.id, (existing.amount_fen - existing.refund_fen, existing.quantity))
                 for key, value in merged_row.items():
                     setattr(existing, key, value)
+                if previous_costs[existing.id] == (existing.amount_fen - existing.refund_fen, existing.quantity):
+                    del previous_costs[existing.id]
                 existing.batch_id = batch.id
                 updated += 1
             else:
@@ -1560,6 +1616,8 @@ def import_purchases(db: Session, store_id: int, name: str, data: bytes, *, sour
             "skipped": skipped,
             "row_count": len(rows),
         }
+    if previous_costs:
+        _invalidate_purchase_costs(db, store_id, previous_costs)
     db.commit()
     return {"duplicate": False, "batch_id": batch.id, "inserted": inserted, "updated": updated, "skipped": skipped, "row_count": len(rows)}
 
@@ -2132,15 +2190,7 @@ def suggestions(
     orders = list(db.scalars(stmt.order_by(OrderItem.paid_at.desc())))
     purchases = list(db.scalars(select(CardPurchase).where(CardPurchase.store_id == store_id).order_by(CardPurchase.paid_at.desc())))
     adjustments = list(db.scalars(select(Adjustment).where(Adjustment.store_id == store_id).order_by(Adjustment.id.asc())))
-    latest_cost: dict[str, str] = {}
-    latest_cost_adj: dict[str, Adjustment] = {}
-    for row in adjustments:
-        if row.kind in ("cost_set", "cost_invalidate"):
-            latest_cost[row.item_external_id] = row.kind
-            if row.kind == "cost_set":
-                latest_cost_adj[row.item_external_id] = row
-            else:
-                latest_cost_adj.pop(row.item_external_id, None)
+    latest_cost = {a.item_external_id: a for a in adjustments if a.kind in ("cost_set", "cost_invalidate")}
 
     confirmed_matches = _active_confirmed_matches(db, store_id, adjustments)
     matched_confirmed = {row.item_external_id for row in confirmed_matches}
@@ -2169,8 +2219,8 @@ def suggestions(
             if net_buy > 0 and pur_obj.quantity > 0:
                 sku_unit_costs[ord_obj.sku].append(round(net_buy / pur_obj.quantity))
 
-    for item_id, adj in latest_cost_adj.items():
-        if item_id in matched_confirmed:
+    for item_id, adj in latest_cost.items():
+        if adj.kind != "cost_set" or item_id in matched_confirmed:
             continue
         cited_ids = _extract_cited_purchase_ids(adj.note or "", purchase_by_ext)
         valid_cited = [purchase_by_ext[cid] for cid in cited_ids if cid in purchase_by_ext]
@@ -2240,10 +2290,11 @@ def suggestions(
         sale_feat = extract_features(order.sku, order.product_title, amount_fen=unit_pay_fen, is_sale=True)
         if sale_feat.is_non_product:
             continue
-        cost_invalidated = latest_cost.get(order.item_external_id) == "cost_invalidate"
+        cost = latest_cost.get(order.item_external_id)
+        cost_invalidated = cost is not None and cost.kind == "cost_invalidate"
         has_cost = (
             (order.cost_fen is not None and not cost_invalidated)
-            or latest_cost.get(order.item_external_id) == "cost_set"
+            or (cost is not None and cost.kind == "cost_set")
             or order.item_external_id in matched_confirmed
         )
         is_refunded_or_closed = (order.status == "closed" or order.refund_status == "success")
@@ -3026,6 +3077,9 @@ def suggestions(
             and _is_equivalent_batch_candidate(primary, c)
         )
         sg = primary["signed_gap_minutes"]
+        cost = latest_cost.get(item_id)
+        if cost and cost.kind == "cost_invalidate" and cost.note == PURCHASE_COST_REVIEW:
+            primary["warnings"].append(PURCHASE_COST_REVIEW)
         is_auto = bool(primary.get("is_exact_link") and not primary["warnings"]) or (
             primary["confidence_level"] == "high"
             and not primary["warnings"]
@@ -3293,6 +3347,15 @@ def suggestions(
     }
 
 
+def _expand_unallocated_purchase(purchase: CardPurchase, requested_qty: int | None, used_qty: int) -> None:
+    quantity = int(requested_qty or 0)
+    if quantity <= purchase.quantity or quantity > 100:
+        return
+    if used_qty:
+        raise ImportProblem(f"卡网采购单 {purchase.purchase_external_id} 已分配，无法直接增加数量，请重新导入采购单并复核成本")
+    purchase.quantity = quantity
+
+
 def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
     req_key = str(body.request_id)
     existing = db.scalar(select(CardMatch).where(CardMatch.store_id == store_id, CardMatch.request_key == req_key))
@@ -3350,9 +3413,8 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
             p_obj = db.scalar(select(CardPurchase).where(CardPurchase.store_id == store_id, CardPurchase.id == pid))
             if not p_obj:
                 raise ImportProblem("订单或卡网采购单不存在")
-            if req_pq and int(req_pq) > p_obj.quantity and int(req_pq) <= 100:
-                p_obj.quantity = int(req_pq)
             used_q = used_by_pid.get(p_obj.id, 0)
+            _expand_unallocated_purchase(p_obj, req_pq, used_q)
             if used_q + alloc_q > p_obj.quantity:
                 rem = max(0, p_obj.quantity - used_q)
                 raise ImportProblem(f"卡网采购单 {p_obj.purchase_external_id} 剩余可分配数量为 {rem} 件，无法再分配 {alloc_q} 件")
@@ -3377,6 +3439,8 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
         )
         db.add(adjustment)
         db.flush()
+        metadata = {"adjustment_id": adjustment.id, "reviewer_id": reviewer_id,
+                    "cost_source": "manual" if body.cost.strip() else "purchase"}
         created_matches: list[CardMatch] = []
         for idx, (p_obj, alloc_q, part_fen) in enumerate(resolved_parts):
             sub_key = req_key if idx == 0 else str(uuid5(NAMESPACE_URL, f"{req_key}:{idx}:{p_obj.id}"))
@@ -3400,7 +3464,7 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
                 m_row.allocated_quantity = alloc_q
                 m_row.status = "confirmed"
                 m_row.evidence = ev_dict
-                m_row.metadata_json = {"adjustment_id": adjustment.id, "reviewer_id": reviewer_id}
+                m_row.metadata_json = metadata
                 m_row.request_key = sub_key
             else:
                 m_row = CardMatch(
@@ -3411,7 +3475,7 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
                     allocated_quantity=alloc_q,
                     status="confirmed",
                     evidence=ev_dict,
-                    metadata_json={"adjustment_id": adjustment.id, "reviewer_id": reviewer_id},
+                    metadata_json=metadata,
                     request_key=sub_key,
                 )
                 db.add(m_row)
@@ -3440,11 +3504,7 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
     if duplicate:
         return {"id": duplicate.id, "duplicate": True, "adjustment_id": duplicate.metadata_json.get("adjustment_id")}
     used_qty = sum(max(1, m.allocated_quantity or 1) for m in existing_for_purchase)
-    requested_purchase_qty = getattr(body, "purchase_quantity", None)
-    if requested_purchase_qty and int(requested_purchase_qty) > purchase.quantity:
-        expanded_qty = int(requested_purchase_qty)
-        if expanded_qty <= 100:
-            purchase.quantity = expanded_qty
+    _expand_unallocated_purchase(purchase, getattr(body, "purchase_quantity", None), used_qty)
     alloc_qty = max(1, order.quantity)
     if purchase.quantity == 1:
         if used_qty >= 1:
@@ -3476,6 +3536,8 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
     )
     db.add(adjustment)
     db.flush()
+    metadata = {"adjustment_id": adjustment.id, "reviewer_id": reviewer_id,
+                "cost_source": "manual" if body.cost.strip() else "purchase"}
     superseded_same_pair = db.scalar(select(CardMatch).where(
         CardMatch.store_id == store_id,
         CardMatch.item_external_id == body.item_id,
@@ -3495,7 +3557,7 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
         superseded_same_pair.allocated_quantity = alloc_qty
         superseded_same_pair.status = "confirmed"
         superseded_same_pair.evidence = ev_payload
-        superseded_same_pair.metadata_json = {"adjustment_id": adjustment.id, "reviewer_id": reviewer_id}
+        superseded_same_pair.metadata_json = metadata
         superseded_same_pair.request_key = req_key
         match = superseded_same_pair
     else:
@@ -3507,7 +3569,7 @@ def confirm_match(db: Session, store_id: int, body, reviewer_id: int) -> dict:
             allocated_quantity=alloc_qty,
             status="confirmed",
             evidence=ev_payload,
-            metadata_json={"adjustment_id": adjustment.id, "reviewer_id": reviewer_id},
+            metadata_json=metadata,
             request_key=req_key,
         )
         db.add(match)

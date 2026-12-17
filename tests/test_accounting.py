@@ -5,7 +5,7 @@ import sqlite3
 from pathlib import Path
 import pytest
 from openpyxl import Workbook
-from sqlalchemy import func,select
+from sqlalchemy import event,func,select
 from sqlalchemy.orm import Session
 from app.db import Base, make_engine
 from app.models import Adjustment, Cashflow, CostVersion, ImportBatch, ImportRow, OrderItem, Refund, RefundReview, Store, User
@@ -341,6 +341,42 @@ def test_cashflow_is_separate_from_profit_and_reimport_is_idempotent(db):
     assert october['items'][0]['matched_order'] and calculate(db,1,'2026-10-01','2026-10-31')['counts']['settled']==0
     duplicate=importer.preview(db,1,'cashflows','same.csv',csv_bytes(data),None)
     assert duplicate['duplicate'] and db.scalar(select(func.count(Cashflow.id)))==2
+
+
+def test_report_loads_only_selected_items_and_reads_cross_period_cashflows_once(db):
+    import_file(db, "orders", HEADER +
+                "i1,o1,A,1,2026-10-01,completed,10,success,2\n"
+                "i2,o2,B,1,2026-09-01,completed,10,success,2\n")
+    _, refunds = import_file(db, "refunds", "refund_id,item_id,order_id,refund_status,refund_amount,completed_at\n"
+                              "r1,i1,o1,success,2,2026-11-01\nr2,i2,o2,success,2,2026-10-01\n")
+    _, flows = import_file(db, "cashflows", "bill_type,business_flow,order_id,item_id,refund_id,settled_at,bill_income,bill_refund\n"
+                            "goods_income,f1,o1,i1,,2026-10-02,10,0\n"
+                            "goods_income,f2,o1,i1,r1,2026-11-02,0,2\n"
+                            "goods_income,f3,o2,i2,r2,2026-10-02,0,2\n")
+    for item in ("i1", "i2"):
+        db.add(Adjustment(store_id=1, item_external_id=item, kind="cost_set", amount_fen=300))
+    db.commit()
+    db.expunge_all()
+    reads, loaded = [], []
+
+    @event.listens_for(db, "do_orm_execute")
+    def count_queries(state):
+        if state.is_select:
+            reads.append(state.statement.column_descriptions[0]["entity"])
+
+    @event.listens_for(db, "loaded_as_persistent")
+    def record_loaded(session, row):
+        if isinstance(row, (Cashflow, Refund, Adjustment)):
+            loaded.append((type(row), row.item_external_id))
+
+    result = calculate(db, 1, "2026-10-01", "2026-10-31")
+    assert result["known"]["profit_fen"] == 500
+    assert result["items"][0]["cashflow_refund_records"][0]["batch_id"] == flows["batch_id"]
+    assert result["items"][0]["refund_batch_ids"] == [refunds["batch_id"]]
+    assert reads.count(Cashflow) == 1
+    assert loaded.count((Cashflow, "i1")) == 2
+    assert all(item == "i1" for _, item in loaded)
+
 
 def test_cashflow_overlaps_are_deduplicated_and_bad_rows_rejected(db):
     header='bill_type,business_flow,order_id,item_id,refund_id,settled_at,bill_income,bill_refund\n'
