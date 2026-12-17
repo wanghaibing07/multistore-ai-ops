@@ -66,7 +66,7 @@ function getIssueStock(available: number | null, listed: boolean) {
   if (available === 0) return { label: "缺货", tone: "danger" } as const;
   if (available === null) {
     return listed
-      ? ({ label: "充足", tone: "success" } as const)
+      ? ({ label: "数量未返回", tone: "neutral" } as const)
       : ({ label: "未查到", tone: "neutral" } as const);
   }
   return { label: `${available} 件`, tone: available <= 5 ? "warning" : "success" } as const;
@@ -208,20 +208,15 @@ function getSkuIssueHint(skuKey: SkuKey): string {
   return getAdminSkuMeta(skuKey).adminIssueHint;
 }
 
-function getLocalInStockCount(sku: AdminSkuStatus | undefined): number {
-  if (!sku) return 0;
-  const inStockSum =
-    (sku.in_stock_codes_16688 ?? 0) +
-    (sku.in_stock_codes_taobao ?? 0) +
-    (sku.in_stock_codes_ldxp ?? 0) +
-    (sku.in_stock_codes_agent ?? 0);
-  if (inStockSum > 0) return inStockSum;
-  return (
-    (sku.unused_codes_16688 ?? 0) +
-    (sku.unused_codes_taobao ?? 0) +
-    (sku.unused_codes_ldxp ?? 0) +
-    (sku.unused_codes_agent ?? 0)
-  );
+function sumChannelCounts(counts: Array<number | undefined>): number | null {
+  if (!counts.every((count): count is number => typeof count === "number" && Number.isInteger(count) && count >= 0)) {
+    return null;
+  }
+  return counts.reduce((sum, count) => sum + count, 0);
+}
+
+function formatCodeCount(count: number | null): string {
+  return count === null ? "待核实" : `${count} 码`;
 }
 
 function buildTempOrderNo(channel: Channel): string {
@@ -282,7 +277,19 @@ function SkuIntelStrip({
   const strategyHasFallback =
     !skuStatus?.exclusive_tier_strategy ||
     !skuStatus.exclusive_tier_strategy.endsWith("_only");
-  const localInStock = getLocalInStockCount(skuStatus);
+  // 已发出的未核销兑换码不能再算作可发给另一位买家的库存。
+  const localInStock = sumChannelCounts([
+    skuStatus?.in_stock_codes_16688,
+    skuStatus?.in_stock_codes_taobao,
+    skuStatus?.in_stock_codes_ldxp,
+    skuStatus?.in_stock_codes_agent,
+  ]);
+  const dispatchedUnused = sumChannelCounts([
+    skuStatus?.dispatched_unused_codes_16688,
+    skuStatus?.dispatched_unused_codes_taobao,
+    skuStatus?.dispatched_unused_codes_ldxp,
+    skuStatus?.dispatched_unused_codes_agent,
+  ]);
   const warnings: string[] = [];
 
   if (HIGH_TICKET_CONTROL_SKUS.has(skuKey)) {
@@ -346,8 +353,12 @@ function SkuIntelStrip({
           </strong>
         </span>
         <span className="issue-intel-pill">
-          <span>当前在库余量</span>
-          <strong>{localInStock} 码</strong>
+          <span>本地在库未发</span>
+          <strong>{formatCodeCount(localInStock)}</strong>
+        </span>
+        <span className="issue-intel-pill">
+          <span>已发出待提货</span>
+          <strong>{formatCodeCount(dispatchedUnused)}</strong>
         </span>
       </div>
       {orderedTiers.length > 0 && (

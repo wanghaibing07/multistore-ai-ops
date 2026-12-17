@@ -111,9 +111,9 @@ const GOOGLE_ULTRA_TEA_TIPS = [
 ];
 
 const EXCLUSIVE_ADMIN_TEA_TIPS = [
-  "管理员邮箱已接入极速直连优先通道，正在自动安排会员邮箱进组，不用重复操作",
-  "优先通道通常较快完成（高峰期最晚 24 小时内），关掉页面也会持续自动推进",
-  "进组生效后本页会自动变绿，去家庭组页面就能看到成员已加入",
+  "管理员邮箱已提交，正在安排店铺会员邮箱进组，无需重复提交",
+  "关闭页面不影响排队，保存提货链接，方便回来查进度",
+  "进组生效后会显示完成，也能在 Google 家庭组页面确认",
 ];
 
 const GOOGLE_ULTRA_POKE_LINES = [
@@ -1014,18 +1014,18 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     productType: "account",
     fulfillmentFlow: "exclusive_admin",
     deliveryFormat: "store_email",
-    buyerProcessingStatusLabel: "正在接入优先通道",
-    buyerWaitingStatusLabel: "极速通道进组中",
+    buyerProcessingStatusLabel: "正在提交进组申请",
+    buyerWaitingStatusLabel: "正在排队安排进组",
     buyerCompletedStatusLabel: "已完成",
     stepperSteps: ["关资料建组", "邀店铺邮箱", "填邮箱排队", "进组生效"],
-    chibiUnusedBubble: "按 4 步关付款资料、建组并邀请店铺邮箱，填常用 Gmail 即可接入极速直连通道！",
-    chibiWaitingBubble: "已接入极速直连优先通道，关掉页面也会自动完成进组哦",
+    chibiUnusedBubble: "按页面步骤核对付款资料、建组并发邀请，最后提交你发邀请的管理员 Gmail。",
+    chibiWaitingBubble: "申请已提交，关掉页面也不影响排队。",
     chibiCompletedBubble: "独享家庭组已进组生效，还能再拉 4 位家人一起用！",
-    courierNodes: ["核对兑换码", "接入优先通道", "自动进组生效"],
-    courierValidatingCaption: "正在核对兑换码，马上为你接入极速直连通道…",
-    courierPurchasingCaption: "正在为管理员 Gmail 分配极速直连优先通道，请稍等片刻",
-    courierWaitingCaption: "已接入极速直连优先通道 · 正在自动安排进组（高峰期最晚 24 小时内）",
-    courierWaitingPill: "优先通道处理中",
+    courierNodes: ["核对兑换码", "提交进组申请", "进组生效"],
+    courierValidatingCaption: "正在核对兑换码，请稍候",
+    courierPurchasingCaption: "正在提交管理员 Gmail，请稍候",
+    courierWaitingCaption: "管理员邮箱已提交，正在安排进组",
+    courierWaitingPill: "排队进组中",
     waitingTips: EXCLUSIVE_ADMIN_TEA_TIPS,
     pokeLines: GOOGLE_ULTRA_POKE_LINES,
     bloomTitle: "独享家庭组已生效！",

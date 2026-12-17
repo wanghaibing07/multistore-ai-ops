@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { getPublicCode } from "../api/publicClient";
 import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
@@ -9,7 +9,7 @@ import { SELF_BRAND_NAME, SELF_BRAND_SHORT } from "../utils/brand";
 import { triggerButterflyBurst } from "../utils/butterflyEvents";
 import { isImeComposing } from "../utils/ime";
 import { clearRecentCodes, readRecentCodes } from "../utils/recentCodes";
-import { extractRedeemCode } from "../utils/validation";
+import { parseRedeemInput, type RedeemInputResult } from "../utils/validation";
 import { prefersReducedMotion, runRedeemViewTransition } from "../utils/viewTransition";
 
 const SUPPORTED_BRAND_GROUPS = [
@@ -22,6 +22,12 @@ const SUPPORTED_BRAND_GROUPS = [
     items: ["Canva", "Adobe", "CapCut", "ElevenLabs", "Gmail"],
   },
 ] as const;
+
+function redeemInputError(result: Exclude<RedeemInputResult, { kind: "single" }>): string {
+  return result.kind === "multiple"
+    ? "粘贴内容里有多个兑换码，请只保留要查的那一个。"
+    : "没识别到兑换码。请粘贴整条提货链接，或只填兑换码。";
+}
 
 export function HomePage() {
   const [rawInput, setRawInput] = useState("");
@@ -63,6 +69,34 @@ export function HomePage() {
     }, 480);
   };
 
+  const applyPastedText = (text: string, autoSubmit = false) => {
+    const result = parseRedeemInput(text);
+    // A single-line input can swallow line breaks. Interpret the original
+    // clipboard first, and preserve separators if the buyer needs to edit it.
+    setRawInput(result.kind === "single" ? result.code : text.trim().replace(/[\r\n]+/g, " "));
+    setError(result.kind === "single" ? null : redeemInputError(result));
+    pulseTypingWiggle();
+    setPasteDone(true);
+    if (pasteTimerRef.current !== null) {
+      window.clearTimeout(pasteTimerRef.current);
+    }
+    pasteTimerRef.current = window.setTimeout(() => {
+      setPasteDone(false);
+    }, 1800);
+    if (autoSubmit && result.kind === "single") {
+      void submitLookup(result.code);
+    } else {
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleInputPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const text = event.clipboardData.getData("text/plain");
+    if (!text.trim()) return;
+    event.preventDefault();
+    applyPastedText(text);
+  };
+
   const handleQuickPaste = async (autoSubmit = false) => {
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
       inputRef.current?.focus();
@@ -77,25 +111,7 @@ export function HomePage() {
         pushToast("剪贴板里还没有内容哦", "info");
         return;
       }
-      setRawInput(trimmed);
-      if (error) setError(null);
-      pulseTypingWiggle();
-      setPasteDone(true);
-      if (pasteTimerRef.current !== null) {
-        window.clearTimeout(pasteTimerRef.current);
-      }
-      pasteTimerRef.current = window.setTimeout(() => {
-        setPasteDone(false);
-      }, 1800);
-      if (autoSubmit) {
-        const extracted = extractRedeemCode(trimmed);
-        if (extracted && extracted.length >= 4) {
-          void submitLookup(trimmed);
-          return;
-        }
-        setError("剪贴板内容未识别到有效兑换码，请检查后手动点击查询");
-      }
-      inputRef.current?.focus();
+      applyPastedText(trimmed, autoSubmit);
     } catch {
       inputRef.current?.focus();
       pushToast("浏览器未授权读取剪贴板，请直接在输入框粘贴", "info");
@@ -104,12 +120,13 @@ export function HomePage() {
 
   const submitLookup = async (overrideInput?: string) => {
     if (submitting) return;
-    const extracted = extractRedeemCode(overrideInput ?? rawInput);
-    if (!extracted || extracted.length < 4) {
-      setError("请输入有效的兑换码，或者直接粘贴客服发给你的提货链接");
+    const result = parseRedeemInput(overrideInput ?? rawInput);
+    if (result.kind !== "single") {
+      setError(redeemInputError(result));
       inputRef.current?.focus();
       return;
     }
+    const extracted = result.code;
     setError(null);
     const targetUrl = `/r/${encodeURIComponent(extracted)}`;
 
@@ -245,6 +262,7 @@ export function HomePage() {
                       onFocus={() => setInputFocused(true)}
                       onBlur={() => setInputFocused(false)}
                       onKeyDown={handleKeyDown}
+                      onPaste={handleInputPaste}
                       onChange={(event) => {
                         setRawInput(event.target.value);
                         if (error) setError(null);
