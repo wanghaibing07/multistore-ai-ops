@@ -91,6 +91,15 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminWaitingStatusLabel: "排队进组中",
     adminCompletedStatusLabel: "已完成",
   },
+  ultra_admin_mother: {
+    adminDeliveryModeTitle: "成品母号 · 管理员主号 · 24h 配号 · 无月保",
+    adminIssueHint:
+      "Google AI Ultra 20X 独享成品母号（管理员主号，24 小时内人工现配，交付后 30 分钟内仅核验 Ultra 20X 订阅状态），提交后系统自动轮询上游并回显管理员邮箱、密码与 2FA 密钥。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "24h 人工配号中",
+    adminCompletedStatusLabel: "已出号完成",
+  },
   gpt_plus_apple: {
     adminDeliveryModeTitle: "成品号秒发（VIP PRO精选版）",
     adminIssueHint:

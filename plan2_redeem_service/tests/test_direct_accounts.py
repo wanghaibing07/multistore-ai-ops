@@ -416,7 +416,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 31
+        assert len(by_key) == 32
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
@@ -529,11 +529,11 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
 def test_all_31_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 31
+    assert len(SKUS) == 32
     assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 31
+    assert len(set(prefixes)) == 32
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -918,7 +918,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 31
+        assert len(by_key) == 32
 
         assert by_key["gpt_plus_ggpay"]["max_cost_usd"] == 6.50
         assert by_key["gpt_plus_ggpay"]["goods_no"] == "G81569337"

@@ -93,7 +93,10 @@ EXCLUSIVE_ADMIN_STRATEGY_ORDERS: dict[str, tuple[str, ...]] = {
 _INTERNAL_PAYLOAD_KEYS = ("selected_tier", "selected_product_id", "routing_reason")
 # The no-warranty mother account is not interchangeable with a guaranteed family subscription.
 ULTRA_ADMIN_CATALOG_ID = "6b250ca5a4cec1f5ebde4ba6"
+ULTRA_ADMIN_MOTHER_SKU_KEY = "ultra_admin_mother"
 _DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08", ULTRA_ADMIN_CATALOG_ID})
+# Account SKUs whose upstream delivery carries a 2FA secret in the third credential slot.
+_TWO_FACTOR_ACCOUNT_SKUS = frozenset({ULTRA_ADMIN_MOTHER_SKU_KEY})
 
 
 def _ldxp_ultra_listing(products: list[dict[str, Any]], failed: bool) -> dict[str, Any]:
@@ -291,6 +294,19 @@ SKUS = {
         "eta_text": "按步骤关闭付款资料并邀请店铺会员邮箱后，提交常用管理员 Gmail 排队进组；一般 3-7 小时内完成交付，最晚 24 小时",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "ultra_exclusive",
+    },
+    ULTRA_ADMIN_MOTHER_SKU_KEY: {
+        "title": "Google AI Ultra 20X 独享成品母号（管理员主号·无月保）",
+        "code_prefix": "U20M",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": ULTRA_ADMIN_CATALOG_ID,
+        "reference_price_usd": 34.19,
+        "max_cost_usd": 40.0,
+        "eta_text": "上游人工现配交付，一般 24 小时内发出账号密码与 2FA 密钥；交付后 30 分钟内核验 Ultra 20X 订阅状态",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "direct_account",
     },
     "gpt_plus_apple": {
         "title": "ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保）",
@@ -3110,7 +3126,11 @@ class Service:
     def _upstream_preflight_with_item(
         self, sku: dict[str, Any], override: bool = False
     ) -> tuple[bool, str, float, Optional[dict[str, Any]]]:
-        if sku["product_id"] == ULTRA_ADMIN_CATALOG_ID:
+        # The mother account is sold as its own SKU; other SKUs must never bind to it.
+        if (
+            sku["product_id"] == ULTRA_ADMIN_CATALOG_ID
+            and str(sku.get("sku_key") or "") != ULTRA_ADMIN_MOTHER_SKU_KEY
+        ):
             return False, "UPSTREAM_ERROR", 0, None
         catalog = self.canboso.list_products()
         item = next((p for p in catalog.get("products", []) if p.get("productId") == sku["product_id"]), None)
@@ -5225,7 +5245,7 @@ class Service:
                 "raw_lines": [email] if email else [],
                 "delivered_at": now_iso(),
             }
-        is_gpt = sku_key.startswith("gpt_") and delivery_format == "email_pass"
+        is_gpt = (sku_key.startswith("gpt_") or sku_key in _TWO_FACTOR_ACCOUNT_SKUS) and delivery_format == "email_pass"
         other_label = "2FA 密钥" if is_gpt else "附加信息"
         accounts = raw.get("accounts") or []
         if not isinstance(accounts, list):
@@ -6124,8 +6144,11 @@ class Service:
         checked_at = now_iso()
         products = list((catalog or {}).get("products") or []) if isinstance(catalog, dict) else []
         ldxp_listing = _ldxp_ultra_listing(products, error is not None)
-        # Keep the read-only listing out of both the automatic and manual replacement lists.
-        products = [p for p in products if isinstance(p, dict) and str(p.get("productId") or "").strip() != ULTRA_ADMIN_CATALOG_ID]
+        # The mother account is sold by its own SKU, so it must resolve as a normal catalog
+        # entry. It stays out of the candidate lists so no other SKU is offered as a replacement.
+        rankable_products = [
+            p for p in products if isinstance(p, dict) and str(p.get("productId") or "").strip() != ULTRA_ADMIN_CATALOG_ID
+        ]
         products_by_id = {
             str(prod.get("productId") or "").strip(): prod
             for prod in products
@@ -6169,7 +6192,7 @@ class Service:
                             t_price, t_avail, t_name = None, None, None
                             t_err = f"[{tier_name}] product_id {t_pid} 不在 Canboso 实时目录中"
                             t_cands = self._rank_catalog_candidates(
-                                sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, products
+                                sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, rankable_products
                             )
                         elif self._is_disallowed_exclusive_item(t_prod):
                             t_price_raw = (t_prod.get("price") or {}).get("amount")
@@ -6179,7 +6202,7 @@ class Service:
                             t_health, t_status = "missing_id", "missing"
                             t_err = f"[{tier_name}] 命中禁用的 2 个月独享商品 ({t_pid})"
                             t_cands = self._rank_catalog_candidates(
-                                sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, products
+                                sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, rankable_products
                             )
                         else:
                             t_price_raw = (t_prod.get("price") or {}).get("amount")
@@ -6192,7 +6215,7 @@ class Service:
                                 t_health, t_status = "out_of_stock", "out_of_stock"
                                 t_err = f"[{tier_name}] 上游商品当前缺货"
                                 t_cands = self._rank_catalog_candidates(
-                                    sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, products
+                                    sku_key, {**s, "product_id": t_pid, "max_cost_usd": t_cap}, rankable_products
                                 )
                             elif t_price is None or t_price <= 0 or self._is_price_limit_exceeded(t_price, t_cap):
                                 t_health, t_status = "over_cap", "price_exceeded"
@@ -6275,7 +6298,7 @@ class Service:
                     live_available = None
                     live_name = None
                     item_error = f"product_id {pid} 不在 Canboso 实时目录中"
-                    candidates = self._rank_catalog_candidates(sku_key, s, products)
+                    candidates = self._rank_catalog_candidates(sku_key, s, rankable_products)
                     missing_id_count += 1
                     broken_sku_keys.append(sku_key)
                 else:
@@ -6290,7 +6313,7 @@ class Service:
                         status_alias = "out_of_stock"
                         out_of_stock_count += 1
                         broken_sku_keys.append(sku_key)
-                        candidates = self._rank_catalog_candidates(sku_key, s, products)
+                        candidates = self._rank_catalog_candidates(sku_key, s, rankable_products)
                     elif live_price is None or live_price <= 0 or self._is_price_limit_exceeded(live_price, max_cost):
                         health = "over_cap"
                         status_alias = "price_exceeded"
@@ -6408,7 +6431,7 @@ class Service:
         if not clean_key or not self.ledger.get_sku(clean_key):
             return {}, "UNKNOWN_SKU"
         clean_pid = str(product_id or "").strip()
-        if clean_pid == ULTRA_ADMIN_CATALOG_ID:
+        if clean_pid == ULTRA_ADMIN_CATALOG_ID and clean_key != ULTRA_ADMIN_MOTHER_SKU_KEY:
             return {}, "CATALOG_ONLY_PRODUCT"
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", clean_pid):
             return {}, "INVALID_PRODUCT_ID"

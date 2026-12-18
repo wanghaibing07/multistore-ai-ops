@@ -71,6 +71,13 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "max_qty_per_order": 2,
         "min_upstream_reserve": 1,
     },
+    "ultra_admin_mother": {
+        "default_price_fen": 39999,
+        "suggested_retail_fen": 49999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 1,
+    },
     "gpt_plus_ggpay": {
         "default_price_fen": 4890,
         "suggested_retail_fen": 5690,

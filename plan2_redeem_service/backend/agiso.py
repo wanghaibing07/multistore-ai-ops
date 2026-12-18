@@ -442,6 +442,7 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "ultra_shared_slot_random": "google_ultra_slot_random",
     "ultra_exclusive_slot": "google_ultra_antigravity_slot",
     "ultra_exclusive_admin": "ultra_exclusive",
+    "ultra_admin_mother": "direct_account",
     "gpt_plus_apple": "gpt_plus_direct",
     "gpt_plus_ggpay": "gpt_plus_direct",
     "gpt_pro_100": "gpt_pro_direct",

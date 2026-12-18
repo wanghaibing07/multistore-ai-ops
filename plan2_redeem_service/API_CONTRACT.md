@@ -22,6 +22,7 @@
 | `ultra_shared_slot_random` | `U20R` | Google Ultra x20 共享车位（随机积分） | `slot` | `google_ultra_slot` | `slot_invite` | `6b20106bc3fc8a99a255b9e7` | — | `$17.02` | `$20.00` | `true` |
 | `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `slot` | `google_ultra_slot` | `slot_invite` | `6b1103e116018071fe89a263` | — | `$49.38` | `$55.00` | `false` |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6b1698e604feb2c14e743f59` | `G80111131` | `$68.60` | `$74.00` | `false` |
+| `ultra_admin_mother` | `U20M` | Google AI Ultra 20X 独享成品母号（管理员主号·无月保） | `account` | `direct_account` | `email_pass` | `6b250ca5a4cec1f5ebde4ba6` | — | `$34.19` | `$40.00` | `false` |
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.75` | `$7.00` | `false` |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | `false` |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | `false` |

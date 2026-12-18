@@ -239,7 +239,7 @@ def test_switch_stuck_dot_orders_to_canboso_single_and_batch(components) -> None
     assert app.state.ledger.get_code(code3)["status"] == "revoked"
 
 
-def test_ldxp_mother_account_is_only_visible_as_catalog_metadata(components) -> None:
+def test_mother_account_is_sellable_but_never_bound_to_other_skus(components) -> None:
     app, _, canboso, _, _ = components
     c = TestClient(app)
     path = "/api/v1/admin/upstream/catalog-health?refresh=true"
@@ -256,7 +256,12 @@ def test_ldxp_mother_account_is_only_visible_as_catalog_metadata(components) -> 
         "available": 374, "status": "listed",
     }
     assert data["total_skus"] == len(SKUS)
-    assert all(prod["product_id"] != pid for prod in data["catalog_items"])
+    # The mother account is now its own sellable SKU and resolves from the live catalog.
+    mother_item = next(row for row in data["items"] if row["sku_key"] == "ultra_admin_mother")
+    assert mother_item["health"] == "healthy"
+    assert mother_item["live_price_usd"] == 34.19
+    assert mother_item["live_available"] == 374
+    # No other SKU may be offered the mother account as a replacement candidate.
     assert all(prod["product_id"] != pid for row in data["items"] for prod in row["candidates"])
     response = c.post("/api/v1/admin/upstream/rebind-sku", headers=ADMIN,
                       json={"sku_key": "ultra_exclusive_admin", "product_id": pid})
@@ -271,6 +276,10 @@ def test_ldxp_mother_account_is_only_visible_as_catalog_metadata(components) -> 
         assert c.get(settings_path, headers=ADMIN).json()[field] == before[field]
     svc = app.state.service
     assert not svc.upstream_preflight({"product_id": pid}, override=True)[0]
+    # The dedicated mother-account SKU is allowed to preflight against that catalog item.
+    mother_sku = svc.ledger.get_sku("ultra_admin_mother")
+    assert mother_sku is not None
+    assert svc.upstream_preflight(mother_sku, override=True)[0]
     assert not svc._exclusive_admin_preflight(
         SKUS["ultra_exclusive_admin"], override=True, tier_override="standard",
         explicit_tier_override=True, overrides={"exclusive_admin_standard_product_id": pid},
@@ -316,7 +325,7 @@ def test_upstream_catalog_health_candidates_catalog_items_and_locked_rebind(comp
     health_resp = c.get("/api/v1/admin/upstream/catalog-health?refresh=true", headers=ADMIN)
     assert health_resp.status_code == 200, health_resp.text
     hdata = health_resp.json()
-    assert hdata["total_skus"] == 31
+    assert hdata["total_skus"] == 32
     assert hdata["missing_id_count"] >= 1
     assert hdata["out_of_stock_count"] >= 1
     assert hdata["broken_count"] == hdata["total_skus"] - hdata["healthy_count"]

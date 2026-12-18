@@ -3,6 +3,7 @@ export type SkuKey =
   | "ultra_shared_slot_random"
   | "ultra_exclusive_slot"
   | "ultra_exclusive_admin"
+  | "ultra_admin_mother"
   | "gpt_plus_apple"
   | "gpt_plus_ggpay"
   | "gpt_pro_100"

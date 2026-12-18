@@ -234,6 +234,75 @@ function makeGmailDirectConfig(opts: {
   };
 }
 
+function makeUltraMotherDirectConfig(): DirectAccountUiConfig {
+  return {
+    unusedTitle: "确认提货获取 Ultra 20X 成品母号",
+    unusedSubtitle:
+      "直接交付已开通 Google AI Ultra 20X 的管理员成品号，无需自备邮箱，也不用等别人发家庭组邀请。交付含管理员邮箱、密码与 2FA 密钥。",
+    noticeItems: [
+      {
+        lead: "独享母号 · 你自己管理：",
+        text: "登录母号即可查看订阅、管理家庭成员、发送邀请。独享指母号由你单独登录，不含空余席位或新增成员承诺，家庭组按当前人数交付。",
+      },
+      {
+        lead: "交付内容与验证方式：",
+        text: "上游人工现配，一般 24 小时内交付，交付格式为 管理员邮箱 | 登录密码 | 2FA 密钥。收到后请立即登录并打开 Google One 查看 Ultra 20X 套餐名称与到期时间。",
+      },
+      {
+        lead: "30 分钟验收 · 时长与额度边界：",
+        text: "交付后 30 分钟内仅核验 Ultra 20X 订阅状态；剩余订阅天数、Antigravity 额度、Veo 与 Flow 积分均以账号实时显示为准，不保证从收货日起满 30 天。",
+      },
+      {
+        lead: "首登与账号安全：",
+        text: "若提示双重验证，请选「Google 身份验证器应用」，直接使用本页内置的实时 6 位动态码或扫码导入验证器；核验通过后请尽快更改密码、2FA 与账号恢复信息。",
+      },
+    ],
+    checkboxText:
+      "我已了解交付内容、30 分钟仅核验订阅状态以及时长与额度不保的边界，确认提交配号",
+    submitLabel: "确认提货 · 申请配号",
+    submittingLabel: "正在提交配号申请，请稍候…",
+    submitCompletedToast: "提货成功，管理员邮箱、密码与 2FA 密钥已在页面显示！",
+    submitWaitingToast: "订单已受理，正在排队配号，完成后本页自动显示完整登录信息。",
+    waitingTitle: "正在等待母号出货",
+    waitingFallbackEta: "上游人工现配，一般 24 小时内交付账号密码与 2FA 密钥。",
+    waitingNote: "如果长时间未刷新，可以点下方按钮手动查一次最新状态。",
+    completedBannerTitle: "已出号，请立即登录核验 Ultra 20X 订阅",
+    credentialsHeading: "你的管理员账号信息",
+    copyAllToast: "已复制全部账号信息",
+    credentialHint:
+      "交付格式：管理员邮箱 | 登录密码 | 2FA 密钥。请在收到后 30 分钟内核对 Google One 的 Ultra 20X 套餐状态，并及时更新密码与 2FA。",
+    primaryCtas: [
+      {
+        label: "去 Google One 查看订阅",
+        url: "https://one.google.com",
+        variant: "primary",
+      },
+    ],
+    guideTitle: "接下来怎么登录与核验？",
+    guideSteps: [
+      {
+        lead: "先核对套餐状态：",
+        text: "登录后打开 ",
+        linkLabel: "one.google.com",
+        linkUrl: "https://one.google.com",
+        tail: "，确认套餐名称为 Ultra 20X 并记录到期时间；如与描述不符，请在收到后 30 分钟内联系店铺。",
+      },
+      {
+        lead: "双重验证怎么过：",
+        text: "若提示双重验证，请选「Google 身份验证器应用」，直接点击本页内置的「一键复制 6 位码」，或用手机身份验证器扫描本页二维码导入。",
+      },
+      {
+        lead: "核验通过后改安全项：",
+        text: "确认订阅正常后，请依次执行：更换密码 → 用「更改身份验证器应用」更换 2FA → 更换账号恢复信息 → 最后绑定手机，切勿先删旧 2FA 或关闭验证。",
+      },
+      {
+        lead: "独享使用提醒：",
+        text: "母号由你单独登录使用，家庭组按当前人数交付，如需新增成员取决于空位与 Google 的邀请规则。",
+      },
+    ],
+  };
+}
+
 type ChatGptDirectTier = "plus" | "pro_100" | "pro_200" | "pro_500";
 
 function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig {
@@ -1033,6 +1102,38 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     manualRefreshCompletedToast: "状态已更新完成！",
   },
 
+  ultra_admin_mother: {
+    skuKey: "ultra_admin_mother",
+    title: "Google AI Ultra 20X 独享成品母号（管理员主号·无月保）",
+    shortLabel: "Ultra 20X 成品母号",
+    category: "google_ultra",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "email_pass",
+    buyerProcessingStatusLabel: "正在提交配号",
+    buyerWaitingStatusLabel: "24h 人工配号中",
+    buyerCompletedStatusLabel: "已出号，直接登录",
+    stepperSteps: ["确认须知", "24h 人工配号", "登录核验"],
+    chibiUnusedBubble: "这款直接给你管理员成品母号，不用自备邮箱，也不用等别人发邀请哦",
+    chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账号密码与 2FA",
+    chibiCompletedBubble: "母号配好啦，先去 Google One 核对 Ultra 20X 套餐再登录使用！",
+    courierNodes: ["核对兑换码", "24h 人工配号", "提取账密"],
+    courierValidatingCaption: "正在核对兑换码，马上提交配号…",
+    courierPurchasingCaption: "正在提交配号订单，请稍候片刻…",
+    courierWaitingCaption: "已进入 24 小时人工配号队列，配好后本页自动显示完整账密",
+    courierWaitingPill: "24h 配号中",
+    waitingTips: [
+      "已进入 24 小时人工配号队列，配好后本页自动刷新展示账密与 2FA 密钥",
+      "收到后请在 30 分钟内核对 Google One 的 Ultra 20X 订阅状态",
+      "关掉页面也不会丢进度，随时回来都能看到",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "账号已就绪！",
+    bloomSub: "已配号完成，正在为你展开完整登录信息…",
+    manualRefreshCompletedToast: "成品母号已出货，完整登录信息已展示在页面中！",
+    directConfig: makeUltraMotherDirectConfig(),
+  },
+
   gpt_plus_apple: {
     skuKey: "gpt_plus_apple",
     title: "ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保）",
@@ -1758,6 +1859,7 @@ export const ALL_SKU_KEYS: SkuKey[] = [
   "ultra_shared_slot_random",
   "ultra_exclusive_slot",
   "ultra_exclusive_admin",
+  "ultra_admin_mother",
   "gpt_plus_apple",
   "gpt_plus_ggpay",
   "gpt_pro_100",

@@ -714,6 +714,7 @@ class DryRunCanboso:
             "6b20106bc3fc8a99a255b9e7": {"productId": "6b20106bc3fc8a99a255b9e7", "name": "Google AI Ultra shared slot random credit", "productType": "slot", "price": {"amount": 17.02, "currency": "USD"}, "availability": {"available": None}},
             "6b1103e116018071fe89a263": {"productId": "6b1103e116018071fe89a263", "name": "SLOT VEO3 Ultra x20 全额配额独用 – 1个月全保修", "productType": "slot", "price": {"amount": 49.38, "currency": "USD"}, "availability": {"available": None}},
             "6b1698e604feb2c14e743f59": {"productId": "6b1698e604feb2c14e743f59", "name": "ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 68.60, "currency": "USD"}, "availability": {"available": 340}, "purchaseRequirements": {}},
+            "6b250ca5a4cec1f5ebde4ba6": {"productId": "6b250ca5a4cec1f5ebde4ba6", "name": "ADMIN ULTRA FULL FAM VEO 3 x20 - 1 个月，无保修", "productType": "account", "price": {"amount": 34.19, "currency": "USD"}, "availability": {"available": 371}, "purchaseRequirements": {}},
             "6b1b706772c369a98dd224b9": {"productId": "6b1b706772c369a98dd224b9", "name": "VIP ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 80.04, "currency": "USD"}, "availability": {"available": 120}, "purchaseRequirements": {}},
             "6b1d4081160111bfb675e511": {"productId": "6b1d4081160111bfb675e511", "name": "VIP PRO ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 95.28, "currency": "USD"}, "availability": {"available": 45}, "purchaseRequirements": {}},
             "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus VIP PRO 30d", "productType": "account", "price": {"amount": 5.75, "currency": "USD"}, "availability": {"available": 10}},
@@ -771,6 +772,8 @@ class DryRunCanboso:
                 self.orders[order_code] = {"orderCode": order_code, "status": "paid", "deliveredAt": None}
                 self.idempotent[key] = response
                 return response
+            if product_id == "6b250ca5a4cec1f5ebde4ba6":
+                delivery = {"accounts": [{"user": "ultra-mother-demo@gmail.com", "password": "DryRunUltraMother!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
             if product_id in {
                 "6b1698e604feb2c14e743f59",
                 "6b1b706772c369a98dd224b9",
