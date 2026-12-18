@@ -786,6 +786,7 @@
 - `GET /api/v1/admin/upstream/catalog-health`（可选查询参数 `refresh=true` / `force_refresh=true`）
   - 实时核对当前注册 SKU 的 `product_id`、`max_cost_usd` 与 Canboso 目录，返回：`{ "ok", "checked_at", "total_skus", "healthy_count", "out_of_stock_count", "over_cap_count", "missing_id_count", "error", "items": [{ "sku_key", "title", "configured_product_id", "max_cost_usd", "health", "live_price_usd", "live_available", "live_name", "candidates" }] }`。
   - 对 `missing_id` / `out_of_stock` 的 SKU 基于确定性关键词、`productType` 与价格接近度推荐 Top 3 `candidates`。
+  - 管理员字段 `ldxp_ultra_listing` 单独展示链动小铺无月保母号的商品编号、上游 ID、美元单价和上游库存。状态区分有货、缺货、目录不可用、未找到、商品信息冲突与数据不全。未知值用 `null`。该商品不计入履约 SKU 和换绑候选，未读取或写入店铺库存。
 - `POST /api/v1/admin/upstream/rebind-sku`
   - 请求体：`{ "sku_key": "...", "product_id": "...", "max_cost_usd": 1.80 }`（`max_cost_usd` 可选）。
   - 校验后更新 SQLite `sku_settings` 并写入审计事件，返回 `{ "ok", "sku_key", "old_product_id", "new_product_id", "max_cost_usd" }`。

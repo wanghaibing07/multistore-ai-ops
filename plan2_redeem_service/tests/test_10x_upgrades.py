@@ -239,6 +239,63 @@ def test_switch_stuck_dot_orders_to_canboso_single_and_batch(components) -> None
     assert app.state.ledger.get_code(code3)["status"] == "revoked"
 
 
+def test_ldxp_mother_account_is_only_visible_as_catalog_metadata(components) -> None:
+    app, _, canboso, _, _ = components
+    c = TestClient(app)
+    path = "/api/v1/admin/upstream/catalog-health?refresh=true"
+    pid = "6b250ca5a4cec1f5ebde4ba6"
+    canboso.products[pid] = {
+        "productId": pid, "name": "ADMIN ULTRA FULL FAM VEO 3 x20", "productType": "account",
+        "price": {"currency": "USD", "amount": "34.19"}, "availability": {"available": 374},
+    }
+    canboso.products.pop(SKUS["ultra_exclusive_admin"]["product_id"], None)
+    assert c.get(path).status_code in (401, 403)
+    data = c.get(path, headers=ADMIN).json()
+    assert data["ldxp_ultra_listing"] == {
+        "product_id": pid, "item_code": "3tl6xa", "price_usd": 34.19,
+        "available": 374, "status": "listed",
+    }
+    assert data["total_skus"] == len(SKUS)
+    assert all(prod["product_id"] != pid for prod in data["catalog_items"])
+    assert all(prod["product_id"] != pid for row in data["items"] for prod in row["candidates"])
+    response = c.post("/api/v1/admin/upstream/rebind-sku", headers=ADMIN,
+                      json={"sku_key": "ultra_exclusive_admin", "product_id": pid})
+    assert response.status_code == 422
+    assert "CATALOG_ONLY_PRODUCT" in response.text
+    settings_path = "/api/v1/admin/settings/exclusive"
+    before = c.get(settings_path, headers=ADMIN).json()
+    for tier in ("standard", "vip", "vip_pro"):
+        field = f"exclusive_admin_{tier}_product_id"
+        resp = c.patch(settings_path, headers=ADMIN, json={field: pid})
+        assert resp.status_code == 422 and "CATALOG_ONLY_PRODUCT" in resp.text
+        assert c.get(settings_path, headers=ADMIN).json()[field] == before[field]
+    svc = app.state.service
+    assert not svc.upstream_preflight({"product_id": pid}, override=True)[0]
+    assert not svc._exclusive_admin_preflight(
+        SKUS["ultra_exclusive_admin"], override=True, tier_override="standard",
+        explicit_tier_override=True, overrides={"exclusive_admin_standard_product_id": pid},
+    )[0]
+    canboso.products[pid]["availability"]["available"] = 0
+    assert c.get(path, headers=ADMIN).json()["ldxp_ultra_listing"]["status"] == "out_of_stock"
+    del canboso.products[pid]
+    assert c.get(path, headers=ADMIN).json()["ldxp_ultra_listing"]["status"] == "missing"
+
+
+def test_ldxp_catalog_does_not_infer_price_stock_or_identity() -> None:
+    from backend.service import ULTRA_ADMIN_CATALOG_ID, _ldxp_ultra_listing
+
+    item = {"productId": ULTRA_ADMIN_CATALOG_ID, "productType": "account",
+            "price": {"amount": "NaN", "currency": "USD"}, "availability": {"available": True}}
+    result = _ldxp_ultra_listing([item], False)
+    assert result["status"] == "incomplete"
+    assert result["price_usd"] is None and result["available"] is None
+    item["price"] = {"amount": 35, "currency": "VND"}
+    assert _ldxp_ultra_listing([item], False)["price_usd"] is None
+    assert _ldxp_ultra_listing([item], True)["status"] == "unavailable"
+    assert _ldxp_ultra_listing([item, item], False)["status"] == "mismatch"
+    assert _ldxp_ultra_listing([{**item, "productType": "slot"}], False)["status"] == "mismatch"
+
+
 def test_upstream_catalog_health_candidates_catalog_items_and_locked_rebind(components) -> None:
     app, settings, canboso, _, _ = components
     c = TestClient(app)

@@ -902,7 +902,16 @@ export interface AdminUpstreamCatalogHealthItem {
   candidates?: AdminUpstreamCandidateItem[];
 }
 
+export interface LdxpUltraListing {
+  product_id: string;
+  item_code: string;
+  price_usd: number | null;
+  available: number | null;
+  status: "listed" | "out_of_stock" | "unavailable" | "missing" | "mismatch" | "incomplete";
+}
+
 export interface AdminUpstreamCatalogHealthResponse {
+  ldxp_ultra_listing?: LdxpUltraListing;
   ok?: boolean;
   checked_at?: string | null;
   total?: number;

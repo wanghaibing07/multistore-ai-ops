@@ -144,6 +144,7 @@ def status_for(code: str) -> int:
         "WARRANTY_SAME_AS_STORE_EMAIL": 400,
         "INVALID_QUICK_FILTER": 400,
         "INVALID_PRODUCT_ID": 422,
+        "CATALOG_ONLY_PRODUCT": 422,
         "INVALID_MAX_COST": 422,
         "CODE_REVOKED": 409,
         "CONCURRENT_IN_PROGRESS": 409,
@@ -1159,6 +1160,7 @@ def create_app(
             messages = {
                 "UNKNOWN_SKU": "找不到这个商品 SKU",
                 "INVALID_PRODUCT_ID": "上游商品 product_id 格式不合法（需 8-64 位字母数字或下划线/连字符）",
+                "CATALOG_ONLY_PRODUCT": "这是链动小铺无月保母号，仅供核对库存和价格，不能换绑现有商品",
                 "INVALID_MAX_COST": "价格上限 max_cost_usd 必须在 0 到 500 之间",
             }
             return error(err_code, messages.get(err_code, "重新绑定上游商品失败"), status_for(err_code))
@@ -1951,6 +1953,7 @@ def create_app(
             messages = {
                 "INVALID_EMAIL": "邮箱格式不正确，请核对后重试",
                 "DOT_INVALID_PAYLOAD": "独享履约配置参数不合法，请核对后重试",
+                "CATALOG_ONLY_PRODUCT": "无月保母号仅供核对，不能用于独享整组履约",
                 "DOT_CONFIG_INCOMPLETE": str(result.get("message") or "切换或保持 Dot 模式前请先补齐必填配置"),
             }
             return error(err_code, messages.get(err_code, "更新独享履约配置失败"), status_for(err_code))

@@ -21,6 +21,7 @@ import type {
   AdminUpstreamCatalogHealthResponse,
   ExclusiveAdminTierStrategy,
   ExclusiveFulfillmentProvider,
+  LdxpUltraListing,
   SkuKey,
 } from "../../types/api";
 import {
@@ -134,6 +135,35 @@ function buildDrafts(skus: AdminSkuStatus[]): Record<string, SkuDraft> {
     };
   }
   return result;
+}
+
+export function LdxpUltraSummary({ listing }: { listing: LdxpUltraListing }) {
+  const label = {
+    listed: "上游有货",
+    out_of_stock: "上游缺货",
+    unavailable: "目录不可用",
+    missing: "目录中未找到",
+    mismatch: "上游商品信息冲突",
+    incomplete: "价格或库存待核实",
+  }[listing.status];
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <strong>链动小铺 · Ultra 20X 成品母号（无月保）</strong>
+        <a href={`https://wzyp.cn/item/${encodeURIComponent(listing.item_code)}`}
+           target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+          查看店铺商品
+        </a>
+      </div>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <span className={`badge ${listing.status === "listed" ? "badge-info" : "badge-warning"}`}>{label}</span>
+        <span>上游单价 {listing.price_usd === null ? "未知" : formatUsd(listing.price_usd)}</span>
+        <span>上游库存 {listing.available ?? "未知"}</span>
+        <code>{listing.product_id}</code>
+      </div>
+      <p className="card-subtitle">仅核对上游目录。店铺可售库存需在链动确认，此处不发码、不采购。</p>
+    </div>
+  );
 }
 
 function isHealthItemBroken(item: AdminUpstreamCatalogHealthItem): boolean {
@@ -1166,6 +1196,9 @@ export function AdminSettingsPage({
           </div>
         </div>
 
+        {!catalogHealthError && !catalogHealthLoading && catalogHealth?.ldxp_ultra_listing && (
+          <LdxpUltraSummary listing={catalogHealth.ldxp_ultra_listing} />
+        )}
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <span className="badge badge-neutral">总规格 {healthItems.length}</span>
           <span className="badge badge-success">

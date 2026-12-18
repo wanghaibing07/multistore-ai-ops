@@ -91,7 +91,47 @@ EXCLUSIVE_ADMIN_STRATEGY_ORDERS: dict[str, tuple[str, ...]] = {
     "vip_pro_first": ("vip_pro", "vip", "standard"),
 }
 _INTERNAL_PAYLOAD_KEYS = ("selected_tier", "selected_product_id", "routing_reason")
-_DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08"})
+# The no-warranty mother account is not interchangeable with a guaranteed family subscription.
+ULTRA_ADMIN_CATALOG_ID = "6b250ca5a4cec1f5ebde4ba6"
+_DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08", ULTRA_ADMIN_CATALOG_ID})
+
+
+def _ldxp_ultra_listing(products: list[dict[str, Any]], failed: bool) -> dict[str, Any]:
+    """Only expose catalog metadata. Supplier inventory is not sellable shop stock."""
+    matches = [p for p in products if isinstance(p, dict) and str(p.get("productId") or "").strip() == ULTRA_ADMIN_CATALOG_ID]
+    listing = {
+        "product_id": ULTRA_ADMIN_CATALOG_ID,
+        "item_code": "3tl6xa",
+        "price_usd": None,
+        "available": None,
+        "status": "unavailable" if failed else "missing",
+    }
+    if failed or not matches:
+        return listing
+    product = matches[0]
+    if len(matches) != 1 or product.get("productType") != "account":
+        return {**listing, "status": "mismatch"}
+    price = product.get("price")
+    availability = product.get("availability")
+    stock = availability.get("available") if isinstance(availability, dict) else None
+    if type(stock) is not int or stock < 0:
+        stock = None
+    raw = price.get("amount") if isinstance(price, dict) and price.get("currency") == "USD" else None
+    try:
+        amount = float(raw) if isinstance(raw, (str, float, int)) and not isinstance(raw, bool) else None
+    except (ValueError, OverflowError):
+        amount = None
+    if amount is not None and (not math.isfinite(amount) or amount <= 0):
+        amount = None
+    if stock == 0:
+        status = "out_of_stock"
+    elif stock is None or amount is None:
+        status = "incomplete"
+    else:
+        status = "listed"
+    return {**listing, "price_usd": amount, "available": stock, "status": status}
+
+
 _DISALLOWED_EXCLUSIVE_DURATION_RE = re.compile(
     r"(?:\b2\s*m(?:onths?)?\b|2\s*months?|2\s*个月|两\s*个月)",
     re.IGNORECASE,
@@ -1588,6 +1628,9 @@ class Service:
             if not item:
                 skipped.append(f"{tier}:missing")
                 continue
+            if pid == ULTRA_ADMIN_CATALOG_ID:
+                skipped.append(f"{tier}:catalog_only")
+                continue
             if not (override and explicit_tier_override) and self._is_disallowed_exclusive_item(item):
                 skipped.append(f"{tier}:disallowed_duration")
                 saw_price_limit = True
@@ -1833,6 +1876,8 @@ class Service:
                     normalized[key] = None
                 else:
                     pid_val = str(raw_val).strip()
+                    if pid_val == ULTRA_ADMIN_CATALOG_ID:
+                        return {}, "CATALOG_ONLY_PRODUCT"
                     if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", pid_val):
                         return {}, "DOT_INVALID_PAYLOAD"
                     normalized[key] = pid_val
@@ -3065,6 +3110,8 @@ class Service:
     def _upstream_preflight_with_item(
         self, sku: dict[str, Any], override: bool = False
     ) -> tuple[bool, str, float, Optional[dict[str, Any]]]:
+        if sku["product_id"] == ULTRA_ADMIN_CATALOG_ID:
+            return False, "UPSTREAM_ERROR", 0, None
         catalog = self.canboso.list_products()
         item = next((p for p in catalog.get("products", []) if p.get("productId") == sku["product_id"]), None)
         if not item:
@@ -6076,6 +6123,9 @@ class Service:
     ) -> dict[str, Any]:
         checked_at = now_iso()
         products = list((catalog or {}).get("products") or []) if isinstance(catalog, dict) else []
+        ldxp_listing = _ldxp_ultra_listing(products, error is not None)
+        # Keep the read-only listing out of both the automatic and manual replacement lists.
+        products = [p for p in products if isinstance(p, dict) and str(p.get("productId") or "").strip() != ULTRA_ADMIN_CATALOG_ID]
         products_by_id = {
             str(prod.get("productId") or "").strip(): prod
             for prod in products
@@ -6310,6 +6360,7 @@ class Service:
             "error": error,
             "items": items,
             "catalog_items": catalog_items,
+            "ldxp_ultra_listing": ldxp_listing,
             "summary": {
                 "total_skus": total_skus,
                 "healthy_skus": healthy_count,
@@ -6357,6 +6408,8 @@ class Service:
         if not clean_key or not self.ledger.get_sku(clean_key):
             return {}, "UNKNOWN_SKU"
         clean_pid = str(product_id or "").strip()
+        if clean_pid == ULTRA_ADMIN_CATALOG_ID:
+            return {}, "CATALOG_ONLY_PRODUCT"
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", clean_pid):
             return {}, "INVALID_PRODUCT_ID"
         if max_cost_usd is not None:
