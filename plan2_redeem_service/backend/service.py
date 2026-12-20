@@ -5650,7 +5650,7 @@ class Service:
                 notice = f"订单提交遇到异常，需要人工处理。{support_hint}"
             else:
                 notice = (
-                    f"订单提交遇到异常，需要人工处理。请加微信 {support_wechat}，发送兑换码让我帮你处理。"
+                    f"订单提交遇到异常，需要人工处理。请加 QQ {support_wechat}，发送兑换码让我帮你处理。"
                     if support_wechat
                     else "订单正在人工处理，请带兑换码联系客服。"
                 )
@@ -5673,7 +5673,7 @@ class Service:
                 notice = f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。{support_hint}"
             else:
                 notice = (
-                    f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要人工处理请加微信 {support_wechat} 并附上 16688 订单号。"
+                    f"这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要人工处理请加 QQ {support_wechat} 并附上 16688 订单号。"
                     if support_wechat
                     else "这枚卡密的历史履约需要核对。如商家已补发，请使用新兑换码。需要帮助时请带 16688 订单号联系客服。"
                 )
@@ -5722,7 +5722,7 @@ class Service:
                     notice = f"{hint_text}。{support_hint}"
                 else:
                     notice = (
-                        f"{hint_text}。如需协助请加微信 {support_wechat} 并发送兑换码。"
+                        f"{hint_text}。如需协助请加 QQ {support_wechat} 并发送兑换码。"
                         if support_wechat
                         else f"{hint_text}。如需协助请带兑换码联系客服。"
                     )
@@ -5731,7 +5731,7 @@ class Service:
                     notice = f"排队等待时间超出预期，系统已自动转交客服加急核对处理。{support_hint}"
                 else:
                     notice = (
-                        f"排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请加微信 {support_wechat}，发送兑换码即可。"
+                        f"排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请加 QQ {support_wechat}，发送兑换码即可。"
                         if support_wechat
                         else "排队等待时间超出预期，系统已自动转交客服加急核对处理。如需加快跟进请带兑换码联系客服。"
                     )
@@ -9711,7 +9711,7 @@ class Service:
         if promo["public_shop_url"]:
             lines.append(f"续费/下单链接：{promo['public_shop_url']}")
         if promo["public_support_wechat"]:
-            lines.append(f"客服微信：{promo['public_support_wechat']}（备注老客续费或推荐返现）")
+            lines.append(f"客服 QQ：{promo['public_support_wechat']}（备注老客续费或推荐返现）")
         return "\n".join(lines)
 
     def _build_upgrade_copy(self, *, channel: str = "", code: str = "") -> str:
@@ -9741,7 +9741,7 @@ class Service:
         if promo["public_shop_url"]:
             lines.append(f"查看独享整组：{promo['public_shop_url']}")
         if promo["public_support_wechat"]:
-            lines.append(f"老客升级咨询客服微信：{promo['public_support_wechat']}")
+            lines.append(f"老客升级咨询客服 QQ：{promo['public_support_wechat']}")
         return "\n".join(lines)
 
     def retention_candidates(self) -> dict[str, Any]:

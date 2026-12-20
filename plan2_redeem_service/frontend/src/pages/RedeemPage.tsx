@@ -1087,7 +1087,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
-          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          nextWechat ? `已转人工处理，请加 QQ ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
         );
       } else {
@@ -1131,7 +1131,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
-          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          nextWechat ? `已转人工处理，请加 QQ ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
         );
       } else if (updated.status === "completed") {
@@ -1203,7 +1203,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
-          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          nextWechat ? `已转人工处理，请加 QQ ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
         );
       } else if (updated.status === "waiting_fulfillment") {
@@ -1262,7 +1262,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       if (updated.status === "needs_manual_review") {
         const nextWechat = sanitizeBuyerSupportWechat(updated.channel, updated.support_wechat);
         pushToast(
-          nextWechat ? `已转人工处理，请加微信 ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
+          nextWechat ? `已转人工处理，请加 QQ ${nextWechat} 联系处理` : "已转人工处理，收藏本页随时看进度",
           "info"
         );
       } else if (updated.status === "waiting_fulfillment") {
@@ -1652,13 +1652,13 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         {supportWechat ? (
           <div className="support-wechat-inline">
             <span>
-              需要人工处理请加微信 <strong className="mono">{supportWechat}</strong> 让我帮你处理
+              需要人工处理请加 QQ <strong className="mono">{supportWechat}</strong> 让我帮你处理
             </span>
             <CopyButton
               text={supportWechat}
-              label="复制微信号"
-              copiedLabel="✓ 已复制微信号"
-              toastMessage={`已复制微信号 ${supportWechat}，去微信添加即可`}
+              label="复制 QQ"
+              copiedLabel="✓ 已复制 QQ"
+              toastMessage={`已复制 QQ ${supportWechat}，去 QQ 添加即可`}
               variant="secondary"
               size="sm"
             />
@@ -2154,7 +2154,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                       <div style={{ marginTop: 4 }}>
                         {record.buyer_notice ||
                           (supportWechat
-                            ? `订单提交遇到异常，需要人工处理。请加微信 ${supportWechat}，发送兑换码让我帮你处理。`
+                            ? `订单提交遇到异常，需要人工处理。请加 QQ ${supportWechat}，发送兑换码让我帮你处理。`
                             : "已通知客服跟进，收藏本页等自动更新。")}
                       </div>
                     </div>
@@ -2163,17 +2163,17 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                 {supportWechat && (!isActionRequiredReview || !showBuyerRecheckPanel) ? (
                   <div className="support-wechat-card">
                     <div className="support-wechat-copy">
-                      <span className="support-wechat-label">添加客服微信 · 人工处理</span>
+                      <span className="support-wechat-label">添加客服 QQ · 人工处理</span>
                       <div className="support-wechat-value mono">{supportWechat}</div>
                       <div className="support-wechat-tip">
-                        请加微信并发送下方排查凭证或兑换码，我会第一时间帮你处理。
+                        请加 QQ 并发送下方排查凭证或兑换码，我会第一时间帮你处理。
                       </div>
                     </div>
                     <CopyButton
                       text={supportWechat}
-                      label="复制微信号"
-                      copiedLabel="✓ 已复制微信号"
-                      toastMessage={`已复制微信号 ${supportWechat}，去微信添加即可`}
+                      label="复制 QQ"
+                      copiedLabel="✓ 已复制 QQ"
+                      toastMessage={`已复制 QQ ${supportWechat}，去 QQ 添加即可`}
                       variant="primary"
                       size="sm"
                     />
@@ -2771,7 +2771,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                 <section className="card stack" role="status">
                   <h2 className="card-title">暂时无法发邀请</h2>
                   <p>店铺会员邮箱还没准备好。请先保留付款资料，把兑换码发给购买渠道客服，稍后再打开本页。</p>
-                  {supportWechat ? <CopyButton text={supportWechat} label="复制客服微信" /> : null}
+                  {supportWechat ? <CopyButton text={supportWechat} label="复制客服 QQ" /> : null}
                   <button type="button" className="btn btn-primary" onClick={() => void fetchRecord(false)}>
                     重新检查
                   </button>
