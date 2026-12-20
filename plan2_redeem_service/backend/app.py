@@ -645,6 +645,8 @@ def create_app(
                 resp.headers.setdefault("X-Frame-Options", "DENY")
                 return resp
         response = await call_next(request)
+        if path.startswith("/api/v1/public/codes/"):
+            response.headers["Cache-Control"] = "private, no-store"
         if settings.rate_limit_enabled and is_admin_non_login and response.status_code == 401:
             _check_rate_limit("admin_auth_fail", client_ip, admin_auth_fail_limit, record=True)
         response.headers.setdefault("Referrer-Policy", "no-referrer")

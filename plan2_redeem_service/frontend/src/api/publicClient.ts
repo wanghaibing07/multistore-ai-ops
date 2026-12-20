@@ -82,8 +82,42 @@ export async function requestJson<T>(url: string, init: RequestInit = {}): Promi
   return body as T;
 }
 
+const PUBLIC_CODE_TIMEOUT_MS = 15_000;
+const REFRESH_PUBLIC_CODE_TIMEOUT_MS = 45_000;
+
+async function requestPublicCodeWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<PublicCodeResponse> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ApiError(0, "REQUEST_TIMEOUT", timeoutMessage));
+      controller.abort();
+    }, timeoutMs);
+  });
+
+  try {
+    // 等待响应和读取响应体共用一个期限，即使底层忽略取消信号也能结束等待。
+    return await Promise.race([
+      requestJson<PublicCodeResponse>(url, { ...init, signal: controller.signal }),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function getPublicCode(code: string): Promise<PublicCodeResponse> {
-  return requestJson<PublicCodeResponse>(`/api/v1/public/codes/${encodeURIComponent(code)}`);
+  return requestPublicCodeWithTimeout(
+    `/api/v1/public/codes/${encodeURIComponent(code)}`,
+    { cache: "no-store" },
+    PUBLIC_CODE_TIMEOUT_MS,
+    "兑换码查询超时，请稍后重试"
+  );
 }
 
 export async function redeemPublicCode(
@@ -101,9 +135,11 @@ export async function redeemPublicCode(
 }
 
 export async function refreshPublicCode(code: string): Promise<PublicCodeResponse> {
-  return requestJson<PublicCodeResponse>(
+  return requestPublicCodeWithTimeout(
     `/api/v1/public/codes/${encodeURIComponent(code)}/refresh`,
-    { method: "POST" }
+    { method: "POST" },
+    REFRESH_PUBLIC_CODE_TIMEOUT_MS,
+    "刷新超时，请稍后查询"
   );
 }
 

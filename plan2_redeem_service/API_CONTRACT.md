@@ -135,7 +135,8 @@
 - `support_wechat` 由 `PLAN2_SUPPORT_WECHAT` 配置驱动（默认空串；字段名为历史兼容名称）；配置后，买家页提货提交报错以及 `needs_manual_review`（含 `buyer_notice`）会直接引导买家添加该客服 QQ 并提供一键复制，与内部运营 `promo.public_support_wechat` 隔离。
 - 只读透传元数据：`PublicCodeResponse` 额外透传 `fulfillment_flow`（`google_ultra_slot | generic_slot | exclusive_admin | direct_account`）与 `delivery_format`（`slot_invite | store_email | email_pass | invite_link | adobe_3field | api_relay | voucher`），完全向后兼容原有全部字段；`fulfillment.eta_text` 优先取 SKU 元数据中的 `eta_text`（`google_ultra_slot` 与 `exclusive_admin` 保留读取后台动态 SLA 配置的覆盖行为）。
 - `exclusive_invite_email`（`string | null`）：仅对 `ultra_exclusive_admin` 返回，读取配置项 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL`（`Settings.exclusive_admin_invite_email`；`dry_run` 未显式配置时默认返回 `store-ultra@example.com`，`live` 未配置时返回 `null`）。当订单处于 `delivery_on_hold`（如 16688 历史争议挂起）或属于其他 SKU 时，一律返回 `null`。
-- `fulfillment` 脱敏进度扩展字段（对 `exclusive_admin` 返回，其余 SKU 或 `delivery_on_hold` 均为 `null`）：
+- 提货查询和刷新响应使用 `Cache-Control: private, no-store`。直发订单收到上游发货信号后，交付信息尚在同步时显示 `processing`，转人工核对时显示 `manual_review`。此时 `delivery` 为空，买家无需重新提货。上游发货不代表买家交付已完成。
+- `fulfillment` 脱敏进度扩展字段适用于 `exclusive_admin` 和上述直发订单。其余场景或 `delivery_on_hold` 时为 `null`。
   - `progress_stage`：`"submitted" | "dispatched" | "accepted" | "processing" | "completed" | "action_required" | "manual_review" | null`
   - `progress_label`：面向买家的脱敏中文阶段说明（严禁透出 Dot、Canboso、真实邮箱或上游单号）
   - `progress_hint`：可选买家可操作纠偏提示（例如付款资料未关闭或未收到家庭组邀请时给出明确引导）

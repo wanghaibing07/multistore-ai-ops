@@ -214,14 +214,14 @@ function getBuyerStatusMeta(
         return { label: profile.buyerProcessingStatusLabel, tone: "info", pulse: true };
       case "waiting_fulfillment":
         return {
-          label: profile.buyerWaitingStatusLabel,
+          label: record.fulfillment.progress_label?.trim() || profile.buyerWaitingStatusLabel,
           tone: "warning",
           pulse: true,
         };
       case "completed":
         return { label: profile.buyerCompletedStatusLabel, tone: "success" };
       case "needs_manual_review":
-        return { label: "人工处理中", tone: "warning" };
+        return { label: record.fulfillment.progress_label?.trim() || "人工处理中", tone: "warning" };
       case "revoked":
         return { label: "已作废", tone: "neutral" };
       default:
@@ -949,7 +949,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         ...(isDirectAccount
           ? [
               `交付状态：${
-                record.delivery ? "已出货（密码与密钥已自动脱敏隐藏）" : "尚未出货"
+                record.delivery ? "已出货（密码与密钥已自动脱敏隐藏）" : fulfillmentProgressLabel || "暂无交付明细"
               }`,
             ]
           : [
@@ -1315,6 +1315,8 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         if (updatedFlow === "direct_account") {
           if (updated.status === "completed") {
             pushToast(updatedProfile.manualRefreshCompletedToast, "success");
+          } else if (updated.fulfillment.progress_label?.trim()) {
+            pushToast(updated.fulfillment.progress_label.trim(), "info");
           } else if (updated.status === "waiting_fulfillment") {
             pushToast(
               `进度已同步，当前状态：${updatedProfile.buyerWaitingStatusLabel}`,
@@ -3596,11 +3598,11 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                   <div>
                     <strong>
                       {record.status === "waiting_fulfillment"
-                        ? directConfig.waitingTitle
+                        ? fulfillmentProgressLabel || directConfig.waitingTitle
                         : profile?.buyerProcessingStatusLabel || "正在为你自动获取交付内容"}
                     </strong>
                     <div style={{ marginTop: 4 }}>
-                      {record.fulfillment.eta_text || directConfig.waitingFallbackEta}
+                      {fulfillmentProgressHint || record.fulfillment.eta_text || directConfig.waitingFallbackEta}
                     </div>
                   </div>
                 </div>

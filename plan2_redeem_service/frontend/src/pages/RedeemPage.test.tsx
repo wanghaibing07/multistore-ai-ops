@@ -86,6 +86,32 @@ it("新查询覆盖旧预取，预取超时后必须重新获取", () => {
   }
 });
 
+it.each([
+  ["waiting_fulfillment", "processing", "上游已发货，正在同步"],
+  ["needs_manual_review", "manual_review", "上游已发货，交付信息待核对"],
+] as const)("直发商品 %s 如实显示上游进度，不显示提货成功", async (status, stage, label) => {
+  const { router, render } = redeemRoute();
+  const record: PublicCodeResponse = {
+    ...unused,
+    sku_key: "gpt_pro_200",
+    status,
+    fulfillment: {
+      ...unused.fulfillment,
+      progress_stage: stage,
+      progress_label: label,
+      progress_hint: "无需重复提货",
+      eta_text: "旧的排队提示",
+    },
+  };
+  await router.navigate("/r/test-route", { state: stageRedeemLookup(record) });
+  const html = render();
+  expect(html).toContain(label);
+  expect(html).toContain("无需重复提货");
+  expect(html).not.toContain("旧的排队提示");
+  expect(html).not.toContain("已出货，如未显示明细");
+  router.dispose();
+});
+
 function deferredRecord() {
   let resolve!: (value: PublicCodeResponse) => void;
   let reject!: (error: Error) => void;

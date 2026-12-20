@@ -144,6 +144,78 @@ def test_gpt_delivery_requires_email_and_password(components):
         assert not app.state.service._has_delivery_credentials(parsed)
 
 
+@pytest.mark.parametrize("signal", [
+    {"status": "completed"}, {"status": "processing", "fulfillmentStatus": "delivered"},
+    {"status": "processing", "deliveredAt": "recent"},
+])
+def test_direct_shipped_progress_is_distinct_from_buyer_delivery(components, signal):
+    app, _, canboso, *_ = components
+    svc = app.state.service
+    with TestClient(app) as client:
+        code = _issue(client, "gpt_pro_200")
+        path = f"/api/v1/public/codes/{code}"
+        accepted = client.post(f"{path}/redeem", json={"preflight_confirmed": True}).json()
+        assert accepted["status"] == "waiting_fulfillment"
+        assert not accepted["fulfillment"]["progress_label"]
+        order = app.state.ledger.get_code(code)["upstream_order_code"]
+        if "deliveredAt" in signal:
+            signal = {**signal, "deliveredAt": now_iso()}
+        canboso.orders[order].update(**signal, delivery={})
+        bot = DryRunTelegramForwarder(bot_delivery_enabled=True, bot_target="test")
+        bot.bot_deliveries[order] = "Supplier instructions | account | pending verification"
+        svc.tg_forwarder = bot
+        refreshed = client.post(f"{path}/refresh").json()
+        assert refreshed["fulfillment"]["progress_label"] == "上游已发货，正在同步"
+        assert not bot.fetched_orders
+        pending = svc.poll(code)
+        assert pending["fulfillment"]["progress_label"] == "上游已发货，正在同步"
+        assert pending["delivery"] is None
+        with app.state.ledger.transaction(immediate=True) as conn:
+            conn.execute("UPDATE codes SET delivery_json=? WHERE code=?",
+                         (json.dumps({"raw_lines": ["unverified-marker"]}), code))
+        assert client.get(path).json()["delivery"] is None
+        svc.poll(code, allow_manual_review=True)
+        for result in (client.get(path), client.post(f"{path}/refresh")):
+            assert "no-store" in result.headers["cache-control"]
+            body = result.json()
+            assert body["status"] == "needs_manual_review"
+            assert body["delivery"] is None
+            assert body["fulfillment"]["progress_stage"] == "manual_review"
+            assert body["fulfillment"]["progress_label"] == "上游已发货，交付信息待核对"
+            assert "无需重复提货" in body["buyer_notice"]
+            assert "Supplier instructions" not in result.text and order not in result.text
+        row = app.state.ledger.get_code(code)
+        for override in ({"upstream_status": "cancelled"}, {"last_error_code": "LOW_BALANCE"},
+                         {"channel": "16688", "last_error_code": "CHANNEL16688_RECIPIENT_DISPUTED"},
+                         {"upstream_order_code": None}, {"status": "revoked"}):
+            assert not svc.public_row({**row, **override})["fulfillment"]["progress_label"]
+        assert svc.public_row({**row, "channel": "agent"})["support_wechat"] == ""
+        legacy = svc.public_row({**row, "status": "completed", "last_error_code": None})
+        assert legacy["status"] == "needs_manual_review"
+        assert legacy["delivery"] is None
+        assert "unverified-marker" not in json.dumps(legacy)
+        canboso.orders[order]["delivery"] = {"accounts": ["test@example.com|Demo-Only!42"]}
+        recovered = svc.poll(code, allow_manual_review=True)
+        assert recovered["status"] == "completed"
+        assert not recovered["fulfillment"]["progress_label"]
+        assert not recovered["buyer_notice"]
+
+
+def test_pro_rejects_mixed_or_unverified_delivery(components):
+    app, *_ = components
+    for entry in (
+        "Supplier | mailbox | instructions: test@example.com text other",
+        "test@example.com | see instructions | unverified",
+        "test@example.com | pending",
+        "test@example.com | not-a-password",
+        {"user": "test@example.com", "password": "Demo-Only!42", "otherInfo": "testmarker1234"},
+        "test@example.com | placeholder | " + "x" * 200,
+        "test@example.com | example | third-part | extra-field",
+        {"user": "test@example.com", "password": "demo", "opaque": "unverified"},
+    ):
+        assert not app.state.service._safe_delivery({"accounts": [entry]}, sku_key="gpt_pro_200")
+
+
 def test_gpt_pro_100_async_waiting_and_poll_completion(components):
     app, _, canboso, _, _ = components
     with TestClient(app) as client:
@@ -165,7 +237,7 @@ def test_gpt_pro_100_async_waiting_and_poll_completion(components):
         canboso.orders[order_code]["status"] = "completed"
         canboso.orders[order_code]["deliveredAt"] = now_iso()
         canboso.orders[order_code]["delivery"] = {
-            "accounts": [{"user": "pro-buyer@example.com", "password": "ProSecret!99", "otherInfo": "PRO2FAKEY88"}]
+            "accounts": [{"user": "pro-buyer@example.com", "password": "ProSecret!99", "otherInfo": "TESTONLYEXAMPLEA"}]
         }
         done = client.post(f"/api/v1/admin/codes/{code}/poll", headers=ADMIN)
         assert done.status_code == 200
@@ -180,7 +252,7 @@ def test_gpt_pro_100_async_waiting_and_poll_completion(components):
         assert creds == {
             "账号邮箱": "pro-buyer@example.com",
             "登录密码": "ProSecret!99",
-            "2FA 密钥": "PRO2FAKEY88",
+            "2FA 密钥": "TESTONLYEXAMPLEA",
         }
 
         with closing(app.state.ledger.connect()) as conn:
@@ -1191,7 +1263,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
         canboso.orders[order1]["status"] = "completed"
         canboso.orders[order1]["deliveredAt"] = now_iso()
         canboso.orders[order1]["delivery"] = {}
-        tg_fwd.bot_deliveries[order1] = "copy\npro.tg1@example.com | TgPass!11 | TG2FAKEY11"
+        tg_fwd.bot_deliveries[order1] = "copy\npro.tg1@example.com | TgPass!11 | TESTONLYEXAMPLEB"
 
         polled1 = app.state.service.poll(code1)
         assert polled1["status"] == "completed"
@@ -1199,7 +1271,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
         assert creds1 == {
             "账号邮箱": "pro.tg1@example.com",
             "登录密码": "TgPass!11",
-            "2FA 密钥": "TG2FAKEY11",
+            "2FA 密钥": "TESTONLYEXAMPLEB",
         }
         assert fetch_calls == [order1]
         with closing(app.state.ledger.connect()) as conn:
@@ -1265,7 +1337,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
         assert len(mailer.sent) == sent_before + 1
 
         # 4) Admin poll bypasses 180s cooldown and recovers needs_manual_review via TG
-        tg_fwd.bot_deliveries[order2] = "pro.tg2@example.com | TgPass!22 | TG2FAKEY22"
+        tg_fwd.bot_deliveries[order2] = "pro.tg2@example.com | TgPass!22 | TESTONLYEXAMPLEC"
         admin_poll = client.post(f"/api/v1/admin/codes/{code2}/poll", headers=ADMIN)
         assert admin_poll.status_code == 200
         admin_body = admin_poll.json()
@@ -1274,7 +1346,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
         assert creds2 == {
             "账号邮箱": "pro.tg2@example.com",
             "登录密码": "TgPass!22",
-            "2FA 密钥": "TG2FAKEY22",
+            "2FA 密钥": "TESTONLYEXAMPLEC",
         }
         assert fetch_calls == [order2, order2, order2, order2]
         with closing(app.state.ledger.connect()) as conn:
@@ -1301,7 +1373,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
 
         # 6) Admin poll on waiting_fulfillment writes admin_poll_completed_via_tg on hit,
         #    and transitions without sending an email alert on miss
-        tg_fwd.bot_deliveries[order3] = "pro.tg3@example.com | TgPass!33 | TG2FAKEY33"
+        tg_fwd.bot_deliveries[order3] = "pro.tg3@example.com | TgPass!33 | TESTONLYEXAMPLED"
         admin_wait_hit = client.post(f"/api/v1/admin/codes/{code3}/poll", headers=ADMIN)
         assert admin_wait_hit.status_code == 200
         assert admin_wait_hit.json()["status"] == "completed"
@@ -1337,7 +1409,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
         def sync_empty_purchase(*args, **kwargs):
             res = orig_purchase(*args, **kwargs)
             order_id = res["order"]["orderCode"]
-            res["order"]["status"] = "completed"
+            res["order"]["status"] = "processing"
             res["order"]["deliveredAt"] = now_iso()
             res["order"]["delivery"] = {}
             canboso.orders[order_id]["status"] = "completed"
@@ -1352,6 +1424,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
             r5 = client.post(f"/api/v1/public/codes/{code5}/redeem", json={"preflight_confirmed": True})
             assert r5.status_code == 200
             assert r5.json()["status"] == "waiting_fulfillment"
+            assert r5.json()["fulfillment"]["progress_label"] == "上游已发货，正在同步"
             assert len(mailer.sent) == sent_before_sync
             order5 = app.state.ledger.get_code(code5)["upstream_order_code"]
             row5 = app.state.ledger.get_code(code5)
@@ -1363,7 +1436,7 @@ def test_direct_account_tg_bot_auto_fetch_poll_public_refresh_cooldown_and_fallb
                 ]
             assert "direct_account_waiting_tg_delivery" in reasons5
 
-            tg_fwd.bot_deliveries[order5] = "pro.tg5@example.com | TgPass!55 | TG2FAKEY55"
+            tg_fwd.bot_deliveries[order5] = "pro.tg5@example.com | TgPass!55 | TESTONLYEXAMPLEE"
             polled5 = app.state.service.poll(code5)
             assert polled5["status"] == "completed"
         finally:
@@ -1440,7 +1513,7 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
             f"/api/v1/admin/codes/{code}/manual-delivery",
             headers=ADMIN,
             json={
-                "delivery_text": "copy\nmanual.pro@example.com | SecretPass!88 | MANUAL2FA77",
+                "delivery_text": "copy\nmanual.pro@example.com | SecretPass!88 | TESTONLYEXAMPLEF",
                 "note": "人工补录含密码 SecretPass!88",
             },
         )
@@ -1453,7 +1526,7 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
         assert creds == {
             "账号邮箱": "manual.pro@example.com",
             "登录密码": "SecretPass!88",
-            "2FA 密钥": "MANUAL2FA77",
+            "2FA 密钥": "TESTONLYEXAMPLEF",
         }
         reasons = [ev["reason"] for ev in ok_body["audit_events"]]
         assert "admin_manual_delivery" in reasons
@@ -1480,7 +1553,7 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
             f"/api/v1/admin/codes/{wait_code}/manual-delivery",
             headers=ADMIN,
             json={
-                "delivery_text": "wait.pro@example.com | WaitPass!99 | WAIT2FA99",
+                "delivery_text": "wait.pro@example.com | WaitPass!99 | TESTONLYEXAMPLEG",
                 "note": "人工从TG补录",
             },
         )
@@ -1513,7 +1586,7 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
             f"/api/v1/admin/codes/{boundary_code}/manual-delivery",
             headers=ADMIN,
             json={
-                "delivery_text": "bound@example.com | BoundaryPass!99 | BOUND2FA99",
+                "delivery_text": "bound@example.com | BoundaryPass!99 | TESTONLYEXAMPLEH",
                 "note": "x" * 201,
             },
         )
@@ -1522,7 +1595,7 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
         # Direct service call with >200 char note whose secret crosses char 200 must redact before truncating
         detail_redacted, err_redacted = app.state.service.manual_deliver(
             boundary_code,
-            "bound@example.com | BoundaryPass!99 | BOUND2FA99",
+            "bound@example.com | BoundaryPass!99 | TESTONLYEXAMPLEH",
             note=("a" * 195) + "BoundaryPass!99",
         )
         assert err_redacted is None
@@ -1553,7 +1626,7 @@ def test_admin_manual_delivery_success_redaction_and_error_guards(components):
         try:
             race_detail, race_err = app.state.service.manual_deliver(
                 race_code,
-                "race@example.com | RacePass!1 | RACE2FA1",
+                "race@example.com | RacePass!1 | TESTONLYEXAMPLEI",
                 note="race check",
             )
         finally:
@@ -1589,7 +1662,7 @@ def test_gpt_pro_200_and_500_async_waiting_tg_delivery_and_agent_catalog(
         def fetch_order_delivery(self, order_code: str):
             self.calls.append(order_code)
             return {
-                "credential_text": f"{sku_key}@example.com | FlagshipPass!2026 | TOTP2FASECRET88",
+                "credential_text": f"{sku_key}@example.com | FlagshipPass!2026 | TESTONLYEXAMPLEJ",
                 "order_message_id": 201,
                 "delivery_message_id": 202,
             }
@@ -1646,5 +1719,5 @@ def test_gpt_pro_200_and_500_async_waiting_tg_delivery_and_agent_catalog(
         assert creds == {
             "账号邮箱": f"{sku_key}@example.com",
             "登录密码": "FlagshipPass!2026",
-            "2FA 密钥": "TOTP2FASECRET88",
+            "2FA 密钥": "TESTONLYEXAMPLEJ",
         }

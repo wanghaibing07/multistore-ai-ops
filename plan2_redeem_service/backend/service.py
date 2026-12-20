@@ -95,7 +95,8 @@ _INTERNAL_PAYLOAD_KEYS = ("selected_tier", "selected_product_id", "routing_reaso
 ULTRA_ADMIN_CATALOG_ID = "6b250ca5a4cec1f5ebde4ba6"
 ULTRA_ADMIN_MOTHER_SKU_KEY = "ultra_admin_mother"
 _DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08", ULTRA_ADMIN_CATALOG_ID})
-# Account SKUs whose upstream delivery carries a 2FA secret in the third credential slot.
+_PRO_ACCOUNT_SKUS = frozenset({"gpt_pro_100", "gpt_pro_200", "gpt_pro_500"})
+# Additional non-GPT SKUs with the same third-field convention.
 _TWO_FACTOR_ACCOUNT_SKUS = frozenset({ULTRA_ADMIN_MOTHER_SKU_KEY})
 
 
@@ -3251,7 +3252,7 @@ class Service:
                         "last_error_message": None,
                     })
                     target, reason = "completed", "direct_account_delivered"
-                elif status in {"completed", "delivered"}:
+                elif self._upstream_reports_delivery(order):
                     if self.is_tg_bot_delivery_ready():
                         updates.update({
                             "last_error_code": "TG_BOT_DELIVERY_PENDING",
@@ -3761,13 +3762,7 @@ class Service:
             else None
         )
         has_fresh_direct_credentials = self._has_delivery_credentials(fresh_direct_delivery)
-        fulfillment_status = str(item.get("fulfillmentStatus") or "").strip().lower()
-        if (
-            status in {"completed", "delivered"}
-            or fulfillment_status in {"completed", "delivered"}
-            or item.get("deliveredAt")
-            or has_fresh_direct_credentials
-        ):
+        if self._upstream_reports_delivery(item) or has_fresh_direct_credentials:
             if sku and sku["product_type"] == "account":
                 if is_exclusive_admin_sku(row["sku_key"]):
                     is_direct_exclusive = self._is_direct_exclusive_payload(row.get("request_payload_json"))
@@ -3863,7 +3858,11 @@ class Service:
                                 self.alert(code, "UPSTREAM_ERROR")
                 else:
                     is_admin_triggered = bool(allow_manual_review)
-                    existing_delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
+                    # Pending Pro rows may contain unverified legacy text. Never promote it
+                    # on the strength of a completion notice alone.
+                    existing_delivery = None
+                    if row["sku_key"] not in _PRO_ACCOUNT_SKUS and row.get("delivery_json"):
+                        existing_delivery = json.loads(row["delivery_json"])
                     delivery = fresh_direct_delivery if has_fresh_direct_credentials else existing_delivery
                     delivered_via_tg = False
                     tg_fetch_note: Optional[str] = None
@@ -3871,6 +3870,11 @@ class Service:
                     if not self._has_delivery_credentials(delivery) and self.is_tg_bot_delivery_ready():
                         if not allow_tg_fallback:
                             if row["status"] == "waiting_fulfillment" and not is_over_24h:
+                                if not row.get("last_error_code"):
+                                    updates.update(
+                                        last_error_code="TG_BOT_DELIVERY_PENDING",
+                                        last_error_message="上游已发货，等待后台核对交付信息",
+                                    )
                                 touch_poll(updates, allowed=("waiting_fulfillment",))
                                 return self.public_row(self.ledger.get_code(code))
                         else:
@@ -3887,7 +3891,7 @@ class Service:
                             elif tg_err == "NOT_FOUND":
                                 tg_fetch_note = "已尝试从 TG 机器人自动取号但未找到匹配交付消息"
                             elif tg_err == "UNPARSEABLE":
-                                tg_fetch_note = "已从 TG 机器人读取到消息但未能解析出有效账号凭据"
+                                tg_fetch_note = "交付消息与商品格式不符，需核对原单和商品，请勿重复采购"
                             elif tg_err:
                                 tg_fetch_note = f"TG 机器人自动取号失败（{tg_err}）"
                     if self._has_delivery_credentials(delivery):
@@ -4937,6 +4941,13 @@ class Service:
         return f"{prefix}-" + "-".join("".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)) for _ in range(2))
 
     @staticmethod
+    def _upstream_reports_delivery(item: dict[str, Any]) -> bool:
+        return bool(item.get("deliveredAt")) or any(
+            str(item.get(key) or "").strip().lower() in {"completed", "delivered"}
+            for key in ("status", "fulfillmentStatus")
+        )
+
+    @staticmethod
     def _extract_order_delivery(item: dict[str, Any]) -> dict[str, Any]:
         delivery_obj = item.get("delivery")
         if isinstance(delivery_obj, dict) and delivery_obj:
@@ -5520,6 +5531,23 @@ class Service:
                 for label, value in fields.items()
             ):
                 return {}
+        if sku_key in _PRO_ACCOUNT_SKUS:
+            # A mailbox bundle or free-form instructions can also contain an email.
+            # Reject the entire payload instead of exposing unknown fields through raw_lines.
+            labels = [entry["label"] for entry in credentials]
+            if labels not in (["账号邮箱", "登录密码"], ["账号邮箱", "登录密码", "2FA 密钥"]):
+                return {}
+            password = credentials[1]["value"]
+            if (
+                len(raw_lines) != 1
+                or not is_valid_email(primary_account)
+                or not re.fullmatch(r"[!-~]{8,128}", password)
+                or self._looks_like_url(password)
+                or is_valid_email(password)
+                or re.fullmatch(r"[a-zA-Z_-]+", password)
+                or (len(credentials) == 3 and not self._looks_like_totp_secret(credentials[2]["value"]))
+            ):
+                return {}
         if sku_key in CLAUDE_API_VIP2_SKUS and (primary_account or credentials or raw_lines):
             joined_vals = " ".join(str(item.get("value") or "") for item in credentials).lower()
             if "api.nghimmo.com" not in joined_vals:
@@ -5607,7 +5635,8 @@ class Service:
             or SKUS.get(row["sku_key"])
             or {"sku_key": row["sku_key"], "title": row["sku_key"], "product_type": "account"}
         )
-        delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") else None
+        pending_pro = row["sku_key"] in _PRO_ACCOUNT_SKUS and row["status"] != "completed"
+        delivery = json.loads(row["delivery_json"]) if row.get("delivery_json") and not pending_pro else None
         raw_warranty = json.loads(row["warranty_json"]) if row.get("warranty_json") else None
         if raw_warranty:
             warranty_email = (
@@ -5663,6 +5692,18 @@ class Service:
         )
         status = row["status"]
         delivery_on_hold = self._channel16688_delivery_on_hold(row)
+        # A legacy completed flag with only raw text is not proof of delivery.
+        # Keep the ledger unchanged and avoid exposing raw text in the buyer view.
+        if row["sku_key"] in _PRO_ACCOUNT_SKUS and status == "completed":
+            entries = delivery.get("credentials") if isinstance(delivery, dict) else None
+            labels = {
+                entry.get("label") for entry in (entries or [])
+                if isinstance(entry, dict) and str(entry.get("value") or "").strip()
+            }
+            if not {"账号邮箱", "登录密码"}.issubset(labels):
+                status = "needs_manual_review"
+                delivery = None
+                notice = f"交付信息不完整，请联系店铺客服核对，无需重复提货。{support_hint}"
         if delivery_on_hold:
             status = "needs_manual_review"
             display_email = None
@@ -5706,6 +5747,39 @@ class Service:
             is_exclusive=is_exclusive_sku,
             delivery_on_hold=delivery_on_hold,
         )
+        # Supplier completion and a verified buyer delivery are separate milestones.
+        # Project existing orders too, without changing their ledger or review state.
+        if (
+            not delivery_on_hold
+            and sku["product_type"] == "account"
+            and not is_exclusive_sku
+            and not delivery
+            and row.get("upstream_order_code")
+            and str(row.get("upstream_status") or "").strip().lower() not in CANBOSO_CANCELLED_STATUSES
+        ):
+            # These two codes are written only after a supplier completion signal,
+            # including fulfillmentStatus or deliveredAt with status still processing.
+            error_code = row.get("last_error_code")
+            if status == "waiting_fulfillment" and (
+                error_code == "TG_BOT_DELIVERY_PENDING"
+                or (not error_code and row.get("upstream_status") in {"completed", "delivered"})
+            ):
+                progress.update(
+                    progress_stage="processing",
+                    progress_label="上游已发货，正在同步",
+                    progress_hint="系统正在核对交付信息。页面会自动更新，无需重复提货。",
+                    progress_updated_at=row.get("last_polled_at") or row.get("updated_at"),
+                )
+            elif status == "needs_manual_review" and error_code == "UPSTREAM_EMPTY_DELIVERY":
+                notice = "交付信息暂未通过核对，已转人工处理。请保留本页链接，无需重复提货。"
+                if is_agent_channel:
+                    notice += support_hint
+                progress.update(
+                    progress_stage="manual_review",
+                    progress_label="上游已发货，交付信息待核对",
+                    progress_hint=notice,
+                    progress_updated_at=row.get("updated_at"),
+                )
         recheck_eligible, recheck_remaining, recheck_cooldown = self._buyer_recheck_meta(
             row,
             dot_state,
@@ -5758,7 +5832,7 @@ class Service:
             eta_text = self.settings.exclusive_sla_eta_text
         elif sku_meta.get("eta_text"):
             eta_text = str(sku_meta["eta_text"])
-        elif row["sku_key"] in {"gpt_pro_100", "gpt_pro_200", "gpt_pro_500"}:
+        elif row["sku_key"] in _PRO_ACCOUNT_SKUS:
             eta_text = "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密"
         else:
             eta_text = "现货秒发，一般数秒内自动显示账号密码"
