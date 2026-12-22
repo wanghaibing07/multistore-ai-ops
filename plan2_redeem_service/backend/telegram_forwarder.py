@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 import getpass
 import inspect
+import logging
 import math
 import os
 from pathlib import Path
@@ -21,10 +22,34 @@ except ImportError:  # pragma: no cover - Windows
 from .db import now_iso
 
 
+logger = logging.getLogger(__name__)
+
 NUMERIC_PEER_RE = re.compile(r"^-?\d+\Z")
 ERROR_PREFIX_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning):")
 WEB_MIN_TIMEOUT_SECONDS = 30.0
 WEB_DEFAULT_TIMEOUT_SECONDS = 45.0
+_SEARCH_GLOBAL_CONTAINERS = (
+    ".topbar-search-left-results-list",
+    ".topbar-search-left-chatlist",
+)
+_SEARCH_LEGACY_CONTAINERS = (
+    ".topbar-search-results",
+    ".search-super-content-messages",
+    ".search-group-messages",
+)
+_SEARCH_ALLOWED_CONTAINERS = frozenset(_SEARCH_GLOBAL_CONTAINERS + _SEARCH_LEGACY_CONTAINERS)
+_SAFE_PLAYWRIGHT_LOG_CUES = (
+    "intercepts pointer events",
+    "not visible",
+    "not enabled",
+    "not stable",
+    "timed out",
+    "timeout",
+    "detached",
+    "target page",
+    "closed",
+)
+_SENSITIVE_LOG_DOM_RE = re.compile(r"[<>@|]|----|M\.[A-Za-z0-9._+/=!*-]{20,}")
 
 _BOT_ORDER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])ORDER[A-Za-z0-9]{4,32}(?![A-Za-z0-9])", re.IGNORECASE)
 _BOT_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -498,7 +523,7 @@ def extract_bot_order_delivery(
                 }
             continue
 
-        for cand in ordered[idx + 1 : idx + 3]:
+        for cand in ordered[idx + 1 : idx + 5]:
             cand_mid = cand["id"]
             if cand_mid <= anchor_mid:
                 continue
@@ -620,6 +645,18 @@ def sanitize_tg_error(exc_or_msg: Any, secrets: Iterable[str] = ()) -> str:
     if len(text) > 240:
         return text[:237].rstrip() + "..."
     return text
+
+
+def _sanitize_tg_log_error(exc_or_msg: Any, secrets: Iterable[str] = ()) -> str:
+    sanitized = sanitize_tg_error(exc_or_msg, secrets)
+    raw_text = str(exc_or_msg or "")
+    if _SENSITIVE_LOG_DOM_RE.search(raw_text) or _SENSITIVE_LOG_DOM_RE.search(sanitized):
+        cls_name = type(exc_or_msg).__name__ if isinstance(exc_or_msg, BaseException) else "Error"
+        low = raw_text.lower()
+        cues = [cue for cue in _SAFE_PLAYWRIGHT_LOG_CUES if cue in low]
+        summary = ", ".join(cues) if cues else "<redacted>"
+        return f"{cls_name}: {summary}"[:240]
+    return sanitized
 
 
 def _run_async(coro_factory: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
@@ -1420,8 +1457,10 @@ class PlaywrightTelegramWebForwarder:
             return extract_bot_order_delivery(seen_by_mid.values(), norm_order)
 
         settle_until = min(deadline, time.monotonic() + 2.0)
+        settle_attempts = 0
         match = await _scan()
-        while match is None and not seen_by_mid and time.monotonic() < settle_until:
+        while match is None and len(seen_by_mid) < 2 and settle_attempts < 8 and time.monotonic() < settle_until:
+            settle_attempts += 1
             await page.wait_for_timeout(300)
             match = await _scan()
         if match is not None:
@@ -1464,43 +1503,236 @@ class PlaywrightTelegramWebForwarder:
 
         if time.monotonic() < deadline - 4.0:
             try:
-                search_btn = page.locator(
-                    '.chat.active .topbar button[aria-label="Search"], '
-                    '.chat.active .topbar .btn-icon.tgico-search'
-                ).first
-                if await search_btn.count() > 0:
-                    await search_btn.click(timeout=4000)
-                    await page.wait_for_timeout(300)
-                    search_input = page.locator(
-                        '.topbar-search-input input, input.topbar-search-input, .topbar-search-input'
-                    ).first
-                    if await search_input.count() > 0:
-                        await search_input.click(timeout=3000)
-                        await page.keyboard.press("Control+A")
-                        await page.keyboard.press("Backspace")
-                        await page.keyboard.insert_text(norm_order)
-                        await page.keyboard.press("Enter")
-                        await page.wait_for_timeout(1200)
-                        match = await _scan()
-                        if match is not None:
-                            return match
-                        hit_items = page.locator(
-                            '.topbar-search-results [data-mid], '
-                            '.search-super-content-messages [data-mid], '
-                            '.search-group-messages [data-mid]'
+                order_re = re.compile(rf"(?<![A-Za-z0-9]){re.escape(norm_order)}(?![A-Za-z0-9])", re.IGNORECASE)
+
+                async def _is_search_input_visible() -> bool:
+                    return bool(
+                        await page.evaluate(
+                            """() => {
+                                for (const el of document.querySelectorAll('input.topbar-search-input, .topbar-search-input input')) {
+                                    const rect = el.getBoundingClientRect();
+                                    if (rect.width > 0 && rect.height > 0) return true;
+                                }
+                                return false;
+                            }"""
                         )
-                        hit_count = min(int(await hit_items.count()), 5)
-                        for hit_idx in range(hit_count):
-                            if time.monotonic() >= deadline - 2.0:
+                    )
+
+                search_input = page.locator(
+                    'input.topbar-search-input, .topbar-search-input input, .topbar-search-input'
+                ).first
+                input_ready = await _is_search_input_visible()
+                if not input_ready:
+                    search_btn = page.locator(
+                        '.chat.active .topbar button[aria-label="Search"], '
+                        '.chat.active .topbar .btn-icon.tgico-search'
+                    ).first
+                    if await search_btn.count() > 0:
+                        await search_btn.click(timeout=4000)
+                        for _wait_idx in range(4):
+                            await page.wait_for_timeout(300)
+                            input_ready = await _is_search_input_visible()
+                            if input_ready:
                                 break
-                            candidate_hit = hit_items.nth(hit_idx) if hasattr(hit_items, "nth") else hit_items.first
+                if input_ready and await search_input.count() > 0:
+                    await search_input.click(timeout=3000)
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.press("Backspace")
+                    await page.keyboard.insert_text(norm_order)
+                    await page.keyboard.press("Enter")
+                    await page.wait_for_timeout(400)
+                    match = await _scan()
+                    if match is not None:
+                        return match
+
+                    async def _collect_search_hits() -> list[dict[str, Any]]:
+                        raw_hits = await page.evaluate(
+                            """({ targetPeer }) => {
+                                const globalSelectors = [
+                                    '.topbar-search-left-results-list [data-mid]',
+                                    '.topbar-search-left-chatlist [data-mid]',
+                                ];
+                                const legacySelectors = [
+                                    '.topbar-search-results [data-mid]',
+                                    '.search-super-content-messages [data-mid]',
+                                    '.search-group-messages [data-mid]',
+                                ];
+                                const seen = new Set();
+                                const hits = [];
+                                const collect = (selector, requirePeer) => {
+                                    const container = selector.replace(/\\s+\\[data-mid\\]$/, '');
+                                    for (const el of document.querySelectorAll(selector)) {
+                                        if (el.closest && el.closest('#column-right')) continue;
+                                        const midRaw = (el.getAttribute('data-mid') || '').trim();
+                                        if (!/^\\d+$/.test(midRaw)) continue;
+                                        const mid = Number(midRaw);
+                                        if (!Number.isSafeInteger(mid) || mid <= 0) continue;
+                                        const peerAttr = (el.getAttribute('data-peer-id') || '').trim();
+                                        if (requirePeer) {
+                                            if (peerAttr !== targetPeer) continue;
+                                        } else if (peerAttr && peerAttr !== targetPeer) {
+                                            continue;
+                                        }
+                                        const key = `${peerAttr || targetPeer}:${mid}`;
+                                        if (seen.has(key)) continue;
+                                        seen.add(key);
+                                        const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+                                        hits.push({
+                                            mid,
+                                            peer_id: peerAttr,
+                                            container,
+                                            text,
+                                        });
+                                    }
+                                };
+                                for (const sel of globalSelectors) collect(sel, true);
+                                for (const sel of legacySelectors) collect(sel, false);
+                                return hits;
+                            }""",
+                            {"targetPeer": target},
+                        )
+                        if not isinstance(raw_hits, list):
+                            return []
+                        return [item for item in raw_hits if isinstance(item, dict)]
+
+                    hits: list[dict[str, Any]] = []
+                    search_wait_until = min(deadline - 2.5, time.monotonic() + 3.0)
+                    extra_settle_done = False
+                    for _search_attempt in range(10):
+                        hits = await _collect_search_hits()
+                        has_non_summary_order_hit = False
+                        has_completion_order_hit = False
+                        for hit in hits:
+                            hit_text = str(hit.get("text") or "")
+                            if order_re.search(hit_text):
+                                other_orders = {
+                                    tok.upper()
+                                    for tok in _BOT_ORDER_TOKEN_RE.findall(hit_text)
+                                    if tok.upper() != norm_order
+                                }
+                                if not other_orders and not _BOT_FIND_SUMMARY_RE.search(hit_text):
+                                    has_non_summary_order_hit = True
+                                    if any(cue in hit_text.lower() for cue in _BOT_COMPLETION_CUES):
+                                        has_completion_order_hit = True
+                                        break
+                        if has_completion_order_hit:
+                            break
+                        if has_non_summary_order_hit:
+                            if extra_settle_done:
+                                break
+                            extra_settle_done = True
+                        if time.monotonic() >= search_wait_until:
+                            break
+                        await page.wait_for_timeout(300)
+
+                    def _rank_search_hit(item: dict[str, Any]) -> Optional[tuple[int, int]]:
+                        text = str(item.get("text") or "")
+                        low = text.lower()
+                        try:
+                            mid = int(item.get("mid"))
+                        except (TypeError, ValueError):
+                            return None
+                        if mid <= 0:
+                            return None
+                        has_order = bool(order_re.search(text))
+                        other_orders = {
+                            tok.upper() for tok in _BOT_ORDER_TOKEN_RE.findall(text) if tok.upper() != norm_order
+                        }
+                        if not has_order and other_orders:
+                            return None
+                        if (
+                            has_order
+                            and not other_orders
+                            and not _BOT_FIND_SUMMARY_RE.search(text)
+                            and any(cue in low for cue in _BOT_COMPLETION_CUES)
+                        ):
+                            tier = 0
+                        elif (
+                            has_order
+                            and not other_orders
+                            and not _BOT_FIND_SUMMARY_RE.search(text)
+                            and not _has_bot_reject_cue(text, allow_english_words=True)
+                        ):
+                            tier = 1
+                        elif has_order and not other_orders and not _BOT_FIND_SUMMARY_RE.search(text):
+                            tier = 2
+                        elif has_order:
+                            tier = 3
+                        else:
+                            tier = 4
+                        return (tier, -mid)
+
+                    ranked_all: list[tuple[tuple[int, int], dict[str, Any]]] = []
+                    for item in hits:
+                        rank = _rank_search_hit(item)
+                        if rank is not None:
+                            ranked_all.append((rank, item))
+                    if any(rank[0] <= 3 for rank, _ in ranked_all):
+                        ranked_all = [pair for pair in ranked_all if pair[0][0] <= 3]
+                    ranked_all.sort(key=lambda pair: pair[0])
+                    candidate_hits = [item for _, item in ranked_all[:20]]
+
+                    for item in candidate_hits:
+                        if time.monotonic() >= deadline - 2.0:
+                            break
+                        mid = int(item["mid"])
+                        container = str(item.get("container") or "").strip()
+                        peer_attr = str(item.get("peer_id") or "").strip()
+                        if container and container not in _SEARCH_ALLOWED_CONTAINERS:
+                            continue
+                        if peer_attr and not NUMERIC_PEER_RE.match(peer_attr):
+                            continue
+                        if container in _SEARCH_GLOBAL_CONTAINERS:
+                            if peer_attr != target:
+                                continue
+                        elif peer_attr and peer_attr != target:
+                            continue
+                        if container and peer_attr:
+                            hit_selector = f'{container} [data-peer-id="{peer_attr}"][data-mid="{mid}"]'
+                        elif container:
+                            hit_selector = f'{container} [data-mid="{mid}"]'
+                        else:
+                            hit_selector = f'[data-mid="{mid}"]'
+                        try:
+                            candidate_hit = page.locator(hit_selector).first
+                            if await candidate_hit.count() == 0:
+                                continue
                             await candidate_hit.click(timeout=4000)
-                            await page.wait_for_timeout(800)
+                        except Exception as exc:
+                            logger.warning(
+                                "tg web search hit click failed order=%s mid=%d error=%s",
+                                norm_order,
+                                mid,
+                                _sanitize_tg_log_error(exc, self._secrets((target,))),
+                            )
+                            continue
+                        click_wait_until = min(deadline - 1.5, time.monotonic() + 1.5)
+                        for _poll_idx in range(3):
+                            await page.wait_for_timeout(500)
+                            active_peer = str(
+                                await page.evaluate(
+                                    "() => (document.querySelector('.chat.active .topbar .peer-title, .chat.active .chat-info .peer-title')?.getAttribute('data-peer-id') || '').trim()"
+                                )
+                                or ""
+                            )
+                            if not active_peer:
+                                if time.monotonic() >= click_wait_until:
+                                    break
+                                continue
+                            if active_peer != target:
+                                await self._open_target_chat(page, deadline, target=target, require_composer=False)
+                                break
                             match = await _scan()
                             if match is not None:
                                 return match
-            except Exception:
-                pass
+                            if time.monotonic() >= click_wait_until:
+                                break
+            except Exception as exc:
+                logger.warning(
+                    "tg web search failed order=%s error=%s",
+                    norm_order,
+                    _sanitize_tg_log_error(exc, self._secrets((target,))),
+                )
 
         return None
 

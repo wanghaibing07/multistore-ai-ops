@@ -1770,3 +1770,503 @@ def test_bot_delivery_multi_code_blocks_advisory_skip_gap_and_secret_redaction(t
         web_fwd.fetch_order_delivery("ORDERBOOM2")
     assert "9988776655" not in str(web_err.value)
     assert str(profile_dir) not in str(web_err.value)
+
+
+def test_extract_bot_order_delivery_widened_neighbor_window_and_guards():
+    for offset in (3, 4):
+        msgs = [
+            {"id": 100, "is_out": False, "text": f"✅ Order ORDERNEIGH{offset} completed!", "code_blocks": []},
+            *[
+                {"id": 100 + step, "is_out": False, "text": f"Notice step {step}", "code_blocks": []}
+                for step in range(1, offset)
+            ],
+            {
+                "id": 100 + offset,
+                "is_out": False,
+                "text": f"neigh{offset}@example.com | NeighPass!{offset} | NEIGH2FA{offset}",
+                "code_blocks": [],
+            },
+        ]
+        hit = extract_bot_order_delivery(msgs, f"ORDERNEIGH{offset}")
+        assert hit is not None
+        assert hit["delivery_message_id"] == 100 + offset
+
+    too_far = [
+        {"id": 200, "is_out": False, "text": "✅ Order ORDERNEIGH5 completed!", "code_blocks": []},
+        {"id": 201, "is_out": False, "text": "Notice 1", "code_blocks": []},
+        {"id": 202, "is_out": False, "text": "Notice 2", "code_blocks": []},
+        {"id": 203, "is_out": False, "text": "Notice 3", "code_blocks": []},
+        {"id": 204, "is_out": False, "text": "Notice 4", "code_blocks": []},
+        {"id": 205, "is_out": False, "text": "far5@example.com | FarPass!5 | FAR2FA5", "code_blocks": []},
+    ]
+    assert extract_bot_order_delivery(too_far, "ORDERNEIGH5") is None
+
+    blocked_by_other_order = [
+        {"id": 300, "is_out": False, "text": "✅ Order ORDERBLK1 completed!", "code_blocks": []},
+        {"id": 301, "is_out": False, "text": "Notice 1", "code_blocks": []},
+        {"id": 302, "is_out": False, "text": "Order ORDEROTHER9 pending", "code_blocks": []},
+        {"id": 303, "is_out": False, "text": "blk1@example.com | BlkPass!1 | BLK2FA1", "code_blocks": []},
+    ]
+    assert extract_bot_order_delivery(blocked_by_other_order, "ORDERBLK1") is None
+
+    blocked_by_reject = [
+        {"id": 400, "is_out": False, "text": "✅ Order ORDERBLK2 completed!", "code_blocks": []},
+        {"id": 401, "is_out": False, "text": "Notice 1", "code_blocks": []},
+        {"id": 402, "is_out": False, "text": "已退款", "code_blocks": []},
+        {"id": 403, "is_out": False, "text": "blk2@example.com | BlkPass!2 | BLK2FA2", "code_blocks": []},
+    ]
+    assert extract_bot_order_delivery(blocked_by_reject, "ORDERBLK2") is None
+
+    blocked_by_gap = [
+        {"id": 500, "is_out": False, "text": "✅ Order ORDERBLK3 completed!", "code_blocks": []},
+        {"id": 501, "is_out": False, "text": "Notice 1", "code_blocks": []},
+        {"id": 1002, "is_out": False, "text": "blk3@example.com | BlkPass!3 | BLK2FA3", "code_blocks": []},
+    ]
+    assert extract_bot_order_delivery(blocked_by_gap, "ORDERBLK3") is None
+
+
+def test_playwright_web_search_modern_hits_ranking_settle_and_guards(tmp_path: Path, caplog):
+    profile_dir = tmp_path / "tg_search_profile"
+    profile_dir.mkdir()
+
+    class _SearchLocator:
+        def __init__(self, page: "_SearchWebPage", selector: str) -> None:
+            self.page = page
+            self.selector = selector
+
+        @property
+        def first(self) -> "_SearchLocator":
+            return self
+
+        async def count(self) -> int:
+            if "data-mid=" in self.selector:
+                return 1 if self.page.selector_exists(self.selector) else 0
+            return 1
+
+        async def click(self, **kwargs: Any) -> None:
+            self.page.clicks.append(self.selector)
+            await self.page.on_click(self.selector)
+
+    class _SearchWebPage(_FakeWebPage):
+        def __init__(
+            self,
+            *,
+            search_input_open: bool = True,
+            bubble_batches: list[list[dict[str, Any]]] | None = None,
+            hit_batches: list[list[dict[str, Any]]] | None = None,
+            click_bubbles: dict[int, list[dict[str, Any]]] | None = None,
+            click_active_peer: dict[int, str] | None = None,
+            raise_on_search: bool = False,
+            **kwargs: Any,
+        ) -> None:
+            super().__init__(**kwargs)
+            self.search_input_open = search_input_open
+            self.bubble_batches = list(bubble_batches or [[]])
+            self.bubble_idx = 0
+            self.bubbles: list[dict[str, Any]] = list(self.bubble_batches[0])
+            self.hit_batches = list(hit_batches or [[]])
+            self.hit_idx = 0
+            self.click_bubbles = click_bubbles or {}
+            self.click_active_peer = click_active_peer or {}
+            self.raise_on_search = raise_on_search
+            self.reopen_count = 0
+            self.last_hits: list[dict[str, Any]] = []
+
+        def locator(self, selector: str) -> _SearchLocator:
+            return _SearchLocator(self, selector)
+
+        def selector_exists(self, selector: str) -> bool:
+            return any(
+                f'[data-mid="{item["mid"]}"]' in selector
+                and (
+                    not item.get("container")
+                    or item["container"] in selector
+                )
+                and (
+                    not item.get("peer_id")
+                    or f'[data-peer-id="{item["peer_id"]}"]' in selector
+                )
+                for item in self.last_hits
+            )
+
+        async def on_click(self, selector: str) -> None:
+            if "data-mid=" in selector:
+                for mid, peer in self.click_active_peer.items():
+                    if f'[data-mid="{mid}"]' in selector:
+                        self.active_peer = peer
+                for mid, batch in self.click_bubbles.items():
+                    if f'[data-mid="{mid}"]' in selector:
+                        self.bubbles = list(batch)
+                        self.bubble_batches = [list(batch)]
+                        self.bubble_idx = 0
+
+        async def goto(self, url: str, **kwargs: Any) -> None:
+            await super().goto(url, **kwargs)
+            if self.active_peer != self.target_peer:
+                self.reopen_count += 1
+                self.active_peer = self.target_peer
+
+        async def evaluate(self, script: str, arg: Any = None) -> Any:
+            if "getBoundingClientRect" in script and "topbar-search-input" in script:
+                if self.raise_on_search:
+                    raise RuntimeError(f"search boom peer={self.target_peer} profile={profile_dir}")
+                return self.search_input_open
+            if "globalSelectors" in script and "topbar-search-left-results-list" in script:
+                target_peer = str((arg or {}).get("targetPeer") or "")
+                batch = self.hit_batches[min(self.hit_idx, len(self.hit_batches) - 1)]
+                self.hit_idx += 1
+                seen: set[str] = set()
+                collected: list[dict[str, Any]] = []
+                for item in batch:
+                    if item.get("in_column_right"):
+                        continue
+                    peer_attr = str(item.get("peer_id") or "")
+                    container = str(item.get("container") or "")
+                    require_peer = "left-results-list" in container or "left-chatlist" in container
+                    if require_peer:
+                        if peer_attr != target_peer:
+                            continue
+                    elif peer_attr and peer_attr != target_peer:
+                        continue
+                    key = f"{peer_attr or target_peer}:{item['mid']}"
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    collected.append(
+                        {
+                            "mid": item["mid"],
+                            "peer_id": peer_attr,
+                            "container": container,
+                            "text": item["text"],
+                        }
+                    )
+                self.last_hits = collected
+                return collected
+            if "querySelectorAll('.chat.active .bubble[data-mid]')" in script and "codeBlocks" in script:
+                idx = min(self.bubble_idx, len(self.bubble_batches) - 1)
+                self.bubble_idx += 1
+                self.bubbles = list(self.bubble_batches[idx])
+                return self.bubbles
+            if "scroller.scrollTop = 0" in script:
+                return False
+            if (
+                "composerVisible" not in script
+                and ".topbar .peer-title" in script
+                and "getAttribute('data-peer-id')" in script
+            ):
+                return self.active_peer
+            return await super().evaluate(script, arg)
+
+    def _make_fwd(page: _SearchWebPage) -> PlaywrightTelegramWebForwarder:
+        return PlaywrightTelegramWebForwarder(
+            enabled=False,
+            profile_dir=str(profile_dir),
+            target="",
+            bot_delivery_enabled=True,
+            bot_target="7766554433",
+            timeout_seconds=15.0,
+            min_interval_seconds=0.0,
+            page_factory=_page_ctx_factory(page),
+        )
+
+    # 1) Single initial bubble waits until second bubble renders instead of exiting early
+    settle_page = _SearchWebPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        bubble_batches=[
+            [{"id": 1001, "is_out": False, "text": "✅ Order ORDERSETTLE1 completed!", "code_blocks": []}],
+            [
+                {"id": 1001, "is_out": False, "text": "✅ Order ORDERSETTLE1 completed!", "code_blocks": []},
+                {"id": 1002, "is_out": False, "text": "settle@example.com | SettlePass!1 | SETTLE2FA", "code_blocks": []},
+            ],
+        ],
+    )
+    settle_hit = _make_fwd(settle_page).fetch_order_delivery("ORDERSETTLE1")
+    assert settle_hit is not None
+    assert settle_hit["delivery_message_id"] == 1002
+    assert settle_page.clicks == []
+
+    # 2) Reuses open search input, skips column-right/other-peer, dedups modern containers,
+    #    waits past stale hits, keeps summary below real completion hit, handles >5 hits and peer drift
+    order_id = "ORDERMODERN99"
+    modern_page = _SearchWebPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        search_input_open=True,
+        bubble_batches=[
+            [
+                {"id": 9001, "is_out": False, "text": "Recent noise 1", "code_blocks": []},
+                {"id": 9002, "is_out": False, "text": "Recent noise 2", "code_blocks": []},
+            ]
+        ],
+        hit_batches=[
+            [
+                {
+                    "mid": 8800,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": "Order ORDERSTALE1 completed",
+                }
+            ],
+            [
+                {
+                    "mid": 7700,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Found 1 matching orders for {order_id} completed",
+                }
+            ],
+            [
+                {
+                    "mid": 7700,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Found 1 matching orders for {order_id} completed",
+                },
+                {
+                    "mid": 7701,
+                    "peer_id": "1111111111",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Order {order_id} completed wrong peer",
+                },
+                {
+                    "mid": 7702,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Order {order_id} completed column right",
+                    "in_column_right": True,
+                },
+                *[
+                    {
+                        "mid": 7600 + idx,
+                        "peer_id": "7766554433",
+                        "container": ".topbar-search-left-results-list",
+                        "text": f"Order {order_id} pending update {idx}",
+                    }
+                    for idx in range(6)
+                ],
+                {
+                    "mid": 7500,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"✅ Order {order_id} completed!",
+                },
+                {
+                    "mid": 7500,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-chatlist",
+                    "text": f"✅ Order {order_id} completed duplicate!",
+                },
+            ],
+        ],
+        click_bubbles={
+            7500: [
+                {"id": 7500, "is_out": False, "text": f"✅ Order {order_id} completed!", "code_blocks": []},
+                {"id": 7501, "is_out": False, "text": "modern@example.com | ModernPass!99 | MOD2FA99", "code_blocks": []},
+            ]
+        },
+    )
+    modern_hit = _make_fwd(modern_page).fetch_order_delivery(order_id)
+    assert modern_hit is not None
+    assert modern_hit["delivery_message_id"] == 7501
+    assert not any("aria-label=\"Search\"" in sel for sel in modern_page.clicks)
+    assert any(
+        '.topbar-search-left-results-list [data-peer-id="7766554433"][data-mid="7500"]' in sel
+        for sel in modern_page.clicks
+    )
+    assert not any('[data-mid="7701"]' in sel or '[data-mid="7702"]' in sel for sel in modern_page.clicks)
+
+    # 3) Active peer drift after click reopens the target bot chat
+    drift_page = _SearchWebPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        search_input_open=True,
+        bubble_batches=[
+            [
+                {"id": 9101, "is_out": False, "text": "Unrelated 1", "code_blocks": []},
+                {"id": 9102, "is_out": False, "text": "Unrelated 2", "code_blocks": []},
+            ]
+        ],
+        hit_batches=[
+            [
+                {
+                    "mid": 8100,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": "✅ Order ORDERDRIFT1 completed!",
+                }
+            ]
+        ],
+        click_active_peer={8100: "2222222222"},
+    )
+    assert _make_fwd(drift_page).fetch_order_delivery("ORDERDRIFT1") is None
+    assert drift_page.reopen_count == 1
+
+    # 4) Search exception logs sanitized warning without leaking target or profile path
+    boom_page = _SearchWebPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        raise_on_search=True,
+        bubble_batches=[
+            [
+                {"id": 9201, "is_out": False, "text": "Unrelated 1", "code_blocks": []},
+                {"id": 9202, "is_out": False, "text": "Unrelated 2", "code_blocks": []},
+            ]
+        ],
+    )
+    with caplog.at_level("WARNING"):
+        assert _make_fwd(boom_page).fetch_order_delivery("ORDERBOOMSEARCH") is None
+    assert "tg web search failed" in caplog.text
+    assert "ORDERBOOMSEARCH" in caplog.text
+    assert "7766554433" not in caplog.text
+    assert str(profile_dir) not in caplog.text
+
+    # 5) Prefix/multi-order collisions, sustained summary hits, hidden search input wait,
+    #    Python container/peer guards, blank active_peer skip, and DOM error redaction
+    class _HardenedSearchPage(_SearchWebPage):
+        def __init__(self, *, open_after_polls: int = 0, click_error_msg: str = "", **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self.open_after_polls = open_after_polls
+            self.visibility_checks = 0
+            self.click_error_msg = click_error_msg
+            self.peer_polls = 0
+            self.scan_calls_after_click = 0
+            self.clicked_once = False
+
+        async def on_click(self, selector: str) -> None:
+            if "data-mid=" in selector:
+                self.clicked_once = True
+                if self.click_error_msg:
+                    raise RuntimeError(self.click_error_msg)
+            await super().on_click(selector)
+
+        async def evaluate(self, script: str, arg: Any = None) -> Any:
+            if "getBoundingClientRect" in script and "topbar-search-input" in script:
+                self.visibility_checks += 1
+                return self.visibility_checks > self.open_after_polls
+            if "globalSelectors" in script and "topbar-search-left-results-list" in script:
+                batch = self.hit_batches[min(self.hit_idx, len(self.hit_batches) - 1)]
+                self.hit_idx += 1
+                self.last_hits = list(batch)
+                return list(batch)
+            if (
+                "composerVisible" not in script
+                and ".topbar .peer-title" in script
+                and "getAttribute('data-peer-id')" in script
+            ):
+                self.peer_polls += 1
+                return "" if self.peer_polls == 1 else self.active_peer
+            if (
+                self.clicked_once
+                and "querySelectorAll('.chat.active .bubble[data-mid]')" in script
+                and "codeBlocks" in script
+            ):
+                self.scan_calls_after_click += 1
+            return await super().evaluate(script, arg)
+
+    short_order = "ORDER1234"
+    boundary_page = _HardenedSearchPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        open_after_polls=2,
+        bubble_batches=[
+            [
+                {"id": 9301, "is_out": False, "text": "Unrelated 1", "code_blocks": []},
+                {"id": 9302, "is_out": False, "text": "Unrelated 2", "code_blocks": []},
+            ]
+        ],
+        hit_batches=[
+            [
+                {
+                    "mid": 8900,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": "ORDER12345 completed!",
+                },
+                {
+                    "mid": 8899,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": "Orders ORDER1234 and ORDER9999 completed!",
+                },
+                {
+                    "mid": 8898,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Found 1 matching orders for {short_order} completed",
+                },
+            ],
+            [
+                {
+                    "mid": 8898,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Found 1 matching orders for {short_order} completed",
+                }
+            ],
+            [
+                {
+                    "mid": 8897,
+                    "peer_id": "7766554433",
+                    "container": ".untrusted-container",
+                    "text": f"Order {short_order} completed!",
+                },
+                {
+                    "mid": 8896,
+                    "peer_id": '7766554433"] [data-x="1',
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"Order {short_order} completed!",
+                },
+                {
+                    "mid": 8800,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": f"✅ Order {short_order} completed!",
+                },
+            ],
+        ],
+        click_bubbles={
+            8800: [
+                {"id": 8800, "is_out": False, "text": f"✅ Order {short_order} completed!", "code_blocks": []},
+                {"id": 8801, "is_out": False, "text": "bound@example.com | BoundPass!1 | BOUND2FA", "code_blocks": []},
+            ]
+        },
+    )
+    bound_hit = _make_fwd(boundary_page).fetch_order_delivery(short_order)
+    assert bound_hit is not None
+    assert bound_hit["delivery_message_id"] == 8801
+    assert any('aria-label="Search"' in sel for sel in boundary_page.clicks)
+    assert boundary_page.visibility_checks >= 3
+    assert boundary_page.scan_calls_after_click == 1
+    assert not any('[data-mid="8900"]' in sel or '[data-mid="8899"]' in sel for sel in boundary_page.clicks)
+    assert not any('.untrusted-container' in sel or 'data-x=' in sel for sel in boundary_page.clicks)
+
+    caplog.clear()
+    dom_err_page = _HardenedSearchPage(
+        target_peer="7766554433",
+        active_peer="7766554433",
+        click_error_msg='<div data-mid="1">secret@example.com | SecretPass!1</div> intercepts pointer events',
+        bubble_batches=[
+            [
+                {"id": 9401, "is_out": False, "text": "Unrelated 1", "code_blocks": []},
+                {"id": 9402, "is_out": False, "text": "Unrelated 2", "code_blocks": []},
+            ]
+        ],
+        hit_batches=[
+            [
+                {
+                    "mid": 8700,
+                    "peer_id": "7766554433",
+                    "container": ".topbar-search-left-results-list",
+                    "text": "✅ Order ORDERDOMERR1 completed!",
+                }
+            ]
+        ],
+    )
+    with caplog.at_level("WARNING"):
+        assert _make_fwd(dom_err_page).fetch_order_delivery("ORDERDOMERR1") is None
+    assert "tg web search hit click failed" in caplog.text
+    assert "intercepts pointer events" in caplog.text
+    assert "secret@example.com" not in caplog.text
+    assert "SecretPass!1" not in caplog.text
+    assert "<div" not in caplog.text

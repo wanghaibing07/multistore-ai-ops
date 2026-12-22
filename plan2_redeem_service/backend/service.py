@@ -17,7 +17,7 @@ from email.message import EmailMessage
 from email.utils import make_msgid, parseaddr
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from .agiso import (
     AOPIC_AUTO_SEND_SUCCESS,
@@ -683,6 +683,19 @@ PLAN2_CODE_RE = sync_sku_registry(SKUS)
 _DELIVERY_URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 _DELIVERY_KV_RE = re.compile(r"^\s*([A-Za-z0-9_\u4e00-\u9fff /().-]{1,36}?)\s*[:：]\s*(.+?)\s*$")
 _TOTP_SECRET_RE = re.compile(r"^[A-Za-z2-7]+={0,6}$")
+_MS_OAUTH_TOKEN_RE = re.compile(r"^M\.[A-Za-z0-9._+/=!*-]{80,2048}\Z")
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_GPT_LINE_PREFIX_RE = re.compile(r"^(?:chat)?gpt$", re.IGNORECASE)
+_GPT_HOTMAIL_PREAMBLE_RE = re.compile(
+    r"^\s*full[\s|]+(?:hotmail|outlook)(?:[\s|]+account)?[\s|]+provided\b([^:\r\n]{0,160}?):\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+_GPT_PRO_PASSWORD_RE = re.compile(r"[!-~]{8,128}")
+_GPT_PRO_ALPHA_ONLY_RE = re.compile(r"[a-zA-Z_-]+")
+_GPT_PREAMBLE_REJECT_RE = re.compile(
+    r"\b(?:pending|processing|cancelled|canceled|refunded|failed)\b",
+    re.IGNORECASE,
+)
 _TOP_LEVEL_DELIVERY_KEYS = (
     "url",
     "link",
@@ -1057,6 +1070,14 @@ class Service:
             return None, "NOT_FOUND", attempt_count
         delivery = self._safe_delivery({"accounts": [credential_text]}, sku_key=row["sku_key"])
         if not self._has_delivery_credentials(delivery):
+            logger.warning(
+                "tg bot delivery unparseable code=%s order=%s sku=%s source=%s length=%d",
+                row.get("code"),
+                upstream_order_code,
+                row.get("sku_key"),
+                str(fetched.get("source") or ""),
+                len(credential_text),
+            )
             return None, "UNPARSEABLE", attempt_count
         self._clear_tg_bot_delivery_state(upstream_order_code)
         return delivery, None, attempt_count
@@ -5012,6 +5033,146 @@ class Service:
         return True
 
     @staticmethod
+    def _looks_like_ms_oauth_token(value: str) -> bool:
+        raw = (value or "").strip()
+        if not _MS_OAUTH_TOKEN_RE.fullmatch(raw):
+            return False
+        body = raw[2:]
+        return any(ch.isdigit() for ch in body) and any(ch.isalpha() for ch in body)
+
+    @staticmethod
+    def _looks_like_uuid(value: str) -> bool:
+        return bool(_UUID_RE.fullmatch((value or "").strip()))
+
+    @classmethod
+    def _is_valid_pro_password(cls, password: str) -> bool:
+        return bool(
+            _GPT_PRO_PASSWORD_RE.fullmatch(password)
+            and not cls._looks_like_url(password)
+            and not is_valid_email(password)
+            and not cls._looks_like_ms_oauth_token(password)
+            and not cls._looks_like_uuid(password)
+            and not _GPT_PRO_ALPHA_ONLY_RE.fullmatch(password)
+        )
+
+    @classmethod
+    def _expand_structured_extra_tokens(cls, extra: str) -> list[str]:
+        cleaned = (extra or "").strip()
+        if not cleaned:
+            return []
+        tokens = cleaned.split()
+        if len(tokens) == 1:
+            return tokens
+        if len(tokens) >= 2 and all(
+            cls._looks_like_ms_oauth_token(tok)
+            or cls._looks_like_uuid(tok)
+            or is_valid_email(tok)
+            or cls._looks_like_totp_secret(tok)
+            for tok in tokens
+        ):
+            return tokens
+        return [cleaned]
+
+    @classmethod
+    def _parse_gpt_hotmail_preamble_line(cls, cleaned_line: str) -> Optional[list[str]]:
+        match = _GPT_HOTMAIL_PREAMBLE_RE.match(cleaned_line)
+        if not match:
+            return None
+        preamble = match.group(1) or ""
+        payload = (match.group(2) or "").strip()
+        if "@" in preamble or "://" in preamble or _GPT_PREAMBLE_REJECT_RE.search(preamble):
+            return None
+        if not payload:
+            return None
+        if "\t" in payload:
+            raw_tokens = [part.strip() for part in payload.split("\t")]
+            if len(raw_tokens) < 2 or not all(raw_tokens[:2]):
+                return None
+            tokens = [part for part in raw_tokens if part]
+        elif "----" in payload:
+            raw_tokens = [part.strip() for part in payload.split("----")]
+            if len(raw_tokens) < 2 or not all(raw_tokens[:2]):
+                return None
+            tokens = [part for part in raw_tokens if part]
+        elif "|" in payload:
+            raw_tokens = [part.strip() for part in payload.split("|")]
+            if len(raw_tokens) < 2 or not all(raw_tokens[:2]):
+                return None
+            tokens = [part for part in raw_tokens if part]
+        else:
+            tokens = payload.split()
+        if len(tokens) < 3:
+            return None
+        expanded_extras: list[str] = []
+        for raw_tok in tokens[2:]:
+            expanded_extras.extend(cls._expand_structured_extra_tokens(raw_tok))
+        tokens = tokens[:2] + expanded_extras
+        if not (3 <= len(tokens) <= 5):
+            return None
+        if not is_valid_email(tokens[0]) or not cls._is_valid_pro_password(tokens[1]):
+            return None
+        has_ms_oauth = False
+        has_uuid = False
+        has_recovery = False
+        has_totp = False
+        for tok in tokens[2:]:
+            if cls._looks_like_ms_oauth_token(tok) and not has_ms_oauth:
+                has_ms_oauth = True
+            elif cls._looks_like_uuid(tok) and not has_uuid:
+                has_uuid = True
+            elif is_valid_email(tok) and not has_recovery:
+                has_recovery = True
+            elif cls._looks_like_totp_secret(tok) and not has_totp:
+                has_totp = True
+            else:
+                return None
+        if not (has_ms_oauth or (has_totp and not has_uuid and not has_recovery)):
+            return None
+        return tokens
+
+    @classmethod
+    def _append_account_extras(
+        cls,
+        extras: Iterable[str],
+        creds: list[dict[str, str]],
+        *,
+        is_gpt: bool,
+        delivery_format: str,
+        prefix: str,
+        has_recovery: bool = False,
+        has_two_factor: bool = False,
+    ) -> None:
+        has_ms_oauth = False
+        has_client_id = False
+        for extra in extras:
+            items = (
+                cls._expand_structured_extra_tokens(extra)
+                if delivery_format == "email_pass"
+                else [extra]
+            )
+            for item in items:
+                if delivery_format == "email_pass" and cls._looks_like_ms_oauth_token(item) and not has_ms_oauth:
+                    creds.append({"label": f"{prefix}微软 OAuth 令牌", "value": item})
+                    has_ms_oauth = True
+                elif delivery_format == "email_pass" and cls._looks_like_uuid(item) and not has_client_id:
+                    creds.append({"label": f"{prefix}Client ID", "value": item})
+                    has_client_id = True
+                elif item.lower().startswith("otpauth://totp/") and not has_two_factor:
+                    creds.append({"label": f"{prefix}2FA 密钥", "value": item})
+                    has_two_factor = True
+                elif is_valid_email(item) and not has_recovery:
+                    creds.append({"label": f"{prefix}辅助邮箱", "value": item})
+                    has_recovery = True
+                elif is_gpt and not has_two_factor:
+                    creds.append({"label": f"{prefix}2FA 密钥", "value": item})
+                    has_two_factor = True
+                elif not is_gpt and not has_two_factor and cls._looks_like_totp_secret(item):
+                    creds.append({"label": f"{prefix}2FA 密钥", "value": item})
+                    has_two_factor = True
+                else:
+                    creds.append({"label": f"{prefix}附加信息", "value": item})
+
+    @staticmethod
     def _parse_key_value_token(token: str) -> Optional[tuple[str, str]]:
         cleaned = (token or "").strip()
         if not cleaned or _DELIVERY_URL_RE.match(cleaned):
@@ -5042,9 +5203,26 @@ class Service:
         if is_gpt:
             # Do not shift recovery email / 2FA into an empty password slot.
             delimiter = next((sep for sep in ("\t", "----", "|", ":") if sep in cleaned_line), None)
-            if delimiter and not all(part.strip() for part in cleaned_line.split(delimiter, 2)[:2]):
-                return "", []
-        if "\t" in cleaned_line:
+            if delimiter:
+                raw_slots = [part.strip() for part in cleaned_line.split(delimiter, 3)]
+                if (
+                    delivery_format == "email_pass"
+                    and len(raw_slots) >= 3
+                    and _GPT_LINE_PREFIX_RE.fullmatch(raw_slots[0])
+                    and is_valid_email(raw_slots[1])
+                ):
+                    if not raw_slots[2]:
+                        return "", []
+                elif not all(raw_slots[:2]):
+                    return "", []
+        preamble_parts = (
+            cls._parse_gpt_hotmail_preamble_line(cleaned_line)
+            if is_gpt and delivery_format == "email_pass"
+            else None
+        )
+        if preamble_parts is not None:
+            parts = preamble_parts
+        elif "\t" in cleaned_line:
             parts = [part.strip() for part in cleaned_line.split("\t") if part.strip()]
         elif "----" in cleaned_line:
             parts = [part.strip() for part in cleaned_line.split("----") if part.strip()]
@@ -5062,6 +5240,15 @@ class Service:
             parts = [cleaned_line]
         if not parts:
             return "", []
+        if (
+            preamble_parts is None
+            and is_gpt
+            and delivery_format == "email_pass"
+            and len(parts) >= 3
+            and _GPT_LINE_PREFIX_RE.fullmatch(parts[0])
+            and is_valid_email(parts[1])
+        ):
+            parts = parts[1:]
 
         if delivery_format == "invite_link":
             creds: list[dict[str, str]] = []
@@ -5215,20 +5402,13 @@ class Service:
             {"label": f"{prefix}账号邮箱", "value": parts[0]},
             {"label": f"{prefix}登录密码", "value": parts[1]},
         ]
-        has_recovery = False
-        has_two_factor = False
-        for extra in parts[2:]:
-            if "@" in extra and not has_recovery:
-                creds.append({"label": f"{prefix}辅助邮箱", "value": extra})
-                has_recovery = True
-            elif is_gpt and not has_two_factor:
-                creds.append({"label": f"{prefix}2FA 密钥", "value": extra})
-                has_two_factor = True
-            elif not is_gpt and not has_two_factor and cls._looks_like_totp_secret(extra):
-                creds.append({"label": f"{prefix}2FA 密钥", "value": extra})
-                has_two_factor = True
-            else:
-                creds.append({"label": f"{prefix}附加信息", "value": extra})
+        cls._append_account_extras(
+            parts[2:],
+            creds,
+            is_gpt=is_gpt,
+            delivery_format=delivery_format,
+            prefix=prefix,
+        )
         return parts[0], creds
 
     def _safe_delivery(self, raw: dict[str, Any], sku_key: Optional[str] = None) -> dict[str, Any]:
@@ -5417,7 +5597,8 @@ class Service:
                 )
                 password = _pick(("password",))
                 verify_email = _pick(("verifyEmail", "verify_email", "recoveryEmail"))
-                other_info = _pick(("otherInfo", "other_info", "totp", "twoFactor", "2fa"))
+                other_info = _pick(("otherInfo", "other_info"))
+                two_factor = _pick(("totp", "twoFactor", "2fa"))
                 expiry_text = _pick(("expiryText", "expiry_text"))
                 extras = [
                     (str(key), str(val).strip())
@@ -5440,6 +5621,7 @@ class Service:
                     and not adobe_password
                     and not verify_email
                     and not other_info
+                    and not two_factor
                     and not expiry_text
                     and not extras
                 ):
@@ -5478,10 +5660,23 @@ class Service:
                 if verify_email:
                     credentials.append({"label": f"{prefix}辅助邮箱", "value": verify_email})
                 if other_info:
-                    if not is_gpt and delivery_format == "email_pass" and self._looks_like_totp_secret(other_info):
-                        credentials.append({"label": f"{prefix}2FA 密钥", "value": other_info})
+                    if delivery_format == "email_pass":
+                        self._append_account_extras(
+                            [other_info],
+                            credentials,
+                            is_gpt=is_gpt,
+                            delivery_format=delivery_format,
+                            prefix=prefix,
+                            has_recovery=bool(verify_email),
+                            has_two_factor=bool(two_factor),
+                        )
                     else:
                         credentials.append({"label": f"{prefix}{other_label}", "value": other_info})
+                if two_factor:
+                    if delivery_format == "email_pass" or other_info:
+                        credentials.append({"label": f"{prefix}2FA 密钥", "value": two_factor})
+                    else:
+                        credentials.append({"label": f"{prefix}{other_label}", "value": two_factor})
                 if expiry_text:
                     credentials.append({"label": f"{prefix}有效期", "value": expiry_text})
                 for extra_key, extra_val in extras:
@@ -5495,6 +5690,7 @@ class Service:
                         adobe_password,
                         verify_email,
                         other_info,
+                        two_factor,
                         expiry_text,
                         *(f"{extra_key}:{extra_val}" for extra_key, extra_val in extras),
                     )
@@ -5534,19 +5730,35 @@ class Service:
         if sku_key in _PRO_ACCOUNT_SKUS:
             # A mailbox bundle or free-form instructions can also contain an email.
             # Reject the entire payload instead of exposing unknown fields through raw_lines.
-            labels = [entry["label"] for entry in credentials]
-            if labels not in (["账号邮箱", "登录密码"], ["账号邮箱", "登录密码", "2FA 密钥"]):
-                return {}
-            password = credentials[1]["value"]
             if (
                 len(raw_lines) != 1
+                or len(credentials) < 2
+                or credentials[0]["label"] != "账号邮箱"
+                or credentials[1]["label"] != "登录密码"
                 or not is_valid_email(primary_account)
-                or not re.fullmatch(r"[!-~]{8,128}", password)
-                or self._looks_like_url(password)
-                or is_valid_email(password)
-                or re.fullmatch(r"[a-zA-Z_-]+", password)
-                or (len(credentials) == 3 and not self._looks_like_totp_secret(credentials[2]["value"]))
+                or primary_account != credentials[0]["value"]
+                or not self._is_valid_pro_password(credentials[1]["value"])
             ):
+                return {}
+            extra_entries = credentials[2:]
+            extra_labels = [entry["label"] for entry in extra_entries]
+            if len(extra_labels) != len(set(extra_labels)):
+                return {}
+            if extra_labels in ([], ["2FA 密钥"]):
+                if extra_labels and not self._looks_like_totp_secret(extra_entries[0]["value"]):
+                    return {}
+            elif "微软 OAuth 令牌" in extra_labels and set(extra_labels).issubset(
+                {"微软 OAuth 令牌", "Client ID", "辅助邮箱", "2FA 密钥"}
+            ):
+                validators = {
+                    "微软 OAuth 令牌": self._looks_like_ms_oauth_token,
+                    "Client ID": self._looks_like_uuid,
+                    "辅助邮箱": is_valid_email,
+                    "2FA 密钥": self._looks_like_totp_secret,
+                }
+                if not all(validators[entry["label"]](entry["value"]) for entry in extra_entries):
+                    return {}
+            else:
                 return {}
         if sku_key in CLAUDE_API_VIP2_SKUS and (primary_account or credentials or raw_lines):
             joined_vals = " ".join(str(item.get("value") or "") for item in credentials).lower()

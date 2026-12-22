@@ -1721,3 +1721,176 @@ def test_gpt_pro_200_and_500_async_waiting_tg_delivery_and_agent_catalog(
             "登录密码": "FlagshipPass!2026",
             "2FA 密钥": "TESTONLYEXAMPLEJ",
         }
+
+
+def test_gpt_pro_ms_oauth_formats_validation_and_redacted_unparseable_log(components, caplog):
+    app, *_ = components
+    svc = app.state.service
+    ms_tok = "M.C100_BAY.0.U.SyntheticOnlyToken1234567890!*-._" + "Ab12Cd34Ef56" * 8
+    ms_tok_103 = "M.C100_BAY.0.U." + "Ab12Cd34Ef56" * 7 + "Xy9Z"
+    client_uuid = "11111111-2222-3333-4444-555555555555"
+    acct_email = "buyer.synth@example.com"
+    recovery_email = "recovery.synth@example.com"
+    acct_pass = "SynthPass!2026"
+    totp_32 = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+    full_expected = [
+        ("账号邮箱", acct_email),
+        ("登录密码", acct_pass),
+        ("微软 OAuth 令牌", ms_tok),
+        ("Client ID", client_uuid),
+        ("辅助邮箱", recovery_email),
+    ]
+    four_expected = full_expected[:4]
+
+    for sku_key in ("gpt_pro_100", "gpt_pro_200", "gpt_pro_500"):
+        for raw_line, expected in (
+            (f"Gpt | {acct_email} | {acct_pass} | {ms_tok} | {client_uuid} {recovery_email}", full_expected),
+            (f"ChatGpt | {acct_email} | {acct_pass} | {ms_tok} | {client_uuid} {recovery_email}", full_expected),
+            (
+                f"Full | Hotmail | account | provided | – synth bundle: "
+                f"{acct_email} {acct_pass} {ms_tok} {client_uuid}",
+                four_expected,
+            ),
+            (
+                f"Full | Hotmail | account | provided | – synth bundle: "
+                f"{acct_email} | {acct_pass} | {ms_tok} | {client_uuid} {recovery_email}",
+                full_expected,
+            ),
+            (f"{acct_email} | {acct_pass} | {ms_tok} | {client_uuid} | {recovery_email}", full_expected),
+        ):
+            parsed = svc._safe_delivery({"accounts": [raw_line]}, sku_key=sku_key)
+            assert parsed, f"expected valid delivery for {sku_key}: {raw_line[:40]}"
+            actual = [(item["label"], item["value"]) for item in parsed["credentials"]]
+            assert actual == expected
+            labels = [label for label, _ in actual]
+            assert "2FA 密钥" not in labels
+            assert "附加信息" not in labels
+
+    for raw_dict, expected in (
+        (
+            {"user": acct_email, "password": acct_pass, "otherInfo": ms_tok},
+            [("账号邮箱", acct_email), ("登录密码", acct_pass), ("微软 OAuth 令牌", ms_tok)],
+        ),
+        (
+            {"user": acct_email, "password": acct_pass, "otherInfo": f"{ms_tok} {client_uuid} {recovery_email}"},
+            full_expected,
+        ),
+        (
+            {"user": acct_email, "password": acct_pass, "otherInfo": f"{ms_tok} {totp_32}"},
+            [
+                ("账号邮箱", acct_email),
+                ("登录密码", acct_pass),
+                ("微软 OAuth 令牌", ms_tok),
+                ("2FA 密钥", totp_32),
+            ],
+        ),
+        (
+            {"user": acct_email, "password": acct_pass, "otherInfo": ms_tok, "2fa": totp_32},
+            [
+                ("账号邮箱", acct_email),
+                ("登录密码", acct_pass),
+                ("微软 OAuth 令牌", ms_tok),
+                ("2FA 密钥", totp_32),
+            ],
+        ),
+    ):
+        parsed = svc._safe_delivery({"accounts": [raw_dict]}, sku_key="gpt_pro_200")
+        assert parsed
+        assert [(item["label"], item["value"]) for item in parsed["credentials"]] == expected
+
+    otpauth_uri = f"otpauth://totp/OpenAI:{acct_email}?secret=JBSWY3DPEHPK3PXP&issuer=OpenAI"
+    for otpauth_dict in (
+        {"user": acct_email, "password": acct_pass, "totp": otpauth_uri},
+        {"user": acct_email, "password": acct_pass, "otherInfo": otpauth_uri},
+    ):
+        parsed_plus = svc._safe_delivery({"accounts": [otpauth_dict]}, sku_key="gpt_plus_apple")
+        assert parsed_plus
+        assert [(item["label"], item["value"]) for item in parsed_plus["credentials"]] == [
+            ("账号邮箱", acct_email),
+            ("登录密码", acct_pass),
+            ("2FA 密钥", otpauth_uri),
+        ]
+        assert not svc._safe_delivery({"accounts": [otpauth_dict]}, sku_key="gpt_pro_200")
+
+    for raw_line, expected_extra in (
+        (f"{acct_email} | {acct_pass} | TESTONLYEXAMPLEJ", [("2FA 密钥", "TESTONLYEXAMPLEJ")]),
+        (f"{acct_email} | {acct_pass} | {totp_32}", [("2FA 密钥", totp_32)]),
+        (
+            f"{acct_email} | {acct_pass} | {ms_tok} | {totp_32}",
+            [("微软 OAuth 令牌", ms_tok), ("2FA 密钥", totp_32)],
+        ),
+        (
+            f"{acct_email} | {acct_pass} | {ms_tok} {totp_32}",
+            [("微软 OAuth 令牌", ms_tok), ("2FA 密钥", totp_32)],
+        ),
+    ):
+        parsed = svc._safe_delivery({"accounts": [raw_line]}, sku_key="gpt_pro_200")
+        assert parsed
+        assert [(item["label"], item["value"]) for item in parsed["credentials"]] == [
+            ("账号邮箱", acct_email),
+            ("登录密码", acct_pass),
+            *expected_extra,
+        ]
+
+    for bad_entry in (
+        f"{acct_email} | {acct_pass} | M.Short123",
+        f"{acct_email} | {acct_pass} | M.{'A' * 100}",
+        f"{acct_email} | {acct_pass} | M.{'A1' * 45} bad",
+        f"{acct_email} | {acct_pass} | {ms_tok} | 11111111-2222-3333-4444-notauuid",
+        f"{acct_email} | {acct_pass} | {ms_tok} | bad@@example..com",
+        f"{acct_email} | {acct_pass} | {ms_tok} | {ms_tok}",
+        f"{acct_email} | {acct_pass} | {ms_tok} | {client_uuid} | {client_uuid}",
+        f"{acct_email} | {acct_pass} | {ms_tok} | {recovery_email} | other.synth@example.com",
+        f"Full | Hotmail | account | provided | – note@example.com: {acct_email} {acct_pass} {ms_tok} {client_uuid}",
+        f"Full | Hotmail | account | provided | – https://example.com: {acct_email} {acct_pass} {ms_tok} {client_uuid}",
+        f"Full | Hotmail | account | provided | – pending review: {acct_email} {acct_pass} {ms_tok} {client_uuid}",
+        f"Full | Hotmail | account | provided | – processing: {acct_email} {acct_pass} {ms_tok} {client_uuid}",
+        f"Full | Hotmail | account | provided | – cancelled order: {acct_email} {acct_pass} {ms_tok} {client_uuid}",
+        f"Full | Hotmail | account | provided | – info: {acct_email} alphaonly {ms_tok}",
+        f"Full | Hotmail | account | provided | – info: {acct_email} {acct_pass} {ms_tok} extra note",
+        f"Full | Hotmail | account | provided | – synth: {acct_email} | | {ms_tok_103}",
+        f"Gpt | {acct_email} | | {ms_tok}",
+        f"Gpt | {acct_email} | | {ms_tok_103}",
+        f"ChatGpt | {acct_email} | | JBSWY3DPEHPK3PXP",
+        f"{acct_email} | {ms_tok_103}",
+        f"{acct_email} | {client_uuid}",
+        f"Gpt | not-an-email | {acct_pass} | {ms_tok}",
+        f"{acct_email} | {acct_pass} | {ms_tok} | please wait for verification",
+        f"{acct_email} | {acct_pass} | {recovery_email}",
+        {
+            "user": acct_email,
+            "password": acct_pass,
+            "verifyEmail": recovery_email,
+            "otherInfo": f"{ms_tok} dup@example.com",
+        },
+    ):
+        assert not svc._safe_delivery({"accounts": [bad_entry]}, sku_key="gpt_pro_200"), f"should reject {bad_entry!r}"
+    assert not svc._safe_delivery(
+        {"accounts": [f"Gpt | {acct_email} | | {recovery_email}"]},
+        sku_key="gpt_plus_apple",
+    )
+
+    class _UnparseableTgForwarder:
+        bot_delivery_ready = True
+
+        def fetch_order_delivery(self, order_code: str):
+            return {
+                "credential_text": f"opaque-secret-{order_code}-marker",
+                "order_message_id": 10,
+                "delivery_message_id": 11,
+                "source": "message_text",
+            }
+
+    svc.tg_forwarder = _UnparseableTgForwarder()
+    row = {"code": "GP2H-TEST-UNPA", "sku_key": "gpt_pro_200", "upstream_order_code": "ORDERSYNTHUNPARSE"}
+    with caplog.at_level("WARNING"):
+        delivery, err_code, _attempts = svc._try_fetch_direct_account_delivery_from_tg(
+            row,
+            force=True,
+        )
+    assert delivery is None
+    assert err_code == "UNPARSEABLE"
+    assert "tg bot delivery unparseable" in caplog.text
+    assert "ORDERSYNTHUNPARSE" in caplog.text
+    assert "opaque-secret-" not in caplog.text
