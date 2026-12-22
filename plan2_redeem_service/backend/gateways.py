@@ -743,6 +743,20 @@ class DryRunCanboso:
             "6b1cbe27160111bfb64cde78": {"productId": "6b1cbe27160111bfb64cde78", "name": "ElevenLabs 131K Vibi.Pro", "productType": "account", "price": {"amount": 2.66, "currency": "USD"}, "availability": {"available": 513}},
             "6b1cbde0160111bfb64cc517": {"productId": "6b1cbde0160111bfb64cc517", "name": "ElevenLabs 300K Vibi.Pro", "productType": "account", "price": {"amount": 5.65, "currency": "USD"}, "availability": {"available": 159}},
             "6b1cbf7d160111bfb64d4a64": {"productId": "6b1cbf7d160111bfb64d4a64", "name": "ElevenLabs 1M Vibi.Pro", "productType": "account", "price": {"amount": 10.25, "currency": "USD"}, "availability": {"available": 66}},
+            "6b29da828e937af9c59cbc57": {"productId": "6b29da828e937af9c59cbc57", "name": "Gemini Pro Slot 1m 5TB", "productType": "slot", "price": {"amount": 3.41, "currency": "USD"}, "availability": {"available": 7}, "purchaseRequirements": {"customerEmail": True, "quantityFixed": 1}},
+            "6b26cac64abacf639f92d123": {"productId": "6b26cac64abacf639f92d123", "name": "Gemini Pro Slot 3m", "productType": "slot", "price": {"amount": 13.26, "currency": "USD"}, "availability": {"available": 35}, "purchaseRequirements": {"customerEmail": True, "quantityFixed": 1}},
+            "6ae99887ed6738dee1616ef4": {"productId": "6ae99887ed6738dee1616ef4", "name": "Gemini Plus 12m Link", "productType": "account", "price": {"amount": 2.85, "currency": "USD"}, "availability": {"available": 73}},
+            "6b26ca054abacf639f929a9e": {"productId": "6b26ca054abacf639f929a9e", "name": "Gmail VIP 2FA", "productType": "account", "price": {"amount": 2.28, "currency": "USD"}, "availability": {"available": 180}},
+            "6b29edb2f69ee1a7b37ee72f": {"productId": "6b29edb2f69ee1a7b37ee72f", "name": "Korea Gmail 2009-2023 2FA", "productType": "account", "price": {"amount": 2.66, "currency": "USD"}, "availability": {"available": 309}},
+            "6b29f05af69ee1a7b3805e25": {"productId": "6b29f05af69ee1a7b3805e25", "name": "ChatGPT Plus Apple Pay 1m", "productType": "account", "price": {"amount": 9.44, "currency": "USD"}, "availability": {"available": 125}},
+            "6b09c6c75141b688825cf975": {"productId": "6b09c6c75141b688825cf975", "name": "CapCut Pro 30d Personal New", "productType": "account", "price": {"amount": 1.34, "currency": "USD"}, "availability": {"available": 23}},
+            "6b2827164abacf639ff12c0d": {"productId": "6b2827164abacf639ff12c0d", "name": "CapCut Pro 6-7m", "productType": "account", "price": {"amount": 9.60, "currency": "USD"}, "availability": {"available": 27}},
+            "6b22b7a4c8b23bd3888cf486": {"productId": "6b22b7a4c8b23bd3888cf486", "name": "DeepSeek API $30 1m Vibi", "productType": "account", "price": {"amount": 3.38, "currency": "USD"}, "availability": {"available": 459}},
+            "6b22acbfc8b23bd38888cb3f": {"productId": "6b22acbfc8b23bd38888cb3f", "name": "Gemini API $10 1m Vibi", "productType": "account", "price": {"amount": 1.86, "currency": "USD"}, "availability": {"available": 779}},
+            "6b24191fb8a94f2978802ac2": {"productId": "6b24191fb8a94f2978802ac2", "name": "MiniMax 300K Vibi.Pro", "productType": "account", "price": {"amount": 5.65, "currency": "USD"}, "availability": {"available": 229}},
+            "6b26d0f24abacf639f948522": {"productId": "6b26d0f24abacf639f948522", "name": "Office 365 100GB 5 devices 2y", "productType": "account", "price": {"amount": 3.79, "currency": "USD"}, "availability": {"available": 456}},
+            "6b26d0c54abacf639f94791c": {"productId": "6b26d0c54abacf639f94791c", "name": "Meitu Vip+ 30d", "productType": "account", "price": {"amount": 3.00, "currency": "USD"}, "availability": {"available": 11}},
+            "6b1bae7f160111bfb6028d22": {"productId": "6b1bae7f160111bfb6028d22", "name": "Suno Pro 1m", "productType": "account", "price": {"amount": 5.69, "currency": "USD"}, "availability": {"available": 22}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -794,12 +808,28 @@ class DryRunCanboso:
                     self.idempotent[key] = response
                     return response
                 delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
-            elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21"}:
+            elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21", "6b29f05af69ee1a7b3805e25"}:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
+            elif product_id in {"6b26ca054abacf639f929a9e", "6b29edb2f69ee1a7b37ee72f"}:
+                delivery = {"accounts": [{"user": "gmail-vip-demo@gmail.com", "password": "DryRunGmailVip!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
+            elif product_id == "6ae99887ed6738dee1616ef4":
+                delivery = {"accounts": ["https://one.google.com/ai-student?token=DRYRUNGPLUS12M"]}
             elif product_id == "6b17111e3c147a05e8ec655d":
                 delivery = {"accounts": [{"user": "gmail-old-demo@gmail.com", "password": "DryRunGmailOld!123", "verifyEmail": "old-recovery@example.com"}]}
-            elif product_id == "6b202306c3fc8a99a25ed103":
+            elif product_id in {"6b202306c3fc8a99a25ed103", "6b09c6c75141b688825cf975", "6b2827164abacf639ff12c0d"}:
                 delivery = {"accounts": [{"user": "capcut-pro-demo@example.com", "password": "DryRunCapCut!123"}]}
+            elif product_id == "6b22b7a4c8b23bd3888cf486":
+                delivery = {"accounts": ["https://vibi.top|VIBI-DS30-DRYRUN-01"]}
+            elif product_id == "6b22acbfc8b23bd38888cb3f":
+                delivery = {"accounts": ["https://vibi.top|VIBI-GV10-DRYRUN-01"]}
+            elif product_id == "6b24191fb8a94f2978802ac2":
+                delivery = {"accounts": ["https://vibi.pro|VIBI-MM300K-DRYRUN-01"]}
+            elif product_id == "6b26d0f24abacf639f948522":
+                delivery = {"accounts": [{"user": "o365-demo@example.onmicrosoft.com", "password": "DryRunOffice!123"}]}
+            elif product_id == "6b26d0c54abacf639f94791c":
+                delivery = {"accounts": [{"user": "+84901234567", "password": "DryRunMeitu!123"}]}
+            elif product_id == "6b1bae7f160111bfb6028d22":
+                delivery = {"accounts": [{"user": "suno-demo@example.com", "password": "DryRunSuno!123", "verifyEmail": "suno-recovery@example.com"}]}
             elif product_id == "6b1708b83c147a05e8ea2e75":
                 delivery = {"accounts": ["https://www.canva.com/brand/join?token=DRYRUNCANVA001"]}
             elif product_id == "6b02b72a50b74633a57b789c":

@@ -50,6 +50,20 @@ ACTIVE_CODE_PREFIXES = frozenset(
         "EL13",
         "EL30",
         "EL1M",
+        "GP1M",
+        "GP3M",
+        "GP12",
+        "GMVP",
+        "GMKR",
+        "GPAN",
+        "CC1M",
+        "CC6M",
+        "DS30",
+        "GV10",
+        "MM30",
+        "O365",
+        "MTVP",
+        "SUNO",
     }
 )
 
@@ -328,6 +342,103 @@ VIBI_ELEVENLABS_DELIVERY_GUIDE = (
     "3. 兑换后的语音积分永久不过期；激活码属于一次性消耗凭证，激活后不支持退换，兑换前请确认在 Vibi.Pro 使用。"
 )
 
+GEMINI_PRO_1M_SLOT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接自助填写你自己的 Gmail 邮箱即可，不用在旺旺发邮箱。\n"
+    "\n"
+    "【开通与使用须知】\n"
+    "1. 请先确认你的 Gmail 未加入其他家庭组（可打开 g.co/yourfamily 查看），并关闭付款资料（无需删卡）。\n"
+    "2. 点开提货链接提交个人 Gmail 后，一般 3-7 小时内发出家庭组邀请（最晚 24 小时），收到邮件后请及时点击加入。\n"
+    "3. 含 Gemini Pro、5TB Google One 共享空间、Flow 与反重力权益，享 1 个月全保；请勿随意退组或频繁换绑。"
+)
+
+GEMINI_PRO_3M_SLOT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接自助填写你自己的 Gmail 邮箱即可，不用在旺旺发邮箱。\n"
+    "\n"
+    "【开通与使用须知】\n"
+    "1. 提交个人 Gmail 后，一般 30-60 分钟内发出家庭组邀请（最晚 24 小时），收到邮件后请务必及时接受，邀请过期未加入将无法补发。\n"
+    "2. 含 Gemini Pro 高级模型与每月共享 1k 积分，享 3 个月全保；请注意：本款不对反重力（Antigravity）单独提供保修承诺。\n"
+    "3. 请确认你的 Gmail 未加入其他家庭组，加入后请勿随意退组。"
+)
+
+GEMINI_PLUS_LINK_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Gemini Plus 12个月一次性开通链接。\n"
+    "\n"
+    "【重要前置条件与售后边界】\n"
+    "1. 使用前无需更换 IP，先前往 payments.google.com/gp/w/home/settings 关闭付款资料（不用删卡）。\n"
+    "2. 打开领取到的一次性链接，须自备银行卡或 MOMO 完成订阅绑定；链接仅能使用一次，切勿在多个账号尝试。\n"
+    "3. 本商品仅在下单后 6 小时内提供售后支持，超时或已使用/操作失误不予更换。"
+)
+
+CAPCUT_LONG_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能自助提取 CapCut Pro（6-7个月）账号信息。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，现货数秒内显示账号邮箱与登录密码。\n"
+    "2. 请先将 CapCut 更新至最新版本再登录，建议固定单台设备与稳定网络使用，避免多人共用或频繁退出重登。\n"
+    "3. 质保 6-7 个月 Pro 订阅权限，请勿修改账号邮箱或安全资料；非个人违规异常请联系客服处理。"
+)
+
+VIBI_DEEPSEEK_API_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 DeepSeek API $30 额度兑换码。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 本商品为 Vibi API 聚合分发平台（https://vibi.top）一次性兑换码，并非 DeepSeek 官网直充。\n"
+    "2. 接入文档见 https://api.vibi.top/docs ，余额与限额查询见 https://api.vibi.top/wallet ；高峰忙线时可能切换备用模型（如 Qwen）。\n"
+    "3. 享 1 个月全保；兑换码一旦激活不支持退换，请确认在 Vibi 平台使用。"
+)
+
+VIBI_GEMINI_API_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Gemini API $10 额度兑换码。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 本商品为 Vibi API 聚合分发平台（https://vibi.top）一次性兑换码，并非 Google 官方 API Key。\n"
+    "2. 接入文档见 https://api.vibi.top/docs ，余额与限额查询见 https://api.vibi.top/wallet ；高峰忙线时可能切换备用版本。\n"
+    "3. 享 1 个月全保；兑换码一旦激活不支持退换，请确认在 Vibi 平台使用。"
+)
+
+VIBI_MINIMAX_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接就能秒领 MiniMax 300K 语音积分激活码。\n"
+    "\n"
+    "【兑换与使用说明】\n"
+    "1. 本商品在合作平台 Vibi.Pro（https://vibi.pro）兑换使用，直连 MiniMax 与 ElevenLabs 官方语音模型，并非 MiniMax 官网直充。\n"
+    "2. 兑换入账的语音积分长期有效、月底不清零；激活码为一次性凭证，激活后不支持退换或转移。"
+)
+
+OFFICE_365_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Office 365 成品账号。\n"
+    "\n"
+    "【提货与使用须知】\n"
+    "1. 支持在最多 5 台设备（Windows / macOS / iOS / Android / 平板）使用 Word、Excel、PowerPoint 等组件，享 2 年质保。\n"
+    "2. 请务必妥善保管密码——忘记密码不在保修范围内。\n"
+    "3. 不建议依赖自带的 100GB OneDrive 云盘存放重要资料（可能出现地区/国家提示异常）。"
+)
+
+MEITU_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Meitu Vip+ 美图账号。\n"
+    "\n"
+    "【登录与保修须知】\n"
+    "1. 收到后请立即用手机号与密码登录，注意将默认区号（+86/+852）改为页面给出的正确区号，如密码报错请去除首尾空格手输。\n"
+    "2. 每个账号仅限在 1 台固定设备登录一次——切勿更换设备或重复退出重登，否则失去权限且不予保修。"
+)
+
+SUNO_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Suno Pro 成品账号。\n"
+    "\n"
+    "【提货与使用须知】\n"
+    "1. 提货后显示邮箱与密码（部分批次附辅助邮箱），请在收货后第一时间登录核验 Pro 订阅状态。\n"
+    "2. 本商品仅享 24 小时首登质保，首登成功即质保结束；请妥善保管并固定干净网络使用。"
+)
+
 _AGISO_GUIDE_ALIASES = {
     "adobe_direct": "adobe_account",
     "elevenlabs_vibi": "vibi_elevenlabs",
@@ -430,6 +541,56 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【ElevenLabs 语音积分（Vibi.Pro 兑换）·提货与使用须知】",
         "guide": VIBI_ELEVENLABS_DELIVERY_GUIDE,
     },
+    "gemini_pro_1m_slot": {
+        "link_label": "点链接自助填 Gmail 提货（不用在旺旺发邮箱）：",
+        "section_title": "【Gemini Pro 1个月家庭组席位（5TB）·提货与使用须知】",
+        "guide": GEMINI_PRO_1M_SLOT_DELIVERY_GUIDE,
+    },
+    "gemini_pro_3m_slot": {
+        "link_label": "点链接自助填 Gmail 提货（不用在旺旺发邮箱）：",
+        "section_title": "【Gemini Pro 3个月家庭组席位·提货与使用须知】",
+        "guide": GEMINI_PRO_3M_SLOT_DELIVERY_GUIDE,
+    },
+    "gemini_plus_link": {
+        "link_label": "点链接自助领取 Gemini Plus 12个月开通链接：",
+        "section_title": "【Gemini Plus 12个月开通链接·前置条件与6h售后】",
+        "guide": GEMINI_PLUS_LINK_DELIVERY_GUIDE,
+    },
+    "capcut_long_direct": {
+        "link_label": "点链接自助提取 CapCut Pro（6-7个月）账号信息：",
+        "section_title": "【CapCut Pro 6-7个月成品号·提货与使用须知】",
+        "guide": CAPCUT_LONG_DIRECT_DELIVERY_GUIDE,
+    },
+    "vibi_deepseek_api": {
+        "link_label": "点链接自助提取 DeepSeek API（Vibi兑换码）：",
+        "section_title": "【DeepSeek API $30（Vibi平台兑换）·使用须知】",
+        "guide": VIBI_DEEPSEEK_API_DELIVERY_GUIDE,
+    },
+    "vibi_gemini_api": {
+        "link_label": "点链接自助提取 Gemini API（Vibi兑换码）：",
+        "section_title": "【Gemini API $10（Vibi平台兑换）·使用须知】",
+        "guide": VIBI_GEMINI_API_DELIVERY_GUIDE,
+    },
+    "vibi_minimax": {
+        "link_label": "点链接自助提取 Vibi.Pro 激活码：",
+        "section_title": "【MiniMax 语音 300K（Vibi.Pro兑换）·使用须知】",
+        "guide": VIBI_MINIMAX_DELIVERY_GUIDE,
+    },
+    "office_365_direct": {
+        "link_label": "点链接自助提取 Office 365 成品账号：",
+        "section_title": "【Office 365 成品号（5设备·2年保）·使用须知】",
+        "guide": OFFICE_365_DIRECT_DELIVERY_GUIDE,
+    },
+    "meitu_direct": {
+        "link_label": "点链接自助提取 Meitu Vip+ 账号信息：",
+        "section_title": "【Meitu Vip+ 美图成品号·登录与单设备须知】",
+        "guide": MEITU_DIRECT_DELIVERY_GUIDE,
+    },
+    "suno_direct": {
+        "link_label": "点链接自助提取 Suno Pro 账号信息：",
+        "section_title": "【Suno Pro 成品号·首登验号须知】",
+        "guide": SUNO_DIRECT_DELIVERY_GUIDE,
+    },
     "direct_account": {
         "link_label": "点链接自助提取账号信息：",
         "section_title": "【成品号·自助提货与使用须知】",
@@ -470,6 +631,20 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "elevenlabs_131k": "vibi_elevenlabs",
     "elevenlabs_300k": "vibi_elevenlabs",
     "elevenlabs_1m": "vibi_elevenlabs",
+    "gemini_pro_1m_slot_5tb": "gemini_pro_1m_slot",
+    "gemini_pro_3m_slot": "gemini_pro_3m_slot",
+    "gemini_plus_12m_link": "gemini_plus_link",
+    "gmail_vip_2fa": "gmail_direct",
+    "gmail_kr_aged_2fa": "gmail_direct",
+    "gpt_plus_apple_new": "gpt_plus_direct",
+    "capcut_pro_1m_new": "capcut_direct",
+    "capcut_pro_6_7m": "capcut_long_direct",
+    "deepseek_api_30": "vibi_deepseek_api",
+    "gemini_api_vibi_10": "vibi_gemini_api",
+    "minimax_300k": "vibi_minimax",
+    "office_365_2y": "office_365_direct",
+    "meitu_vip_plus_30d": "meitu_direct",
+    "suno_pro_1m": "suno_direct",
 }
 _REGISTERED_SKU_GUIDES: dict[str, str] = dict(_DEFAULT_SKU_GUIDES)
 

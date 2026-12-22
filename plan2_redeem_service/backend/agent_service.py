@@ -261,11 +261,109 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "min_upstream_reserve": 3,
     },
     "elevenlabs_1m": {
-        "default_price_fen": 9590,
-        "suggested_retail_fen": 11290,
+        "default_price_fen": 12499,
+        "suggested_retail_fen": 13999,
         "agent_enabled": 1,
         "max_qty_per_order": 10,
         "min_upstream_reserve": 2,
+    },
+    "gemini_pro_1m_slot_5tb": {
+        "default_price_fen": 5499,
+        "suggested_retail_fen": 6999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 5,
+        "min_upstream_reserve": 2,
+    },
+    "gemini_pro_3m_slot": {
+        "default_price_fen": 11999,
+        "suggested_retail_fen": 13999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 5,
+        "min_upstream_reserve": 2,
+    },
+    "gemini_plus_12m_link": {
+        "default_price_fen": 2499,
+        "suggested_retail_fen": 2999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 3,
+    },
+    "gmail_vip_2fa": {
+        "default_price_fen": 1799,
+        "suggested_retail_fen": 1999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 5,
+    },
+    "gmail_kr_aged_2fa": {
+        "default_price_fen": 2499,
+        "suggested_retail_fen": 2999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 5,
+    },
+    "gpt_plus_apple_new": {
+        "default_price_fen": 7399,
+        "suggested_retail_fen": 7999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 5,
+    },
+    "capcut_pro_1m_new": {
+        "default_price_fen": 1499,
+        "suggested_retail_fen": 1999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 15,
+        "min_upstream_reserve": 3,
+    },
+    "capcut_pro_6_7m": {
+        "default_price_fen": 8499,
+        "suggested_retail_fen": 9999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 3,
+    },
+    "deepseek_api_30": {
+        "default_price_fen": 3199,
+        "suggested_retail_fen": 3999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 5,
+    },
+    "gemini_api_vibi_10": {
+        "default_price_fen": 2199,
+        "suggested_retail_fen": 2999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 20,
+        "min_upstream_reserve": 5,
+    },
+    "minimax_300k": {
+        "default_price_fen": 4999,
+        "suggested_retail_fen": 5999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 15,
+        "min_upstream_reserve": 3,
+    },
+    "office_365_2y": {
+        "default_price_fen": 3699,
+        "suggested_retail_fen": 4999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 15,
+        "min_upstream_reserve": 5,
+    },
+    "meitu_vip_plus_30d": {
+        "default_price_fen": 2999,
+        "suggested_retail_fen": 3999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 2,
+    },
+    "suno_pro_1m": {
+        "default_price_fen": 4999,
+        "suggested_retail_fen": 5999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 3,
     },
 }
 
@@ -293,22 +391,30 @@ def _b64url_decode(raw: str) -> bytes:
 def _sku_category(sku_key: str) -> str:
     if sku_key.startswith("codex_"):
         return "Codex API"
+    if sku_key.startswith("deepseek_") or sku_key.startswith("gemini_api_"):
+        return "Vibi API"
     if sku_key.startswith("gpt_"):
         return "ChatGPT"
     if sku_key.startswith("claude_"):
         return "Claude API"
-    if sku_key.startswith("ultra_"):
+    if sku_key.startswith("ultra_") or sku_key.startswith("gemini_"):
         return "Google AI"
     if sku_key.startswith("gmail_"):
         return "Gmail"
     if sku_key.startswith("adobe_"):
         return "Adobe"
-    if sku_key.startswith("elevenlabs_"):
-        return "ElevenLabs"
+    if sku_key.startswith("elevenlabs_") or sku_key.startswith("minimax_"):
+        return "语音 AI"
+    if sku_key.startswith("suno_"):
+        return "Suno"
     if sku_key.startswith("capcut_"):
         return "CapCut"
     if sku_key.startswith("canva_"):
         return "Canva"
+    if sku_key.startswith("office_"):
+        return "Office"
+    if sku_key.startswith("meitu_"):
+        return "Meitu"
     return "其他"
 
 

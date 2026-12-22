@@ -8,7 +8,7 @@
 
 注册表说明代码支持的商品。实时在售状态、渠道映射和可售库存须以上架渠道及上游实查为准。
 
-以下 31 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
+以下 46 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 
 | `sku_key` | 兑换码前缀 | 展示名称 | 履约链路 (`fulfillment_flow`) | 交付格式 (`delivery_format`) | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 (`eta_text`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
@@ -43,7 +43,21 @@
 | `codex_api_500m` | `CX5H` | Codex API 500M 旗舰开发额度（30天全保·VIP2秒发） | `direct_account` | `api_relay` | `account` | `6b17066e3c147a05e8e99f05` | `G44342808` | `$16.25` | `$19.00` | 现货秒发，一般数秒内自动显示 CDK / API 密钥（redeem.teamsoclo.site 兑换 · gpt.teamsoclo.site/v1） |
 | `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbe27160111bfb64cde78` | 后台配置 | `$2.66` | `$2.90` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
 | `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbde0160111bfb64cc517` | 后台配置 | `$5.65` | `$6.30` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
-| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbf7d160111bfb64d4a64` | 后台配置 | `$10.25` | `$12.20` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
+| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbf7d160111bfb64d4a64` | 后台配置 | `$15.12` | `$17.50` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
+| `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `generic_slot` | `slot_invite` | `slot` | `6b29da828e937af9c59cbc57` | 后台配置 | `$3.41` | `$4.50` | 填自用 Gmail 提交后自动占座，一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
+| `gemini_pro_3m_slot` | `GP3M` | Gemini Pro 3个月家庭组席位（高级模型·全保） | `generic_slot` | `slot_invite` | `slot` | `6b26cac64abacf639f92d123` | 后台配置 | `$13.26` | `$15.50` | 一般 30-60 分钟内发家庭组邀请（最晚 24 小时），收到后请及时接受防过期 |
+| `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `direct_account` | `invite_link` | `account` | `6ae99887ed6738dee1616ef4` | 后台配置 | `$2.85` | `$3.80` | 现货秒发一次性开通链接，须自备银行卡或 MOMO，仅限下单后 6 小时内售后支持 |
+| `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b26ca054abacf639f929a9e` | 后台配置 | `$2.28` | `$2.90` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
+| `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b29edb2f69ee1a7b37ee72f` | 后台配置 | `$2.66` | `$3.40` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
+| `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（Apple Pay版·30天全保） | `direct_account` | `email_pass` | `account` | `6b29f05af69ee1a7b3805e25` | 后台配置 | `$9.44` | `$11.00` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，30 天全保） |
+| `capcut_pro_1m_new` | `CC1M` | CapCut Pro 个人成品号（1个月全保·新版） | `direct_account` | `email_pass` | `account` | `6b09c6c75141b688825cf975` | 后台配置 | `$1.34` | `$1.90` | 现货秒发，一般数秒内显示账密（限 1 台手机 + 1 台电脑登录，30 天全保） |
+| `capcut_pro_6_7m` | `CC6M` | CapCut Pro 个人成品号（6-7个月全保） | `direct_account` | `email_pass` | `account` | `6b2827164abacf639ff12c0d` | 后台配置 | `$9.60` | `$11.50` | 现货秒发，一般数秒内显示账密（建议固定单设备与网络，6-7 个月全保） |
+| `deepseek_api_30` | `DS30` | DeepSeek API $30 额度（Vibi兑换·1个月全保） | `direct_account` | `voucher` | `account` | `6b22b7a4c8b23bd3888cf486` | 后台配置 | `$3.38` | `$4.30` | 现货秒发，一般数秒内显示 Vibi 平台兑换码（非 DeepSeek 官网直充，1 个月全保） |
+| `gemini_api_vibi_10` | `GV10` | Gemini API $10 额度（Vibi兑换·1个月全保） | `direct_account` | `voucher` | `account` | `6b22acbfc8b23bd38888cb3f` | 后台配置 | `$1.86` | `$2.50` | 现货秒发，一般数秒内显示 Vibi 平台兑换码（非 Google 官网 API Key，1 个月全保） |
+| `minimax_300k` | `MM30` | MiniMax 语音 300K 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b24191fb8a94f2978802ac2` | 后台配置 | `$5.65` | `$6.60` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效，激活后不可退换） |
+| `office_365_2y` | `O365` | Office 365 家庭版成品号（5设备·2年保） | `direct_account` | `email_pass` | `account` | `6b26d0f24abacf639f948522` | 后台配置 | `$3.79` | `$4.80` | 现货秒发，一般数秒内显示账密（5 设备 2 年保；忘记密码不保，不建议依赖 OneDrive） |
+| `meitu_vip_plus_30d` | `MTVP` | Meitu Vip+ 美图成品号（30天全保·单设备） | `direct_account` | `email_pass` | `account` | `6b26d0c54abacf639f94791c` | 后台配置 | `$3.00` | `$3.90` | 现货秒发，一般数秒内显示手机号与密码（严格单台固定设备登录一次，30 天全保） |
+| `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `direct_account` | `email_pass` | `account` | `6b1bae7f160111bfb6028d22` | 后台配置 | `$5.69` | `$6.80` | 现货秒发，一般数秒内显示邮箱与密码（仅享 24 小时首登质保） |
 
 ### 四类履约链路与多格式交付边界
 

@@ -15,7 +15,7 @@ import {
 
 export type Tone = "neutral" | "info" | "warning" | "success" | "danger";
 
-export const MAINTENANCE_SKU_KEYS = new Set<SkuKey>(["elevenlabs_1m", "capcut_pro_30d"]);
+export const MAINTENANCE_SKU_KEYS = new Set<SkuKey>(["capcut_pro_30d"]);
 
 export interface SkuCategoryMeta {
   category: SkuCategory;
@@ -25,12 +25,12 @@ export interface SkuCategoryMeta {
 
 export const SKU_CATEGORY_ORDER: SkuCategoryMeta[] = [
   { category: "chatgpt", label: "ChatGPT 成品 / 席位", shortLabel: "ChatGPT" },
-  { category: "codex_api", label: "Codex API（VIP2）", shortLabel: "Codex API" },
-  { category: "google_ultra", label: "Google Ultra 会员", shortLabel: "Google Ultra" },
+  { category: "codex_api", label: "开发 API（Codex / Vibi）", shortLabel: "开发 API" },
+  { category: "google_ultra", label: "Google AI / Gemini 会员", shortLabel: "Google AI" },
   { category: "gmail", label: "Gmail 成品号", shortLabel: "Gmail" },
   { category: "claude_api", label: "Claude API 额度", shortLabel: "Claude API" },
-  { category: "creative", label: "创意设计（Adobe / Canva / CapCut）", shortLabel: "创意设计" },
-  { category: "voice_ai", label: "语音 AI（ElevenLabs）", shortLabel: "语音 AI" },
+  { category: "creative", label: "创意办公（Adobe / Canva / CapCut / Office / 美图）", shortLabel: "创意办公" },
+  { category: "voice_ai", label: "语音与音乐 AI（ElevenLabs / MiniMax / Suno）", shortLabel: "语音音乐" },
 ];
 
 export function getSkuCategory(skuKey: SkuKey | string): SkuCategory {

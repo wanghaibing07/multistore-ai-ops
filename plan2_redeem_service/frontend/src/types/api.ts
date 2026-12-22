@@ -30,7 +30,21 @@ export type SkuKey =
   | "codex_api_500m"
   | "elevenlabs_131k"
   | "elevenlabs_300k"
-  | "elevenlabs_1m";
+  | "elevenlabs_1m"
+  | "gemini_pro_1m_slot_5tb"
+  | "gemini_pro_3m_slot"
+  | "gemini_plus_12m_link"
+  | "gmail_vip_2fa"
+  | "gmail_kr_aged_2fa"
+  | "gpt_plus_apple_new"
+  | "capcut_pro_1m_new"
+  | "capcut_pro_6_7m"
+  | "deepseek_api_30"
+  | "gemini_api_vibi_10"
+  | "minimax_300k"
+  | "office_365_2y"
+  | "meitu_vip_plus_30d"
+  | "suno_pro_1m";
 export type ProductType = "slot" | "account";
 export type FulfillmentFlow =
   | "google_ultra_slot"

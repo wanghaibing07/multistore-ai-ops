@@ -26,7 +26,7 @@ PLAN2_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_31_sku_alignment_and_updated_product_ids() -> None:
-    assert len(SKUS) == 32
+    assert len(SKUS) == 46
     assert "gpt_pro_200" in SKUS
     assert "gpt_pro_500" in SKUS
     assert "ultra_exclusive_admin_2m" not in SKUS
@@ -48,7 +48,7 @@ def test_31_sku_alignment_and_updated_product_ids() -> None:
         assert pid in dry_products, f"DryRunCanboso missing product_id {pid} for {sku_key}"
 
     agent_sku_keys = set(DEFAULT_AGENT_CATALOG.keys())
-    assert len(DEFAULT_AGENT_CATALOG) == 32
+    assert len(DEFAULT_AGENT_CATALOG) == 46
     assert agent_sku_keys == set(SKUS.keys())
 
     sku_spec_doc = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")
@@ -237,3 +237,51 @@ def test_31_sku_zero_drift_across_service_spec_and_api_contract() -> None:
     ):
         for banned in ("永不过期", "永久不过期", "掉包"):
             assert banned not in text, f"Forbidden wording {banned!r} found in {label}"
+
+
+def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
+    from backend.service import _TWO_FACTOR_ACCOUNT_SKUS
+
+    app = create_app(
+        Settings(
+            db_path=tmp_path / "group_b.sqlite3",
+            storage_dir=tmp_path / "private",
+            execution_mode="dry_run",
+        )
+    )
+    svc = app.state.service
+
+    assert SKUS["elevenlabs_1m"]["reference_price_usd"] == 15.12
+    assert SKUS["elevenlabs_1m"]["max_cost_usd"] == 17.50
+    assert DEFAULT_AGENT_CATALOG["elevenlabs_1m"]["default_price_fen"] == 12499
+    assert DEFAULT_AGENT_CATALOG["elevenlabs_1m"]["suggested_retail_fen"] == 13999
+
+    for key in ("gmail_vip_2fa", "gmail_kr_aged_2fa"):
+        assert key in _TWO_FACTOR_ACCOUNT_SKUS
+        parsed = svc._safe_delivery(
+            {"accounts": ["demo@gmail.com|pass123|JBSWY3DPEHPK3PXP"]},
+            sku_key=key,
+        )
+        assert any(c["label"] == "2FA 密钥" and c["value"] == "JBSWY3DPEHPK3PXP" for c in parsed["credentials"])
+
+    for slot_key in ("gemini_pro_1m_slot_5tb", "gemini_pro_3m_slot"):
+        assert SKUS[slot_key]["product_type"] == "slot"
+        assert SKUS[slot_key]["fulfillment_flow"] == "generic_slot"
+        assert SKUS[slot_key]["retention_upgrade_eligible"] is False
+
+    assert SKUS["gemini_plus_12m_link"]["delivery_format"] == "invite_link"
+    assert SKUS["deepseek_api_30"]["delivery_format"] == "voucher"
+    assert SKUS["gemini_api_vibi_10"]["delivery_format"] == "voucher"
+    assert SKUS["minimax_300k"]["delivery_format"] == "voucher"
+
+    link_parsed = svc._safe_delivery(
+        {"accounts": ["https://one.google.com/ai-student?token=DRYRUN"]},
+        sku_key="gemini_plus_12m_link",
+    )
+    assert any("https://one.google.com/ai-student" in c["value"] for c in link_parsed["credentials"])
+
+    ds_parsed = svc._safe_delivery(
+        {"accounts": ["https://vibi.top|VIBI-DS30-DRYRUN-01"]},
+        sku_key="deepseek_api_30",
+    )
+    assert any("VIBI-DS30-DRYRUN-01" in c["value"] for c in ds_parsed["credentials"])

@@ -14,7 +14,7 @@
 
 ## 2. 业务常量与枚举
 
-### 2.1 SKU 定义 (`sku_key`，共 31 个)
+### 2.1 SKU 定义 (`sku_key`，共 46 个)
 
 | `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
 |---|---|---|---|---|---|---|---:|---:|---:|---|
@@ -49,7 +49,21 @@
 | `codex_api_500m` | `CX5H` | Codex API 500M 旗舰开发额度（30天全保·VIP2秒发） | `account` | `direct_account` | `api_relay` | `6b17066e3c147a05e8e99f05` | `G44342808` | `$16.25` | `$19.00` | `false` |
 | `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbe27160111bfb64cde78` | — | `$2.66` | `$2.90` | `false` |
 | `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbde0160111bfb64cc517` | — | `$5.65` | `$6.30` | `false` |
-| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbf7d160111bfb64d4a64` | — | `$10.25` | `$12.20` | `false` |
+| `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbf7d160111bfb64d4a64` | — | `$15.12` | `$17.50` | `false` |
+| `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `slot` | `generic_slot` | `slot_invite` | `6b29da828e937af9c59cbc57` | — | `$3.41` | `$4.50` | `false` |
+| `gemini_pro_3m_slot` | `GP3M` | Gemini Pro 3个月家庭组席位（高级模型·全保） | `slot` | `generic_slot` | `slot_invite` | `6b26cac64abacf639f92d123` | — | `$13.26` | `$15.50` | `false` |
+| `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `account` | `direct_account` | `invite_link` | `6ae99887ed6738dee1616ef4` | — | `$2.85` | `$3.80` | `false` |
+| `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b26ca054abacf639f929a9e` | — | `$2.28` | `$2.90` | `false` |
+| `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b29edb2f69ee1a7b37ee72f` | — | `$2.66` | `$3.40` | `false` |
+| `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（Apple Pay版·30天全保） | `account` | `direct_account` | `email_pass` | `6b29f05af69ee1a7b3805e25` | — | `$9.44` | `$11.00` | `false` |
+| `capcut_pro_1m_new` | `CC1M` | CapCut Pro 个人成品号（1个月全保·新版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | — | `$1.34` | `$1.90` | `false` |
+| `capcut_pro_6_7m` | `CC6M` | CapCut Pro 个人成品号（6-7个月全保） | `account` | `direct_account` | `email_pass` | `6b2827164abacf639ff12c0d` | — | `$9.60` | `$11.50` | `false` |
+| `deepseek_api_30` | `DS30` | DeepSeek API $30 额度（Vibi兑换·1个月全保） | `account` | `direct_account` | `voucher` | `6b22b7a4c8b23bd3888cf486` | — | `$3.38` | `$4.30` | `false` |
+| `gemini_api_vibi_10` | `GV10` | Gemini API $10 额度（Vibi兑换·1个月全保） | `account` | `direct_account` | `voucher` | `6b22acbfc8b23bd38888cb3f` | — | `$1.86` | `$2.50` | `false` |
+| `minimax_300k` | `MM30` | MiniMax 语音 300K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b24191fb8a94f2978802ac2` | — | `$5.65` | `$6.60` | `false` |
+| `office_365_2y` | `O365` | Office 365 家庭版成品号（5设备·2年保） | `account` | `direct_account` | `email_pass` | `6b26d0f24abacf639f948522` | — | `$3.79` | `$4.80` | `false` |
+| `meitu_vip_plus_30d` | `MTVP` | Meitu Vip+ 美图成品号（30天全保·单设备） | `account` | `direct_account` | `email_pass` | `6b26d0c54abacf639f94791c` | — | `$3.00` | `$3.90` | `false` |
+| `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `account` | `direct_account` | `email_pass` | `6b1bae7f160111bfb6028d22` | — | `$5.69` | `$6.80` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
@@ -811,7 +825,7 @@
 - `PATCH /api/v1/admin/agents/{agent_id}`：修改代理状态、等级、费率、签名要求、售后提示或内部备注。
 - `POST /api/v1/admin/agents/{agent_id}/reset-credentials`：重置代理后台密码或轮换 API 密钥。
 - `POST /api/v1/admin/agents/{agent_id}/wallet-adjust`：人工充值、扣款或调账（幂等 `reference_no`）。
-- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 31 SKU 默认代理价目与等级折扣。
+- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 46 SKU 默认代理价目与等级折扣。
 - `GET /api/v1/admin/agents/{agent_id}/prices` / `PUT /api/v1/admin/agents/{agent_id}/prices`：读取/设置单个代理的专属改价（受防倒挂成本护栏保护，上游价格缺失时 fail-closed 返回 `503 UPSTREAM_PRICE_UNAVAILABLE`）。
 - `GET /api/v1/admin/agents/orders` / `POST /api/v1/admin/agents/orders/{agent_order_id}/refund-unused`：查询代理订单并对未核销兑换码执行退回退款。
 - `GET /api/v1/admin/agents/ledger`：查询代理钱包资金流水。
@@ -822,7 +836,7 @@
   - `POST /api/v1/agent/auth/login`：代理账号密码登录签发访问令牌。
   - `GET /api/v1/agent/me` / `PATCH /api/v1/agent/me/settings`：查看当前代理档案、余额与配置，修改联系方式/回调/售后提示。
   - `POST /api/v1/agent/me/rotate-api-keys`：轮换合作方 `X-Api-Key` / `api_secret`。
-  - `GET /api/v1/agent/catalog`：获取该代理可售 31 SKU 目录、实时库存与有效拿货价。
+  - `GET /api/v1/agent/catalog`：获取该代理可售 46 SKU 目录、实时库存与有效拿货价。
   - `GET /api/v1/agent/orders` / `POST /api/v1/agent/orders`：查询/下单批量提取兑换码（幂等 `external_order_id`）。
   - `POST /api/v1/agent/orders/{agent_order_id}/refund-unused`：退回未使用兑换码并按原价退款至代理钱包。
   - `GET /api/v1/agent/ledger`：查看本人资金变动流水。

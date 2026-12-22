@@ -247,6 +247,132 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
   elevenlabs_131k: makeElevenLabsAdminMeta("131K"),
   elevenlabs_300k: makeElevenLabsAdminMeta("300K"),
   elevenlabs_1m: makeElevenLabsAdminMeta("1M"),
+  gemini_pro_1m_slot_5tb: {
+    adminDeliveryModeTitle: "家庭组席位邀请（5TB+Flow+反重力）",
+    adminIssueHint:
+      "Gemini Pro 1个月家庭组席位（含 5TB 云盘、Flow、Antigravity，1 个月全保）。买家提交未进家庭组的个人 Gmail 后排队发邀请。",
+    adminDeliveryLabel: "买家 Gmail",
+    adminOrderTagLabel: "席位",
+    adminWaitingStatusLabel: "排队发邀请中",
+    adminCompletedStatusLabel: "邀请已发出",
+  },
+  gemini_pro_3m_slot: {
+    adminDeliveryModeTitle: "家庭组席位邀请（3个月·高级模型）",
+    adminIssueHint:
+      "Gemini Pro 3个月家庭组席位（每月共享 1k 积分，30-60 分钟发邀请，过期未加入不补发，不含反重力保修承诺）。",
+    adminDeliveryLabel: "买家 Gmail",
+    adminOrderTagLabel: "席位",
+    adminWaitingStatusLabel: "排队发邀请中",
+    adminCompletedStatusLabel: "邀请已发出",
+  },
+  gemini_plus_12m_link: {
+    adminDeliveryModeTitle: "一次性开通链接秒发（自备卡·6h售后）",
+    adminIssueHint:
+      "Gemini Plus 12个月开通链接，买家须先关闭付款资料并自备银行卡或 MOMO，仅下单后 6 小时内提供售后支持。",
+    adminDeliveryLabel: "开通链接",
+    adminOrderTagLabel: "链接",
+    adminWaitingStatusLabel: "等待发放链接",
+    adminCompletedStatusLabel: "链接已发出",
+  },
+  gmail_vip_2fa: {
+    adminDeliveryModeTitle: "成品号秒发（账密 + 2FA）",
+    adminIssueHint:
+      "Gmail VIP 精养号（带 32 位 2FA 密钥，内置 6 位动态取码，24h 首登保），买家点确认后秒发。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gmail_kr_aged_2fa: {
+    adminDeliveryModeTitle: "成品号秒发（账密 + 2FA）",
+    adminIssueHint:
+      "韩国 Gmail 老号 2009-2023（带 32 位 2FA 密钥，内置 6 位动态取码，24h 首登保），买家点确认后秒发。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gpt_plus_apple_new: {
+    adminDeliveryModeTitle: "成品号秒发（Apple Pay版·30天全保）",
+    adminIssueHint:
+      "ChatGPT Plus 独享成品号（Apple Pay版，30 天全保），买家点确认后秒发账密与 2FA 密钥。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  capcut_pro_1m_new: {
+    adminDeliveryModeTitle: "成品号秒发（账号密码）",
+    adminIssueHint:
+      "CapCut Pro 1个月个人版成品号（新版通道，限 1 台手机 + 1 台电脑登录，30 天全保）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  capcut_pro_6_7m: {
+    adminDeliveryModeTitle: "成品号秒发（6-7个月全保）",
+    adminIssueHint:
+      "CapCut Pro 6-7个月个人版成品号（建议固定单设备与稳定网络，6-7 个月全保）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  deepseek_api_30: {
+    adminDeliveryModeTitle: "Vibi API 兑换码秒发（$30·1个月全保）",
+    adminIssueHint:
+      "DeepSeek API $30 额度（Vibi.top 聚合平台兑换，非 DeepSeek 官网直充，忙线可切备用模型），激活后不退换。",
+    adminDeliveryLabel: "交付兑换码",
+    adminOrderTagLabel: "API",
+    adminWaitingStatusLabel: "等待发码中",
+    adminCompletedStatusLabel: "已发码完成",
+  },
+  gemini_api_vibi_10: {
+    adminDeliveryModeTitle: "Vibi API 兑换码秒发（$10·1个月全保）",
+    adminIssueHint:
+      "Gemini API $10 额度（Vibi.top 聚合平台兑换，非 Google 官方 API Key，忙线可切备用版本），激活后不退换。",
+    adminDeliveryLabel: "交付兑换码",
+    adminOrderTagLabel: "API",
+    adminWaitingStatusLabel: "等待发码中",
+    adminCompletedStatusLabel: "已发码完成",
+  },
+  minimax_300k: {
+    adminDeliveryModeTitle: "Vibi.Pro 激活码秒发（300K 长期积分）",
+    adminIssueHint:
+      "MiniMax 语音 300K 积分（在 Vibi.Pro 兑换，积分长期有效，激活后不可退换）。",
+    adminDeliveryLabel: "交付激活码",
+    adminOrderTagLabel: "语音",
+    adminWaitingStatusLabel: "等待发码中",
+    adminCompletedStatusLabel: "已发码完成",
+  },
+  office_365_2y: {
+    adminDeliveryModeTitle: "成品号秒发（5设备·2年保）",
+    adminIssueHint:
+      "Office 365 家庭版成品号（支持 5 台设备，2 年保；忘记密码不保，不建议依赖 OneDrive）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  meitu_vip_plus_30d: {
+    adminDeliveryModeTitle: "成品号秒发（手机号+密码·单设备）",
+    adminIssueHint:
+      "Meitu Vip+ 美图 30 天成品号（登录需改默认区号，严格单台固定设备登录一次）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  suno_pro_1m: {
+    adminDeliveryModeTitle: "成品号秒发（24h 首登保）",
+    adminIssueHint:
+      "Suno Pro 1 个月套餐成品号（邮箱|密码，部分含辅助邮箱，仅享 24 小时首登质保）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
 };
 
 export function getAdminSkuMeta(
