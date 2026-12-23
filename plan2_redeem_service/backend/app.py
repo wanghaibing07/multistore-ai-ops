@@ -504,6 +504,15 @@ def create_app(
                 logger.warning("background low-balance recovery failed error=%s", type(exc).__name__)
             await asyncio.sleep(max(15, settings.low_balance_recovery_interval_seconds))
 
+    async def preflight_recovery_poller() -> None:
+        await asyncio.sleep(5)
+        while True:
+            try:
+                await asyncio.to_thread(service.recover_preflight_codes)
+            except Exception as exc:
+                logger.warning("background preflight recovery failed error=%s", type(exc).__name__)
+            await asyncio.sleep(max(15, settings.fast_poll_interval_seconds))
+
     async def run_dot_reply_sweep() -> dict[str, Any]:
         raw_active = await asyncio.to_thread(
             ledger.list_active_dot_waiting_codes, include_recent_manual_review_days=7
@@ -544,6 +553,7 @@ def create_app(
         tasks = [asyncio.create_task(poller()), asyncio.create_task(dot_reply_poller())]
         if settings.low_balance_auto_recovery_enabled:
             tasks.append(asyncio.create_task(low_balance_recovery_poller()))
+        tasks.append(asyncio.create_task(preflight_recovery_poller()))
         if settings.agiso_poll_enabled:
             tasks.append(asyncio.create_task(agiso_poller()))
         if settings.agiso_restock_enabled:

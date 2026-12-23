@@ -195,6 +195,8 @@ NON_GOOGLE_CONSUMER_EMAIL_DOMAINS = frozenset(
 BUYER_RECHECK_MAX_COUNT = 2
 BUYER_RECHECK_COOLDOWN_SECONDS = 600
 BUYER_RECHECK_ALLOWED_ERRORS = frozenset({"DOT_PAYMENT_PROFILE_OPEN", "DOT_INVITE_MISSING"})
+PREFLIGHT_AUTO_RECOVERY_BACKOFF_SECONDS = (0, 60, 300)
+PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR = "UPSTREAM_PREFLIGHT_RETRYABLE"
 
 
 def normalize_public_code(raw: Optional[str]) -> str:
@@ -1669,9 +1671,10 @@ class Service:
             else:
                 preflight_ok, reason, cost, live_item = self._upstream_preflight_with_item(sku)
                 error_message = self._preflight_error_message(reason, sku, cost)
-        except (UpstreamTimeout, UpstreamError, ValueError, TypeError) as exc:
+        except (UpstreamTimeout, UpstreamError, TimeoutError, ValueError, TypeError) as exc:
             logger.warning("upstream preflight failed code=%s sku=%s error_type=%s detail=%s", code, sku["sku_key"], type(exc).__name__, exc)
-            preflight_ok, reason, cost = False, "UPSTREAM_ERROR", 0
+            reason = self._preflight_exception_reason(exc)
+            preflight_ok, cost = False, 0
             error_message = self._format_upstream_exception("上游预检失败", exc)
         if not preflight_ok:
             self.ledger.transition(code, "needs_manual_review", reason, {"last_error_code": reason, "last_error_message": error_message}, ("purchasing",))
@@ -3532,11 +3535,60 @@ class Service:
                 "UPSTREAM_OUT_OF_STOCK",
                 "PRICE_LIMIT_EXCEEDED",
                 "UPSTREAM_ERROR",
+                PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR,
                 "CHANNEL16688_UNAVAILABLE",
                 "CHANNEL16688_ORDER_UNVERIFIED",
             }
             and not self.ledger.has_purchase_attempt(row["code"])
         )
+
+    @staticmethod
+    def _preflight_exception_reason(exc: Exception) -> str:
+        if isinstance(exc, (UpstreamTimeout, TimeoutError)):
+            return PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR
+        if isinstance(exc, UpstreamError) and exc.status_code in {429, 500, 502, 503, 504}:
+            return PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR
+        return "UPSTREAM_ERROR"
+
+    def recover_preflight_codes(self, *, limit: int = 100) -> dict[str, Any]:
+        backoffs = tuple(max(0, int(value)) for value in PREFLIGHT_AUTO_RECOVERY_BACKOFF_SECONDS)
+        max_attempts = len(backoffs)
+        candidates = self.ledger.list_preflight_recovery_candidates(
+            max_attempts=max_attempts, backoff_seconds=backoffs, limit=limit,
+        )
+        recovered_codes: list[str] = []
+        exhausted_codes: list[str] = []
+        skipped_count = 0
+        for candidate in candidates:
+            code = str(candidate["code"])
+            attempt = self.ledger.claim_preflight_auto_retry(
+                code, max_attempts=max_attempts, backoff_seconds=backoffs,
+            )
+            if attempt == "exhausted":
+                if self.ledger.mark_preflight_retry_exhausted(code):
+                    exhausted_codes.append(code)
+                    self.alert(code, "UPSTREAM_PREFLIGHT_RETRY_EXHAUSTED")
+                continue
+            if not isinstance(attempt, int):
+                skipped_count += 1
+                continue
+            _, err_code = self.replay(code, note=f"preflight_auto_retry_{attempt}")
+            latest = self.ledger.get_code(code)
+            if latest and latest.get("status") in {"waiting_fulfillment", "delivered_pending_warranty", "completed"}:
+                recovered_codes.append(code)
+            elif latest and latest.get("last_error_code") != PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR:
+                skipped_count += 1
+            elif attempt >= max_attempts and self.ledger.mark_preflight_retry_exhausted(code):
+                exhausted_codes.append(code)
+                self.alert(code, "UPSTREAM_PREFLIGHT_RETRY_EXHAUSTED")
+            elif err_code:
+                skipped_count += 1
+        return {
+            "checked": bool(candidates),
+            "recovered_codes": recovered_codes,
+            "exhausted_codes": exhausted_codes,
+            "skipped_count": skipped_count,
+        }
 
     def replay(
         self, code: str, override: bool = False, note: str = "", merchant_verified_order_no: str = "",
@@ -3676,9 +3728,10 @@ class Service:
             else:
                 ok, reason, cost, live_item = self._upstream_preflight_with_item(sku, override)
                 error_message = self._preflight_error_message(reason, sku, cost)
-        except (UpstreamTimeout, UpstreamError, ValueError, TypeError) as exc:
+        except (UpstreamTimeout, UpstreamError, TimeoutError, ValueError, TypeError) as exc:
             logger.warning("admin retry preflight failed code=%s sku=%s error_type=%s detail=%s", code, sku["sku_key"], type(exc).__name__, exc)
-            ok, reason, cost = False, "UPSTREAM_ERROR", 0
+            reason = self._preflight_exception_reason(exc)
+            ok, cost = False, 0
             error_message = self._format_upstream_exception("重试预检失败", exc)
         if not ok:
             if not switching_dot_to_canboso:
@@ -4511,6 +4564,8 @@ class Service:
             return "上游商品当前缺货，请等补货后再重试"
         if reason == "UPSTREAM_ERROR":
             return "上游商品列表中未找到对应商品"
+        if reason == PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR:
+            return "上游暂时波动，系统会自动恢复，请稍后刷新页面"
         return reason
 
     @staticmethod
@@ -6192,6 +6247,18 @@ class Service:
             is_exclusive=is_exclusive_sku,
             delivery_on_hold=delivery_on_hold,
         )
+        if (
+            not delivery_on_hold
+            and row["status"] == "needs_manual_review"
+            and row.get("last_error_code") == PREFLIGHT_AUTO_RECOVERY_RETRYABLE_ERROR
+        ):
+            notice = "上游暂时波动，系统正在自动恢复。请勿重复提货，页面会自动更新。"
+            progress.update(
+                progress_stage="processing",
+                progress_label="处理中，系统正在自动恢复",
+                progress_hint="系统会沿用原请求自动重试，不会重复扣款。",
+                progress_updated_at=row.get("updated_at"),
+            )
         # Supplier completion and a verified buyer delivery are separate milestones.
         # Project existing orders too, without changing their ledger or review state.
         if (

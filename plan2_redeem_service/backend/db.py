@@ -17,6 +17,7 @@ RESETTABLE_PREFLIGHT_REASONS = (
     "PRICE_LIMIT_EXCEEDED",
     "UPSTREAM_ERROR",
 )
+PREFLIGHT_AUTO_RECOVERY_ERROR = "UPSTREAM_PREFLIGHT_RETRYABLE"
 RESETTABLE_ERROR_CODES = (
     "LOW_BALANCE",
     "UPSTREAM_OUT_OF_STOCK",
@@ -933,6 +934,95 @@ class Ledger:
     def has_purchase_attempt(self, code: str) -> bool:
         with closing(self.connect()) as conn:
             return self._has_purchase_attempt(conn, code)
+
+    def list_preflight_recovery_candidates(self, *, max_attempts: int, backoff_seconds: tuple[int, ...], limit: int = 100) -> list[dict[str, Any]]:
+        if max_attempts <= 0 or not backoff_seconds:
+            return []
+        now = datetime.now(timezone.utc).astimezone()
+        with closing(self.connect()) as conn:
+            rows = conn.execute(
+                """SELECT c.*, COUNT(a.event_id) AS retry_count
+                   FROM codes c LEFT JOIN audit_events a
+                     ON a.code=c.code AND a.reason LIKE 'preflight_auto_retry_started:%'
+                   WHERE c.status='needs_manual_review' AND c.last_error_code=?
+                     AND TRIM(COALESCE(c.idempotency_key,''))<>''
+                     AND json_valid(c.request_payload_json)=1 AND json_type(c.request_payload_json)='object'
+                     AND COALESCE(TRIM(c.upstream_order_code),'')='' AND COALESCE(TRIM(c.upstream_status),'')=''
+                     AND c.cost_usd IS NULL AND c.delivery_json IS NULL AND c.warranty_json IS NULL AND c.completed_at IS NULL
+                   GROUP BY c.code ORDER BY c.updated_at ASC, c.code ASC LIMIT ?""",
+                (PREFLIGHT_AUTO_RECOVERY_ERROR, max(1, int(limit))),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            attempts = int(item.get("retry_count") or 0)
+            if attempts >= max_attempts:
+                result.append(item)
+                continue
+            try:
+                updated = datetime.fromisoformat(str(item.get("updated_at") or ""))
+                if updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=now.tzinfo)
+                elapsed = (now - updated.astimezone(now.tzinfo)).total_seconds()
+            except ValueError:
+                elapsed = float("inf")
+            if elapsed >= backoff_seconds[min(attempts, len(backoff_seconds) - 1)]:
+                result.append(item)
+        return result
+
+    def claim_preflight_auto_retry(self, code: str, *, max_attempts: int, backoff_seconds: tuple[int, ...]) -> int | str | None:
+        with self.transaction(immediate=True) as conn:
+            row = conn.execute(
+                """SELECT * FROM codes WHERE code=? AND status='needs_manual_review' AND last_error_code=?
+                   AND TRIM(COALESCE(idempotency_key,''))<>'' AND json_valid(request_payload_json)=1
+                   AND json_type(request_payload_json)='object' AND COALESCE(TRIM(upstream_order_code),'')=''
+                   AND COALESCE(TRIM(upstream_status),'')='' AND cost_usd IS NULL AND delivery_json IS NULL
+                   AND warranty_json IS NULL AND completed_at IS NULL""",
+                (code, PREFLIGHT_AUTO_RECOVERY_ERROR),
+            ).fetchone()
+            if not row:
+                return None
+            count = conn.execute(
+                "SELECT COUNT(*) FROM audit_events WHERE code=? AND reason LIKE 'preflight_auto_retry_started:%'",
+                (code,),
+            ).fetchone()[0]
+            attempts = int(count or 0)
+            if attempts >= max_attempts:
+                return "exhausted"
+            try:
+                updated = datetime.fromisoformat(str(row["updated_at"] or ""))
+                if updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=timezone.utc)
+                elapsed = (datetime.now(timezone.utc).astimezone() - updated.astimezone()).total_seconds()
+            except ValueError:
+                elapsed = float("inf")
+            if elapsed < backoff_seconds[min(attempts, len(backoff_seconds) - 1)]:
+                return None
+            attempt = attempts + 1
+            conn.execute(
+                "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
+                (code, "needs_manual_review", "needs_manual_review", f"preflight_auto_retry_started:{attempt}", now_iso()),
+            )
+            return attempt
+
+    def mark_preflight_retry_exhausted(self, code: str) -> bool:
+        with self.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM codes WHERE code=? AND status='needs_manual_review' AND last_error_code=?",
+                (code, PREFLIGHT_AUTO_RECOVERY_ERROR),
+            ).fetchone()
+            if not row:
+                return False
+            timestamp = now_iso()
+            conn.execute(
+                "UPDATE codes SET last_error_code='UPSTREAM_PREFLIGHT_RETRY_EXHAUSTED', last_error_message=?, updated_at=? WHERE code=?",
+                ("上游连续多次预检失败，已停止自动恢复并转人工处理", timestamp, code),
+            )
+            conn.execute(
+                "INSERT INTO audit_events(code,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?)",
+                (code, "needs_manual_review", "needs_manual_review", "preflight_auto_retry_exhausted", timestamp),
+            )
+            return True
 
     @staticmethod
     def _unconfirmed_purchases(conn: sqlite3.Connection, codes: list[str]) -> set[str]:

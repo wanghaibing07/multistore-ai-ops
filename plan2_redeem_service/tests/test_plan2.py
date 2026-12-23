@@ -1436,9 +1436,121 @@ def test_canboso_purchase_does_not_retry_timeout_and_preflight_records_detail(tm
         assert resp.status_code == 200
         assert resp.json()["status"] == "needs_manual_review"
         detail = c.get(f"/api/v1/admin/codes/{code}", headers=ADMIN).json()
-        assert detail["last_error_code"] == "UPSTREAM_ERROR"
+        assert detail["last_error_code"] == "UPSTREAM_PREFLIGHT_RETRYABLE"
         assert "上游预检失败" in detail["last_error_message"]
         assert "timed out after 25s" in detail["last_error_message"]
+
+
+def test_transient_preflight_failure_auto_recovers_with_original_idempotency_key(tmp_path):
+    class FlakyPreflightCanboso(DryRunCanboso):
+        def __init__(self):
+            super().__init__()
+            self.fail_preflight = True
+
+        def list_products(self, force_refresh: bool = False):
+            if self.fail_preflight:
+                raise UpstreamTimeout("GET /api/v2/telegram-buyer/products timed out")
+            return super().list_products(force_refresh=force_refresh)
+
+    settings = Settings(
+        db_path=str(tmp_path / "db.sqlite3"),
+        storage_dir=str(tmp_path / "private"),
+        admin_token="test-admin",
+        execution_mode="dry_run",
+    )
+    canboso = FlakyPreflightCanboso()
+    mailer = Mailer(settings)
+    app = create_app(settings, canboso=canboso, channel=DryRun16688(), mailer=mailer)
+    with client(app) as c:
+        code = issue(c)
+        first = c.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "buyer@gmail.com", "preflight_confirmed": True},
+        )
+        assert first.status_code == 200
+        assert first.json()["status"] == "needs_manual_review"
+        assert first.json()["fulfillment"]["progress_stage"] == "processing"
+        assert c.get(f"/api/v1/admin/codes/{code}", headers=ADMIN).json()["last_error_code"] == "UPSTREAM_PREFLIGHT_RETRYABLE"
+        original = app.state.ledger.get_code(code)
+        assert original["idempotency_key"]
+        assert canboso.charge_count == 0
+
+        canboso.fail_preflight = False
+        recovered = app.state.service.recover_preflight_codes()
+
+        assert recovered["recovered_codes"] == [code]
+        latest = app.state.ledger.get_code(code)
+        assert latest["status"] == "waiting_fulfillment"
+        assert latest["idempotency_key"] == original["idempotency_key"]
+        assert canboso.charge_count == 1
+
+
+def test_missing_preflight_product_is_not_auto_retried(tmp_path):
+    class MissingProductCanboso(DryRunCanboso):
+        def list_products(self, force_refresh: bool = False):
+            return {"walletCurrency": "USD", "products": []}
+
+    settings = Settings(
+        db_path=str(tmp_path / "db.sqlite3"),
+        storage_dir=str(tmp_path / "private"),
+        admin_token="test-admin",
+        execution_mode="dry_run",
+    )
+    canboso = MissingProductCanboso()
+    app = create_app(settings, canboso=canboso, channel=DryRun16688(), mailer=Mailer(settings))
+    with client(app) as c:
+        code = issue(c)
+        response = c.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "buyer@gmail.com", "preflight_confirmed": True},
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "needs_manual_review"
+        assert c.get(f"/api/v1/admin/codes/{code}", headers=ADMIN).json()["last_error_code"] == "UPSTREAM_ERROR"
+        assert app.state.service.recover_preflight_codes()["recovered_codes"] == []
+        assert app.state.ledger.get_code(code)["status"] == "needs_manual_review"
+        assert canboso.charge_count == 0
+
+
+def test_transient_preflight_auto_recovery_stops_after_limit_and_alerts(tmp_path, monkeypatch):
+    class AlwaysFailPreflightCanboso(DryRunCanboso):
+        def list_products(self, force_refresh: bool = False):
+            raise UpstreamError(503, "upstream network error (ProxyError)")
+
+    settings = Settings(
+        db_path=str(tmp_path / "db.sqlite3"),
+        storage_dir=str(tmp_path / "private"),
+        admin_token="test-admin",
+        execution_mode="dry_run",
+        merchant_email="merchant@example.com",
+    )
+    canboso = AlwaysFailPreflightCanboso()
+    mailer = Mailer(settings)
+    app = create_app(settings, canboso=canboso, channel=DryRun16688(), mailer=mailer)
+    monkeypatch.setattr("backend.service.PREFLIGHT_AUTO_RECOVERY_BACKOFF_SECONDS", (0, 0, 0))
+    with client(app) as c:
+        code = issue(c)
+        c.post(
+            f"/api/v1/public/codes/{code}/redeem",
+            json={"buyer_email": "buyer@gmail.com", "preflight_confirmed": True},
+        )
+        for _ in range(3):
+            with app.state.ledger.transaction(immediate=True) as conn:
+                conn.execute(
+                    "UPDATE codes SET updated_at=? WHERE code=?",
+                    ((datetime.now(timezone.utc) - timedelta(minutes=10)).astimezone().isoformat(), code),
+                )
+            app.state.service.recover_preflight_codes()
+
+        row = app.state.ledger.get_code(code)
+        assert row["status"] == "needs_manual_review"
+        assert row["last_error_code"] == "UPSTREAM_PREFLIGHT_RETRY_EXHAUSTED"
+        assert app.state.service.recover_preflight_codes()["recovered_codes"] == []
+        assert any(
+            code in message["body"] and "UPSTREAM_PREFLIGHT_RETRY_EXHAUSTED" in message["body"]
+            for message in mailer.sent
+        )
+        assert canboso.charge_count == 0
 
 
 def test_16688_client_preserves_sanitized_business_error_and_normalizes_openapi_base_url(monkeypatch):
