@@ -1894,3 +1894,128 @@ def test_gpt_pro_ms_oauth_formats_validation_and_redacted_unparseable_log(compon
     assert "tg bot delivery unparseable" in caplog.text
     assert "ORDERSYNTHUNPARSE" in caplog.text
     assert "opaque-secret-" not in caplog.text
+    assert "delim=none parts=1 multiline=false ms_issue=none" in caplog.text
+
+
+def test_gpt_pro_ms_oauth_dollar_tilde_and_diagnostics(components, caplog):
+    app, *_ = components
+    svc = app.state.service
+    acct_email = "synth.pro@example.com"
+    recovery_email = "synth.recovery@example.com"
+    acct_pass = "synthpass12"
+    client_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    ms_tok_trailing_dollars = (
+        "M.C500_SYN.0.U.SyntheticDollarToken!*-._"
+        + "Ab12Cd34Ef56" * 30
+        + "Xy9Z123456789012345$$"
+    )
+    ms_tok_mid_dollar_tilde = (
+        "M.C500_SYN.0.U.Syn$Mid~Token!*-._"
+        + "Gh34Ij56Kl78" * 8
+        + "Mn90$$"
+    )
+    assert ms_tok_trailing_dollars.endswith("$$")
+    assert "$" in ms_tok_mid_dollar_tilde and "~" in ms_tok_mid_dollar_tilde
+
+    four_expected = [
+        ("账号邮箱", acct_email),
+        ("登录密码", acct_pass),
+        ("微软 OAuth 令牌", ms_tok_trailing_dollars),
+        ("Client ID", client_uuid),
+    ]
+    five_expected = [*four_expected, ("辅助邮箱", recovery_email)]
+
+    for sku_key in ("gpt_pro_100", "gpt_pro_200", "gpt_pro_500"):
+        for raw_line, expected in (
+            (f"{acct_email} | {acct_pass} | {ms_tok_trailing_dollars} | {client_uuid}", four_expected),
+            (f"{acct_email}|{acct_pass}|{ms_tok_trailing_dollars}|{client_uuid}", four_expected),
+            (
+                f"{acct_email} | {acct_pass} | {ms_tok_trailing_dollars} | {client_uuid} | {recovery_email}",
+                five_expected,
+            ),
+            (
+                f"Gpt | {acct_email} | {acct_pass} | {ms_tok_trailing_dollars} | {client_uuid} {recovery_email}",
+                five_expected,
+            ),
+            (
+                f"Full | Hotmail | account | provided | – synth bundle: "
+                f"{acct_email} {acct_pass} {ms_tok_trailing_dollars} {client_uuid}",
+                four_expected,
+            ),
+            (
+                f"{acct_email} | {acct_pass} | {ms_tok_mid_dollar_tilde}",
+                [("账号邮箱", acct_email), ("登录密码", acct_pass), ("微软 OAuth 令牌", ms_tok_mid_dollar_tilde)],
+            ),
+        ):
+            parsed = svc._safe_delivery({"accounts": [raw_line]}, sku_key=sku_key)
+            assert parsed, f"expected valid delivery for {sku_key}"
+            actual = [(item["label"], item["value"]) for item in parsed["credentials"]]
+            assert actual == expected
+            labels = [label for label, _ in actual]
+            assert "2FA 密钥" not in labels
+            assert "附加信息" not in labels
+
+    parsed_dict = svc._safe_delivery(
+        {"accounts": [{"user": acct_email, "password": acct_pass, "otherInfo": ms_tok_trailing_dollars}]},
+        sku_key="gpt_pro_200",
+    )
+    assert [(item["label"], item["value"]) for item in parsed_dict["credentials"]] == [
+        ("账号邮箱", acct_email),
+        ("登录密码", acct_pass),
+        ("微软 OAuth 令牌", ms_tok_trailing_dollars),
+    ]
+
+    otpauth_uri = f"otpauth://totp/OpenAI:{acct_email}?secret=JBSWY3DPEHPK3PXP&issuer=OpenAI"
+    parsed_plus_mixed = svc._safe_delivery(
+        {"accounts": [{"user": acct_email, "password": acct_pass, "otherInfo": f"{ms_tok_mid_dollar_tilde} {otpauth_uri}"}]},
+        sku_key="gpt_plus_apple",
+    )
+    assert [(item["label"], item["value"]) for item in parsed_plus_mixed["credentials"]] == [
+        ("账号邮箱", acct_email),
+        ("登录密码", acct_pass),
+        ("微软 OAuth 令牌", ms_tok_mid_dollar_tilde),
+        ("2FA 密钥", otpauth_uri),
+    ]
+    assert not svc._safe_delivery(
+        {"accounts": [{"user": acct_email, "password": acct_pass, "otherInfo": f"{ms_tok_mid_dollar_tilde} {otpauth_uri}"}]},
+        sku_key="gpt_pro_200",
+    )
+
+    for bad_token in (
+        "M.Short123$$",
+        "M." + "A" * 100 + "$$",
+        "M." + "A1" * 45 + "%24$$",
+        "M." + "A1" * 45 + ";bad$$",
+        "M." + "A1" * 45 + "?bad$$",
+        "M." + "A1" * 45 + "$$ bad",
+        ms_tok_mid_dollar_tilde + "\n",
+    ):
+        assert not svc._safe_delivery(
+            {"accounts": [f"{acct_email} | {acct_pass} | {bad_token} | {client_uuid}"]},
+            sku_key="gpt_pro_200",
+        )
+    from backend.service import _MS_OAUTH_TOKEN_RE
+    assert _MS_OAUTH_TOKEN_RE.fullmatch(ms_tok_mid_dollar_tilde + "\n") is None
+
+    class _BadCharsetTgForwarder:
+        bot_delivery_ready = True
+
+        def fetch_order_delivery(self, order_code: str):
+            return {
+                "credential_text": f"{acct_email} | {acct_pass} | M." + "A1" * 50 + "%24$$ | " + client_uuid,
+                "order_message_id": 20,
+                "delivery_message_id": 21,
+                "source": "code_block",
+            }
+
+    caplog.clear()
+    svc.tg_forwarder = _BadCharsetTgForwarder()
+    row = {"code": "GP2H-TEST-CHAR", "sku_key": "gpt_pro_200", "upstream_order_code": "ORDERSYNTHCHAR"}
+    with caplog.at_level("WARNING"):
+        delivery, err_code, _attempts = svc._try_fetch_direct_account_delivery_from_tg(row, force=True)
+    assert delivery is None
+    assert err_code == "UNPARSEABLE"
+    assert "delim=pipe parts=4 multiline=false ms_issue=bad_charset" in caplog.text
+    assert acct_email not in caplog.text
+    assert acct_pass not in caplog.text
+    assert "%24" not in caplog.text

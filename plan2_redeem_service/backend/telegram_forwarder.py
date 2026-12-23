@@ -49,7 +49,9 @@ _SAFE_PLAYWRIGHT_LOG_CUES = (
     "target page",
     "closed",
 )
-_SENSITIVE_LOG_DOM_RE = re.compile(r"[<>@|]|----|M\.[A-Za-z0-9._+/=!*-]{20,}")
+_SENSITIVE_LOG_DOM_RE = re.compile(
+    r"[<>@|]|----|M\.[A-Za-z0-9._+/=!*~$-]{20,}|\t|(?i:call\s+log:|\btext=|otpauth://)"
+)
 
 _BOT_ORDER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])ORDER[A-Za-z0-9]{4,32}(?![A-Za-z0-9])", re.IGNORECASE)
 _BOT_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -1505,24 +1507,38 @@ class PlaywrightTelegramWebForwarder:
             try:
                 order_re = re.compile(rf"(?<![A-Za-z0-9]){re.escape(norm_order)}(?![A-Za-z0-9])", re.IGNORECASE)
 
-                async def _is_search_input_visible() -> bool:
-                    return bool(
-                        await page.evaluate(
-                            """() => {
-                                for (const el of document.querySelectorAll('input.topbar-search-input, .topbar-search-input input')) {
-                                    const rect = el.getBoundingClientRect();
-                                    if (rect.width > 0 && rect.height > 0) return true;
+                async def _visible_search_input_index() -> int:
+                    raw_idx = await page.evaluate(
+                        """() => {
+                            const nodes = document.querySelectorAll('input.topbar-search-input, .topbar-search-input input');
+                            for (let idx = 0; idx < nodes.length; idx += 1) {
+                                const el = nodes[idx];
+                                let hidden = false;
+                                for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+                                    const style = window.getComputedStyle ? window.getComputedStyle(cur) : null;
+                                    if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) {
+                                        hidden = true;
+                                        break;
+                                    }
                                 }
-                                return false;
-                            }"""
-                        )
+                                if (hidden) continue;
+                                const rect = el.getBoundingClientRect();
+                                if (rect.width > 0 && rect.height > 0) return idx;
+                            }
+                            return -1;
+                        }"""
                     )
+                    if raw_idx is True:
+                        return 0
+                    if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 0:
+                        return -1
+                    return raw_idx
 
-                search_input = page.locator(
-                    'input.topbar-search-input, .topbar-search-input input, .topbar-search-input'
-                ).first
-                input_ready = await _is_search_input_visible()
-                if not input_ready:
+                search_inputs = page.locator(
+                    'input.topbar-search-input, .topbar-search-input input'
+                )
+                visible_input_idx = await _visible_search_input_index()
+                if visible_input_idx < 0:
                     search_btn = page.locator(
                         '.chat.active .topbar button[aria-label="Search"], '
                         '.chat.active .topbar .btn-icon.tgico-search'
@@ -1531,10 +1547,15 @@ class PlaywrightTelegramWebForwarder:
                         await search_btn.click(timeout=4000)
                         for _wait_idx in range(4):
                             await page.wait_for_timeout(300)
-                            input_ready = await _is_search_input_visible()
-                            if input_ready:
+                            visible_input_idx = await _visible_search_input_index()
+                            if visible_input_idx >= 0:
                                 break
-                if input_ready and await search_input.count() > 0:
+                if visible_input_idx >= 0 and await search_inputs.count() > visible_input_idx:
+                    search_input = (
+                        search_inputs.nth(visible_input_idx)
+                        if visible_input_idx > 0 and hasattr(search_inputs, "nth")
+                        else search_inputs.first
+                    )
                     await search_input.click(timeout=3000)
                     await page.keyboard.press("Control+A")
                     await page.keyboard.press("Backspace")
@@ -1625,15 +1646,39 @@ class PlaywrightTelegramWebForwarder:
                             break
                         await page.wait_for_timeout(300)
 
-                    def _rank_search_hit(item: dict[str, Any]) -> Optional[tuple[int, int]]:
-                        text = str(item.get("text") or "")
-                        low = text.lower()
-                        try:
-                            mid = int(item.get("mid"))
-                        except (TypeError, ValueError):
+                    def _validate_search_hit(item: dict[str, Any]) -> Optional[tuple[int, str, str]]:
+                        raw_mid = item.get("mid")
+                        if isinstance(raw_mid, (bool, float)):
                             return None
+                        if isinstance(raw_mid, str):
+                            raw_mid = raw_mid.strip()
+                            if not raw_mid.isdigit():
+                                return None
+                        elif not isinstance(raw_mid, int):
+                            return None
+                        mid = int(raw_mid)
                         if mid <= 0:
                             return None
+                        container = str(item.get("container") or "").strip()
+                        peer_attr = str(item.get("peer_id") or "").strip()
+                        if container not in _SEARCH_ALLOWED_CONTAINERS:
+                            return None
+                        if peer_attr and not NUMERIC_PEER_RE.match(peer_attr):
+                            return None
+                        if container in _SEARCH_GLOBAL_CONTAINERS:
+                            if peer_attr != target:
+                                return None
+                        elif peer_attr and peer_attr != target:
+                            return None
+                        return (mid, container, peer_attr)
+
+                    def _rank_search_hit(item: dict[str, Any]) -> Optional[tuple[int, int]]:
+                        validated = _validate_search_hit(item)
+                        if validated is None:
+                            return None
+                        mid, _container, _peer_attr = validated
+                        text = str(item.get("text") or "")
+                        low = text.lower()
                         has_order = bool(order_re.search(text))
                         other_orders = {
                             tok.upper() for tok in _BOT_ORDER_TOKEN_RE.findall(text) if tok.upper() != norm_order
@@ -1675,24 +1720,14 @@ class PlaywrightTelegramWebForwarder:
                     for item in candidate_hits:
                         if time.monotonic() >= deadline - 2.0:
                             break
-                        mid = int(item["mid"])
-                        container = str(item.get("container") or "").strip()
-                        peer_attr = str(item.get("peer_id") or "").strip()
-                        if container and container not in _SEARCH_ALLOWED_CONTAINERS:
+                        validated = _validate_search_hit(item)
+                        if validated is None:
                             continue
-                        if peer_attr and not NUMERIC_PEER_RE.match(peer_attr):
-                            continue
-                        if container in _SEARCH_GLOBAL_CONTAINERS:
-                            if peer_attr != target:
-                                continue
-                        elif peer_attr and peer_attr != target:
-                            continue
-                        if container and peer_attr:
+                        mid, container, peer_attr = validated
+                        if peer_attr:
                             hit_selector = f'{container} [data-peer-id="{peer_attr}"][data-mid="{mid}"]'
-                        elif container:
-                            hit_selector = f'{container} [data-mid="{mid}"]'
                         else:
-                            hit_selector = f'[data-mid="{mid}"]'
+                            hit_selector = f'{container} [data-mid="{mid}"]'
                         try:
                             candidate_hit = page.locator(hit_selector).first
                             if await candidate_hit.count() == 0:

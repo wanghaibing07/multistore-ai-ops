@@ -21,6 +21,7 @@ from backend.telegram_forwarder import (
     TelegramForwardError,
     TelegramWarrantyForwarder,
     _build_playwright_env,
+    _sanitize_tg_log_error,
     build_telegram_forwarder,
     clean_bot_credential_text,
     extract_bot_order_delivery,
@@ -2270,3 +2271,133 @@ def test_playwright_web_search_modern_hits_ranking_settle_and_guards(tmp_path: P
     assert "secret@example.com" not in caplog.text
     assert "SecretPass!1" not in caplog.text
     assert "<div" not in caplog.text
+
+
+def test_tg_log_redaction_and_search_container_bool_mid_guards(tmp_path: Path):
+    ms_token_early_dollar = "M.C500$SYN~1234567890" + "Ab12Cd34Ef56" * 6 + "$$"
+    for noisy_msg in (
+        RuntimeError(f"locator failed with {ms_token_early_dollar} timed out"),
+        RuntimeError("waiting failed\nCall log:\n  - locator('SynthSecretPass') not visible"),
+        RuntimeError("match failed text=SynthSecretPass timeout"),
+        RuntimeError("bad line acct_synth\tSynthSecretPass"),
+        RuntimeError("uri otpauth://totp/Issuer:acct?secret=JBSWY3DPEHPK3PXP timeout"),
+    ):
+        redacted = _sanitize_tg_log_error(noisy_msg, secrets=("7766554433",))
+        assert "M.C500" not in redacted
+        assert "$$" not in redacted
+        assert "SynthSecretPass" not in redacted
+        assert "acct_synth" not in redacted
+        assert "JBSWY3DPEHPK3PXP" not in redacted
+        assert "\t" not in redacted
+    assert "timed out" in _sanitize_tg_log_error(RuntimeError(f"locator failed {ms_token_early_dollar} timed out"))
+    assert "context=closed" in _sanitize_tg_log_error(RuntimeError("browser context=closed timeout"))
+
+    class _TinyLocator:
+        def __init__(self, page: Any, selector: str) -> None:
+            self.page = page
+            self.selector = selector
+
+        @property
+        def first(self) -> "_TinyLocator":
+            return self
+
+        async def count(self) -> int:
+            if "data-mid=" in self.selector:
+                return 1
+            return 1
+
+        async def click(self, timeout: int = 0) -> None:
+            self.page.clicks.append(self.selector)
+
+    class _TinyKeyboard:
+        async def press(self, key: str) -> None:
+            return None
+
+        async def insert_text(self, text: str) -> None:
+            return None
+
+    class _TinyPage:
+        def __init__(self) -> None:
+            self.url = "https://web.telegram.org/k/#7766554433"
+            self.keyboard = _TinyKeyboard()
+            self.clicks: list[str] = []
+            self.locator_selectors: list[str] = []
+            self.visibility_scripts: list[str] = []
+
+        async def goto(self, url: str, **kwargs: Any) -> None:
+            self.url = url
+
+        async def wait_for_timeout(self, ms: int) -> None:
+            return None
+
+        def locator(self, selector: str) -> _TinyLocator:
+            self.locator_selectors.append(selector)
+            return _TinyLocator(self, selector)
+
+        async def evaluate(self, script: str, arg: Any = None) -> Any:
+            if "getBoundingClientRect" in script and "topbar-search-input" in script:
+                self.visibility_scripts.append(script)
+                return True
+            if "globalSelectors" in script and "topbar-search-left-results-list" in script:
+                return [
+                    {
+                        "mid": True,
+                        "peer_id": "7766554433",
+                        "container": ".topbar-search-left-results-list",
+                        "text": "Order ORDERBOOLMID1 completed!",
+                    },
+                    {
+                        "mid": 9100,
+                        "peer_id": "",
+                        "container": "",
+                        "text": "Order ORDERBOOLMID1 completed!",
+                    },
+                    {
+                        "mid": 9101,
+                        "peer_id": "7766554433",
+                        "container": ".evil-container",
+                        "text": "Order ORDERBOOLMID1 completed!",
+                    },
+                    {
+                        "mid": 9102,
+                        "peer_id": "",
+                        "container": ".topbar-search-left-results-list",
+                        "text": "Order ORDERBOOLMID1 completed!",
+                    },
+                    {
+                        "mid": 9103.5,
+                        "peer_id": "7766554433",
+                        "container": ".topbar-search-left-results-list",
+                        "text": "Order ORDERBOOLMID1 completed!",
+                    },
+                ]
+            if "peer-title" in script and "data-peer-id" in script:
+                return "7766554433"
+            if "querySelectorAll('.chat.active .bubble[data-mid]')" in script:
+                return [
+                    {"id": 9201, "is_out": False, "text": "Unrelated 1", "code_blocks": []},
+                    {"id": 9202, "is_out": False, "text": "Unrelated 2", "code_blocks": []},
+                ]
+            return True
+
+    page = _TinyPage()
+    fwd = PlaywrightTelegramWebForwarder(
+        enabled=False,
+        profile_dir=str(tmp_path / "tg-profile"),
+        target="",
+        bot_delivery_enabled=True,
+        bot_target="7766554433",
+        timeout_seconds=15.0,
+        min_interval_seconds=0.0,
+    )
+
+    async def _fake_open_chat(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"target_id": "7766554433"}
+
+    fwd._open_target_chat = _fake_open_chat  # type: ignore[method-assign]
+    result = asyncio.run(fwd._fetch_order_delivery_on_page(page, "ORDERBOOLMID1", "7766554433", time.monotonic() + 20.0))
+    assert result is None
+    assert page.clicks == ["input.topbar-search-input, .topbar-search-input input"]
+    assert any("visibility" in script and "opacity" in script for script in page.visibility_scripts)
+    assert any(sel == "input.topbar-search-input, .topbar-search-input input" for sel in page.locator_selectors)
+    assert not any(sel.endswith(", .topbar-search-input") for sel in page.locator_selectors)

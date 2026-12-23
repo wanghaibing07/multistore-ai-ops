@@ -867,7 +867,9 @@ PLAN2_CODE_RE = sync_sku_registry(SKUS)
 _DELIVERY_URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 _DELIVERY_KV_RE = re.compile(r"^\s*([A-Za-z0-9_\u4e00-\u9fff /().-]{1,36}?)\s*[:：]\s*(.+?)\s*$")
 _TOTP_SECRET_RE = re.compile(r"^[A-Za-z2-7]+={0,6}$")
-_MS_OAUTH_TOKEN_RE = re.compile(r"^M\.[A-Za-z0-9._+/=!*-]{80,2048}\Z")
+_MS_OAUTH_BODY_CHARSET = r"[A-Za-z0-9._+/=!*~$-]"
+_MS_OAUTH_BODY_CHARS_RE = re.compile(rf"^{_MS_OAUTH_BODY_CHARSET}+\Z")
+_MS_OAUTH_TOKEN_RE = re.compile(rf"^M\.{_MS_OAUTH_BODY_CHARSET}{{80,2048}}\Z")
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _GPT_LINE_PREFIX_RE = re.compile(r"^(?:chat)?gpt$", re.IGNORECASE)
 _GPT_HOTMAIL_PREAMBLE_RE = re.compile(
@@ -1255,12 +1257,13 @@ class Service:
         delivery = self._safe_delivery({"accounts": [credential_text]}, sku_key=row["sku_key"])
         if not self._has_delivery_credentials(delivery):
             logger.warning(
-                "tg bot delivery unparseable code=%s order=%s sku=%s source=%s length=%d",
+                "tg bot delivery unparseable code=%s order=%s sku=%s source=%s length=%d %s",
                 row.get("code"),
                 upstream_order_code,
                 row.get("sku_key"),
                 str(fetched.get("source") or ""),
                 len(credential_text),
+                self._describe_unparseable_delivery(credential_text),
             )
             return None, "UNPARSEABLE", attempt_count
         self._clear_tg_bot_delivery_state(upstream_order_code)
@@ -5224,6 +5227,51 @@ class Service:
         body = raw[2:]
         return any(ch.isdigit() for ch in body) and any(ch.isalpha() for ch in body)
 
+    @classmethod
+    def _describe_unparseable_delivery(cls, text: str) -> str:
+        cleaned = (text or "").strip()
+        lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+        multiline = len(lines) > 1
+        first = lines[0] if lines else ""
+        delim = next(
+            (
+                name
+                for sep, name in (("\t", "tab"), ("----", "dashes"), ("|", "pipe"), (":", "colon"))
+                if sep in first and (sep != ":" or "://" not in first)
+            ),
+            "none",
+        )
+        if delim == "tab":
+            parts = [part.strip() for part in first.split("\t") if part.strip()]
+        elif delim == "dashes":
+            parts = [part.strip() for part in first.split("----") if part.strip()]
+        elif delim == "pipe":
+            parts = [part.strip() for part in first.split("|") if part.strip()]
+        elif delim == "colon":
+            parts = [part.strip() for part in first.split(":") if part.strip()]
+        else:
+            parts = [first] if first else []
+        ms_tokens = [
+            tok
+            for line in lines
+            for tok in re.split(r"[\s|\t]+|----", line)
+            if tok.startswith("M.")
+        ]
+        if not ms_tokens:
+            ms_issue = "none"
+        else:
+            ms_tok = max(ms_tokens, key=len)
+            body = ms_tok[2:]
+            if cls._looks_like_ms_oauth_token(ms_tok):
+                ms_issue = "ok"
+            elif not (80 <= len(body) <= 2048):
+                ms_issue = "length"
+            elif not _MS_OAUTH_BODY_CHARS_RE.fullmatch(body):
+                ms_issue = "bad_charset"
+            else:
+                ms_issue = "missing_alnum"
+        return f"delim={delim} parts={len(parts)} multiline={str(multiline).lower()} ms_issue={ms_issue}"
+
     @staticmethod
     def _looks_like_uuid(value: str) -> bool:
         return bool(_UUID_RE.fullmatch((value or "").strip()))
@@ -5252,6 +5300,7 @@ class Service:
             or cls._looks_like_uuid(tok)
             or is_valid_email(tok)
             or cls._looks_like_totp_secret(tok)
+            or tok.lower().startswith("otpauth://totp/")
             for tok in tokens
         ):
             return tokens
