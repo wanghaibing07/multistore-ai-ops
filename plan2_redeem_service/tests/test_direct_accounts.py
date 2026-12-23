@@ -488,7 +488,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 46
+        assert len(by_key) == 47
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
@@ -601,11 +601,11 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
 def test_all_31_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 46
+    assert len(SKUS) == 47
     assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 46
+    assert len(set(prefixes)) == 47
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -730,6 +730,28 @@ def test_multi_format_lossless_delivery_parsing_and_top_level_extraction(compone
         {"label": "附加信息", "value": "永久不过期"},
     ]
 
+    pplx_single = svc._safe_delivery({"accounts": ["PPLX-CDK-ABC"]}, sku_key="perplexity_pro_1m")
+    assert pplx_single["account_text"] == "PPLX-CDK-ABC"
+    assert pplx_single["credentials"] == [{"label": "CDK 激活码", "value": "PPLX-CDK-ABC"}]
+
+    pplx_pipe = svc._safe_delivery(
+        {"accounts": ["https://aizugo.com|PPLX-CDK-XYZ"]}, sku_key="perplexity_pro_1m"
+    )
+    assert pplx_pipe["account_text"] == "PPLX-CDK-XYZ"
+    assert pplx_pipe["credentials"] == [
+        {"label": "兑换链接", "value": "https://aizugo.com"},
+        {"label": "CDK 激活码", "value": "PPLX-CDK-XYZ"},
+    ]
+
+    pplx_kv = svc._safe_delivery({"accounts": ["code: PPLX-KV-1|https://aizugo.com"]}, sku_key="perplexity_pro_1m")
+    assert {c["label"]: c["value"] for c in pplx_kv["credentials"]} == {
+        "CDK 激活码": "PPLX-KV-1",
+        "兑换链接": "https://aizugo.com",
+    }
+
+    pplx_dict = svc._safe_delivery({"redeemCode": "PPLX-DICT-1"}, sku_key="perplexity_pro_1m")
+    assert pplx_dict["credentials"] == [{"label": "CDK 激活码", "value": "PPLX-DICT-1"}]
+
     extracted_voucher = svc._extract_order_delivery({"orderCode": "ORD3", "redeemCode": "VIBI-1M-TOP"})
     vibi_top = svc._safe_delivery(extracted_voucher, sku_key="elevenlabs_1m")
     assert vibi_top["credentials"] == [{"label": "Vibi.Pro 激活码", "value": "VIBI-1M-TOP"}]
@@ -745,6 +767,7 @@ def test_new_skus_end_to_end_dry_run_redemption(components):
             ("claude_api_10m", "api_relay", "API Key / 兑换码", "sk-vip2-10m-dryrun-key"),
             ("claude_api_100m", "api_relay", "API Key / 兑换码", "CDK-VIP3-100M-DRYRUN"),
             ("elevenlabs_131k", "voucher", "Vibi.Pro 激活码", "VIBI-131K-DRYRUN-01"),
+            ("perplexity_pro_1m", "voucher", "CDK 激活码", "PPLX-CDK-DRYRUN-01"),
         ]
         for sku_key, expected_format, expected_label, expected_value in direct_cases:
             code = _issue(client, sku_key)
@@ -763,6 +786,7 @@ def test_agiso_new_sku_guides_have_no_cross_contamination():
     google_family_terms = ("Google 家庭组", "payments.google.com", "g.co/yourfamily", "49.9 元", "最近 12 个月")
 
     cases = [
+        ("perplexity_pro_1m", "PPLX-1111-2222", __import__("backend.agiso", fromlist=["PERPLEXITY_CDK_DELIVERY_GUIDE"]).PERPLEXITY_CDK_DELIVERY_GUIDE, ("aizugo.com", "欧洲地区 VPN", "仅保修套餐激活"), ("Vibi.Pro", "Vibi.Pro 激活码", *google_family_terms)),
         ("canva_pro_1m", "CNVA-1111-2222", CANVA_INVITE_DELIVERY_GUIDE, ("Canva Pro",), ("ChatGPT", "Gmail", *google_family_terms)),
         ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("Workspace", "24 小时"), ("Gmail", *google_family_terms)),
         ("adobe_cc_account_1m", "ADBA-1111-2222", ADOBE_ACCOUNT_DELIVERY_GUIDE, ("Adobe 登录密码", "100GB"), ("ChatGPT", "Gmail", *google_family_terms)),
@@ -990,7 +1014,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 46
+        assert len(by_key) == 47
 
         assert by_key["gpt_plus_ggpay"]["max_cost_usd"] == 6.50
         assert by_key["gpt_plus_ggpay"]["goods_no"] == "G81569337"

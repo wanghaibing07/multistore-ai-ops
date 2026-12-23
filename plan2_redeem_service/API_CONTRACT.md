@@ -64,6 +64,7 @@
 | `office_365_2y` | `O365` | Office 365 家庭版成品号（5设备·2年保） | `account` | `direct_account` | `email_pass` | `6b26d0f24abacf639f948522` | — | `$3.79` | `$4.80` | `false` |
 | `meitu_vip_plus_30d` | `MTVP` | Meitu Vip+ 美图成品号（30天全保·单设备） | `account` | `direct_account` | `email_pass` | `6b26d0c54abacf639f94791c` | — | `$3.00` | `$3.90` | `false` |
 | `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `account` | `direct_account` | `email_pass` | `6b1bae7f160111bfb6028d22` | — | `$5.69` | `$6.80` | `false` |
+| `perplexity_pro_1m` | `PPLX` | Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活） | `account` | `direct_account` | `voucher` | `6b26d24b4abacf639f94e0e3` | — | `$14.40` | `$16.50` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。

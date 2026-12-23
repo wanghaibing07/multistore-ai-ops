@@ -430,6 +430,17 @@ MEITU_DIRECT_DELIVERY_GUIDE = (
     "2. 每个账号仅限在 1 台固定设备登录一次——切勿更换设备或重复退出重登，否则失去权限且不予保修。"
 )
 
+PERPLEXITY_CDK_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Perplexity Pro 1个月 CDK 激活码。\n"
+    "\n"
+    "【激活条件与售后须知】\n"
+    "1. 激活入口：https://aizugo.com （打开后输入页面显示的 CDK 激活码）。\n"
+    "2. 仅限新创建的 Perplexity 账号激活：Gmail 邮箱必须通过欧洲地区 VPN 注册，曾被平台撤销过订阅的账号不适用，请勿直接用于老号或已有订阅的账号。\n"
+    "3. 本商品仅保修套餐激活服务（确保 CDK 可正常激活 1 个月 Pro），不保修账号附赠 Credit 数量、后续账号封禁或个人网络环境异常。\n"
+    "4. 卡密为一次性凭证，请确认账号符合上述条件后再激活，非激活失败问题不支持退换。"
+)
+
 SUNO_DIRECT_DELIVERY_GUIDE = (
     "【先看这里】\n"
     "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Suno Pro 成品账号。\n"
@@ -591,6 +602,11 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【Suno Pro 成品号·首登验号须知】",
         "guide": SUNO_DIRECT_DELIVERY_GUIDE,
     },
+    "perplexity_cdk": {
+        "link_label": "点链接自助提取 Perplexity Pro CDK 激活码：",
+        "section_title": "【Perplexity Pro CDK·激活条件与须知】",
+        "guide": PERPLEXITY_CDK_DELIVERY_GUIDE,
+    },
     "direct_account": {
         "link_label": "点链接自助提取账号信息：",
         "section_title": "【成品号·自助提货与使用须知】",
@@ -645,6 +661,7 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "office_365_2y": "office_365_direct",
     "meitu_vip_plus_30d": "meitu_direct",
     "suno_pro_1m": "suno_direct",
+    "perplexity_pro_1m": "perplexity_cdk",
 }
 _REGISTERED_SKU_GUIDES: dict[str, str] = dict(_DEFAULT_SKU_GUIDES)
 

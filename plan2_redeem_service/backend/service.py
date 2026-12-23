@@ -863,6 +863,19 @@ SKUS = {
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "suno_direct",
     },
+    "perplexity_pro_1m": {
+        "title": "Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活）",
+        "code_prefix": "PPLX",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "voucher",
+        "product_id": "6b26d24b4abacf639f94e0e3",
+        "reference_price_usd": 14.40,
+        "max_cost_usd": 16.50,
+        "eta_text": "现货秒发 CDK，仅限欧洲 VPN 注册 Gmail 的新 Perplexity 账号激活（仅保套餐激活）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "perplexity_cdk",
+    },
 }
 PLAN2_CODE_RE = sync_sku_registry(SKUS)
 
@@ -5484,6 +5497,7 @@ class Service:
         is_gpt: bool = False,
         delivery_format: str = "email_pass",
         prefix: str = "",
+        voucher_label: str = "Vibi.Pro 激活码",
     ) -> tuple[str, list[dict[str, str]]]:
         cleaned_line = (line or "").strip()
         if not cleaned_line:
@@ -5656,7 +5670,7 @@ class Service:
                         label = f"{prefix}兑换链接" if not seen_url else f"{prefix}附加链接"
                         seen_url = True
                     elif any(tok in low for tok in ("voucher", "code", "cdk", "key", "token", "激活码", "兑换码", "卡密")):
-                        label = f"{prefix}Vibi.Pro 激活码" if not seen_code else f"{prefix}附加信息"
+                        label = f"{prefix}{voucher_label}" if not seen_code else f"{prefix}附加信息"
                         seen_code = True
                         if not primary_code:
                             primary_code = kv_val
@@ -5677,7 +5691,7 @@ class Service:
                         primary_code = part
                     if not primary_any:
                         primary_any = part
-                    creds.append({"label": f"{prefix}Vibi.Pro 激活码", "value": part})
+                    creds.append({"label": f"{prefix}{voucher_label}", "value": part})
                 else:
                     if not primary_any:
                         primary_any = part
@@ -5780,6 +5794,7 @@ class Service:
                         is_gpt=is_gpt,
                         delivery_format=delivery_format,
                         prefix=line_prefix,
+                        voucher_label="CDK 激活码" if sku_key == "perplexity_pro_1m" else "Vibi.Pro 激活码",
                     )
                     if parsed_primary and not primary_account:
                         primary_account = parsed_primary
@@ -5831,7 +5846,8 @@ class Service:
                     elif delivery_format == "api_relay":
                         link_label, code_label = "接口/兑换地址", "API Key / 兑换码"
                     else:
-                        link_label, code_label = "兑换链接", "Vibi.Pro 激活码"
+                        link_label = "兑换链接"
+                        code_label = "CDK 激活码" if sku_key == "perplexity_pro_1m" else "Vibi.Pro 激活码"
                     if link_val:
                         credentials.append({"label": f"{prefix}{link_label}", "value": link_val})
                     if code_val:

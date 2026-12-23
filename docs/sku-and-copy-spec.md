@@ -58,6 +58,7 @@
 | `office_365_2y` | `O365` | Office 365 家庭版成品号（5设备·2年保） | `direct_account` | `email_pass` | `account` | `6b26d0f24abacf639f948522` | 后台配置 | `$3.79` | `$4.80` | 现货秒发，一般数秒内显示账密（5 设备 2 年保；忘记密码不保，不建议依赖 OneDrive） |
 | `meitu_vip_plus_30d` | `MTVP` | Meitu Vip+ 美图成品号（30天全保·单设备） | `direct_account` | `email_pass` | `account` | `6b26d0c54abacf639f94791c` | 后台配置 | `$3.00` | `$3.90` | 现货秒发，一般数秒内显示手机号与密码（严格单台固定设备登录一次，30 天全保） |
 | `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `direct_account` | `email_pass` | `account` | `6b1bae7f160111bfb6028d22` | 后台配置 | `$5.69` | `$6.80` | 现货秒发，一般数秒内显示邮箱与密码（仅享 24 小时首登质保） |
+| `perplexity_pro_1m` | `PPLX` | Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活） | `direct_account` | `voucher` | `account` | `6b26d24b4abacf639f94e0e3` | 后台配置 | `$14.40` | `$16.50` | 现货秒发 CDK，仅限欧洲 VPN 注册 Gmail 的新 Perplexity 账号激活（仅保套餐激活） |
 
 ### 四类履约链路与多格式交付边界
 

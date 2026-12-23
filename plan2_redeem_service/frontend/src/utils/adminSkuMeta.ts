@@ -373,6 +373,15 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
   },
+  perplexity_pro_1m: {
+    adminDeliveryModeTitle: "CDK 激活码秒发（限欧区条件新号）",
+    adminIssueHint:
+      "Perplexity Pro 1个月 CDK（在 aizugo.com 激活；仅限欧洲 VPN 注册的 Gmail 新账号，仅保套餐激活，上游低库存限 2 件/单）。",
+    adminDeliveryLabel: "交付 CDK",
+    adminOrderTagLabel: "CDK",
+    adminWaitingStatusLabel: "等待发放 CDK",
+    adminCompletedStatusLabel: "已发 CDK",
+  },
 };
 
 export function getAdminSkuMeta(

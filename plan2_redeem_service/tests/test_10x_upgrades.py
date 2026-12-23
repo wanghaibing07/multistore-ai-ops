@@ -325,7 +325,7 @@ def test_upstream_catalog_health_candidates_catalog_items_and_locked_rebind(comp
     health_resp = c.get("/api/v1/admin/upstream/catalog-health?refresh=true", headers=ADMIN)
     assert health_resp.status_code == 200, health_resp.text
     hdata = health_resp.json()
-    assert hdata["total_skus"] == 46
+    assert hdata["total_skus"] == 47
     assert hdata["missing_id_count"] >= 1
     assert hdata["out_of_stock_count"] >= 1
     assert hdata["broken_count"] == hdata["total_skus"] - hdata["healthy_count"]

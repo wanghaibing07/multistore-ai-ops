@@ -741,6 +741,7 @@ class DryRunCanboso:
             "6b1705f63c147a05e8e98764": {"productId": "6b1705f63c147a05e8e98764", "name": "Codex API 200M VIP2", "productType": "account", "price": {"amount": 9.66, "currency": "USD"}, "availability": {"available": 90}},
             "6b17066e3c147a05e8e99f05": {"productId": "6b17066e3c147a05e8e99f05", "name": "Codex API 500M VIP2", "productType": "account", "price": {"amount": 16.25, "currency": "USD"}, "availability": {"available": 50}},
             "6b1cbe27160111bfb64cde78": {"productId": "6b1cbe27160111bfb64cde78", "name": "ElevenLabs 131K Vibi.Pro", "productType": "account", "price": {"amount": 2.66, "currency": "USD"}, "availability": {"available": 513}},
+            "6b26d24b4abacf639f94e0e3": {"productId": "6b26d24b4abacf639f94e0e3", "name": "Perplexity Pro 1M CDK", "productType": "account", "price": {"amount": 14.40, "currency": "USD"}, "availability": {"available": 3}},
             "6b1cbde0160111bfb64cc517": {"productId": "6b1cbde0160111bfb64cc517", "name": "ElevenLabs 300K Vibi.Pro", "productType": "account", "price": {"amount": 5.65, "currency": "USD"}, "availability": {"available": 159}},
             "6b1cbf7d160111bfb64d4a64": {"productId": "6b1cbf7d160111bfb64d4a64", "name": "ElevenLabs 1M Vibi.Pro", "productType": "account", "price": {"amount": 10.25, "currency": "USD"}, "availability": {"available": 66}},
             "6b29da828e937af9c59cbc57": {"productId": "6b29da828e937af9c59cbc57", "name": "Gemini Pro Slot 1m 5TB", "productType": "slot", "price": {"amount": 3.41, "currency": "USD"}, "availability": {"available": 7}, "purchaseRequirements": {"customerEmail": True, "quantityFixed": 1}},
@@ -854,6 +855,8 @@ class DryRunCanboso:
                 delivery = {"accounts": ["https://redeem.teamsoclo.site/|CDK-CODEX-500M-DRYRUN"]}
             elif product_id == "6b1cbe27160111bfb64cde78":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-131K-DRYRUN-01"]}
+            elif product_id == "6b26d24b4abacf639f94e0e3":
+                delivery = {"accounts": ["https://aizugo.com|PPLX-CDK-DRYRUN-01"]}
             elif product_id == "6b1cbde0160111bfb64cc517":
                 delivery = {"accounts": ["https://vibi.pro|VIBI-300K-DRYRUN-01"]}
             elif product_id == "6b1cbf7d160111bfb64d4a64":

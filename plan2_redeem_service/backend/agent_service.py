@@ -365,6 +365,13 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "max_qty_per_order": 10,
         "min_upstream_reserve": 3,
     },
+    "perplexity_pro_1m": {
+        "default_price_fen": 11999,
+        "suggested_retail_fen": 13999,
+        "agent_enabled": 0,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 1,
+    },
 }
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -415,6 +422,8 @@ def _sku_category(sku_key: str) -> str:
         return "Office"
     if sku_key.startswith("meitu_"):
         return "Meitu"
+    if sku_key.startswith("perplexity_"):
+        return "AI 工具"
     return "其他"
 
 
