@@ -250,7 +250,7 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
   gemini_pro_1m_slot_5tb: {
     adminDeliveryModeTitle: "家庭组席位邀请（5TB+Flow+反重力）",
     adminIssueHint:
-      "Gemini Pro 1个月家庭组席位（含 5TB 云盘、Flow、Antigravity，1 个月全保）。买家提交未进家庭组的个人 Gmail 后排队发邀请。",
+      "Gemini Pro 1个月家庭组席位（含 5TB 云盘、Flow、Antigravity，1 个月全保；家庭组共享每周反重力配额不保后入用户充足，入组后换 Gmail 收 50% 费用）。买家提交未进家庭组的个人 Gmail 后排队发邀请。",
     adminDeliveryLabel: "买家 Gmail",
     adminOrderTagLabel: "席位",
     adminWaitingStatusLabel: "排队发邀请中",

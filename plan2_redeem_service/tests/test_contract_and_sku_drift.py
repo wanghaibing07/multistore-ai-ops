@@ -270,6 +270,20 @@ def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
         assert SKUS[slot_key]["fulfillment_flow"] == "generic_slot"
         assert SKUS[slot_key]["retention_upgrade_eligible"] is False
 
+    assert SKUS["gemini_pro_1m_slot_5tb"]["product_id"] == "6af815664d43348b7c851c12"
+    assert SKUS["gemini_pro_1m_slot_5tb"]["reference_price_usd"] == 3.77
+    assert SKUS["gemini_pro_1m_slot_5tb"]["max_cost_usd"] == 4.50
+    gp1m_msg = format_delivery_message(
+        sku_title=SKUS["gemini_pro_1m_slot_5tb"]["title"],
+        product_type=SKUS["gemini_pro_1m_slot_5tb"]["product_type"],
+        code="GP1M-TEST-0001",
+        redeem_url="https://redeem.example.com/r/GP1M-TEST-0001",
+        sku_key="gemini_pro_1m_slot_5tb",
+        channel="taobao",
+    )
+    assert "共享每周反重力" in gp1m_msg
+    assert "50%" in gp1m_msg
+
     assert SKUS["gemini_plus_12m_link"]["delivery_format"] == "invite_link"
     assert SKUS["deepseek_api_30"]["delivery_format"] == "voucher"
     assert SKUS["gemini_api_vibi_10"]["delivery_format"] == "voucher"

@@ -2036,7 +2036,15 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
         },
         {
           lead: "包含权益：",
-          text: "Gemini Pro、5TB Google One 共享存储、Flow 视频创作、NotebookLM 与反重力（Antigravity）。",
+          text: "Gemini Pro、Deep Research、AI 图像编辑、Google Flow、NotebookLM、Gmail/Docs/Drive 集成、5TB Google One 共享存储、Google Meet 24h 与反重力（Antigravity）。",
+        },
+        {
+          lead: "反重力共享配额：",
+          text: "家庭组内共享每周反重力（Antigravity）配额，不保证后加入用户配额充足或未用尽。",
+        },
+        {
+          lead: "入组后换邮规则：",
+          text: "加入家庭组后如需更换 Gmail，需收取订单价值 50% 的费用；提交前请务必核对邮箱拼写，入组后勿自行退组。",
         },
       ],
       waitingTitle: "正在排队发送家庭组邀请",

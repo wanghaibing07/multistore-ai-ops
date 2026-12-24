@@ -398,7 +398,8 @@ GEMINI_PRO_1M_SLOT_DELIVERY_GUIDE = (
     "【开通与使用须知】\n"
     "1. 请先确认你的 Gmail 未加入其他家庭组（可打开 g.co/yourfamily 查看），并关闭付款资料（无需删卡）。\n"
     "2. 点开提货链接提交个人 Gmail 后，一般 3-7 小时内发出家庭组邀请（最晚 24 小时），收到邮件后请及时点击加入。\n"
-    "3. 含 Gemini Pro、5TB Google One 共享空间、Flow 与反重力权益，享 1 个月全保；请勿随意退组或频繁换绑。"
+    "3. 含 Gemini Pro、Deep Research、AI 图像编辑、Google Flow、NotebookLM、Gmail/Docs/Drive 集成、5TB 共享空间、Google Meet 24h 与反重力权益，享 1 个月全保。\n"
+    "4. 家庭组内共享每周反重力（Antigravity）配额，不保证后加入用户配额充足或未用尽；加入家庭组后如需更换 Gmail，需收取订单价值 50% 的费用，提交前请核对邮箱拼写并勿自行退组。"
 )
 
 GEMINI_PRO_3M_SLOT_DELIVERY_GUIDE = (

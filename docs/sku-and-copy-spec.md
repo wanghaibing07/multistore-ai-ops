@@ -44,7 +44,7 @@
 | `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbe27160111bfb64cde78` | 后台配置 | `$2.66` | `$2.90` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
 | `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbde0160111bfb64cc517` | 后台配置 | `$5.65` | `$6.30` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
 | `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `direct_account` | `voucher` | `account` | `6b1cbf7d160111bfb64d4a64` | 后台配置 | `$15.12` | `$17.50` | 现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效） |
-| `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `generic_slot` | `slot_invite` | `slot` | `6b29da828e937af9c59cbc57` | 后台配置 | `$3.41` | `$4.50` | 填自用 Gmail 提交后自动占座，一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
+| `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `generic_slot` | `slot_invite` | `slot` | `6af815664d43348b7c851c12` | 后台配置 | `$3.77` | `$4.50` | 填自用 Gmail 提交后自动占座，一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `gemini_pro_3m_slot` | `GP3M` | Gemini Pro 3个月家庭组席位（高级模型·全保） | `generic_slot` | `slot_invite` | `slot` | `6b26cac64abacf639f92d123` | 后台配置 | `$13.26` | `$15.50` | 一般 30-60 分钟内发家庭组邀请（最晚 24 小时），收到后请及时接受防过期 |
 | `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `direct_account` | `invite_link` | `account` | `6ae99887ed6738dee1616ef4` | 后台配置 | `$2.85` | `$3.80` | 现货秒发一次性开通链接，须自备银行卡或 MOMO，仅限下单后 6 小时内售后支持 |
 | `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b26ca054abacf639f929a9e` | 后台配置 | `$2.28` | `$2.90` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |

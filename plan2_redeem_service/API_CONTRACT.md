@@ -50,7 +50,7 @@
 | `elevenlabs_131k` | `EL13` | ElevenLabs 语音 131K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbe27160111bfb64cde78` | — | `$2.66` | `$2.90` | `false` |
 | `elevenlabs_300k` | `EL30` | ElevenLabs 语音 300K 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbde0160111bfb64cc517` | — | `$5.65` | `$6.30` | `false` |
 | `elevenlabs_1m` | `EL1M` | ElevenLabs 语音 1M 积分（Vibi.Pro兑换·长期有效） | `account` | `direct_account` | `voucher` | `6b1cbf7d160111bfb64d4a64` | — | `$15.12` | `$17.50` | `false` |
-| `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `slot` | `generic_slot` | `slot_invite` | `6b29da828e937af9c59cbc57` | — | `$3.41` | `$4.50` | `false` |
+| `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `slot` | `generic_slot` | `slot_invite` | `6af815664d43348b7c851c12` | — | `$3.77` | `$4.50` | `false` |
 | `gemini_pro_3m_slot` | `GP3M` | Gemini Pro 3个月家庭组席位（高级模型·全保） | `slot` | `generic_slot` | `slot_invite` | `6b26cac64abacf639f92d123` | — | `$13.26` | `$15.50` | `false` |
 | `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `account` | `direct_account` | `invite_link` | `6ae99887ed6738dee1616ef4` | — | `$2.85` | `$3.80` | `false` |
 | `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b26ca054abacf639f929a9e` | — | `$2.28` | `$2.90` | `false` |
