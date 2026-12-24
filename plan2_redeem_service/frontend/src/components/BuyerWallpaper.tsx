@@ -8,8 +8,11 @@ export const WALLPAPER_VIDEO_URL = "/media/%E7%91%95%E8%9D%B6.mp4";
 export const WALLPAPER_POSTER_URL = "/media/preview.jpg";
 const WALLPAPER_PREF_KEY = "plan2_dynamic_wallpaper_v1";
 const WALLPAPER_PREF_EVENT = "plan2:wallpaper-pref-change";
+const WORKSPACE_SURFACE_KEY = "plan2_workspace_surface_v2";
+const WORKSPACE_SURFACE_EVENT = "plan2:workspace-surface-change";
 
 type WallpaperPref = "on" | "off" | null;
+export type WorkspaceSurfaceMode = "vivid-dynamic" | "vivid-static" | "clean";
 
 interface NetworkInfoLike {
   saveData?: boolean;
@@ -37,6 +40,81 @@ function writeStoredPref(pref: "on" | "off"): void {
     // ignore storage failures in private browsing
   }
   window.dispatchEvent(new CustomEvent(WALLPAPER_PREF_EVENT, { detail: pref }));
+}
+
+function readWorkspaceSurfaceMode(): WorkspaceSurfaceMode {
+  if (typeof window === "undefined") return "vivid-dynamic";
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_SURFACE_KEY);
+    if (raw === "vivid-dynamic" || raw === "vivid-static" || raw === "clean") return raw;
+  } catch {
+    return "vivid-dynamic";
+  }
+  return "vivid-dynamic";
+}
+
+function writeWorkspaceSurfaceMode(mode: WorkspaceSurfaceMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WORKSPACE_SURFACE_KEY, mode);
+  } catch {
+    // ignore storage failures
+  }
+  window.dispatchEvent(new CustomEvent(WORKSPACE_SURFACE_EVENT, { detail: mode }));
+}
+
+export function useWorkspaceSurfaceMode() {
+  const [surfaceMode, setSurfaceMode] = useState<WorkspaceSurfaceMode>(() => readWorkspaceSurfaceMode());
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onModeEvent = (event: Event) => {
+      const detail = (event as CustomEvent<WorkspaceSurfaceMode>).detail;
+      setSurfaceMode(
+        detail === "vivid-dynamic" || detail === "vivid-static" || detail === "clean"
+          ? detail
+          : readWorkspaceSurfaceMode()
+      );
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === WORKSPACE_SURFACE_KEY) {
+        setSurfaceMode(readWorkspaceSurfaceMode());
+      }
+    };
+    window.addEventListener(WORKSPACE_SURFACE_EVENT, onModeEvent);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(WORKSPACE_SURFACE_EVENT, onModeEvent);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const updateSurfaceMode = (mode: WorkspaceSurfaceMode) => {
+    writeWorkspaceSurfaceMode(mode);
+  };
+
+  const toggleSurfaceMode = () => {
+    const nextMode: WorkspaceSurfaceMode =
+      surfaceMode === "vivid-dynamic"
+        ? "vivid-static"
+        : surfaceMode === "vivid-static"
+          ? "clean"
+          : "vivid-dynamic";
+    writeWorkspaceSurfaceMode(nextMode);
+  };
+
+  const isVivid = surfaceMode !== "clean";
+  const isDynamic = surfaceMode === "vivid-dynamic";
+
+  return {
+    surfaceMode,
+    isVivid,
+    isDynamic,
+    isClean: surfaceMode === "clean",
+    isMica: isVivid,
+    setSurfaceMode: updateSurfaceMode,
+    toggleSurfaceMode,
+  };
 }
 
 function detectConstrainedEnvironment(): {
@@ -126,10 +204,29 @@ export function useWallpaperMotionState() {
 
 interface WallpaperMotionToggleProps {
   surface?: "light" | "dark";
+  variant?: "pill" | "inline";
 }
 
-export function WallpaperMotionToggle({ surface = "dark" }: WallpaperMotionToggleProps) {
+export function WallpaperMotionToggle({
+  surface = "dark",
+  variant = "pill",
+}: WallpaperMotionToggleProps) {
   const { dynamicEnabled, toggleDynamic } = useWallpaperMotionState();
+
+  if (variant === "inline") {
+    return (
+      <button
+        type="button"
+        className={`wallpaper-inline-btn ${dynamicEnabled ? "is-dynamic" : "is-static"}`}
+        aria-pressed={dynamicEnabled}
+        title={dynamicEnabled ? "切换为省流静图背景" : "开启动态视频背景"}
+        onClick={toggleDynamic}
+      >
+        <span className="wallpaper-toggle-dot" aria-hidden="true" />
+        <span>{dynamicEnabled ? "动态壁纸：开" : "省流静图"}</span>
+      </button>
+    );
+  }
 
   return (
     <button
@@ -144,6 +241,84 @@ export function WallpaperMotionToggle({ surface = "dark" }: WallpaperMotionToggl
       <span className="wallpaper-toggle-dot" aria-hidden="true" />
       <span>{dynamicEnabled ? "动态壁纸：开" : "省流静图"}</span>
     </button>
+  );
+}
+
+interface WorkspaceSurfaceToggleProps {
+  surface?: "light" | "dark";
+  variant?: "segmented" | "compact";
+}
+
+const SURFACE_MODE_LABELS: Record<WorkspaceSurfaceMode, string> = {
+  "vivid-dynamic": "动态壁纸",
+  "vivid-static": "静态壁纸",
+  clean: "纯净瓷白",
+};
+
+const SURFACE_MODE_TITLES: Record<WorkspaceSurfaceMode, string> = {
+  "vivid-dynamic": "当前：晨光动态壁纸（点击切为静态壁纸）",
+  "vivid-static": "当前：晨光静态壁纸（点击切为纯净瓷白）",
+  clean: "当前：纯净瓷白画布（点击切回动态壁纸）",
+};
+
+export function WorkspaceSurfaceToggle({
+  surface = "light",
+  variant = "segmented",
+}: WorkspaceSurfaceToggleProps) {
+  const { surfaceMode, isVivid, setSurfaceMode, toggleSurfaceMode } = useWorkspaceSurfaceMode();
+
+  if (variant === "compact") {
+    return (
+      <button
+        type="button"
+        className={`wallpaper-toggle-btn wallpaper-toggle-btn--${surface} ${
+          surfaceMode === "vivid-dynamic"
+            ? "is-dynamic"
+            : isVivid
+              ? "is-vivid-static"
+              : "is-static"
+        }`}
+        aria-label={SURFACE_MODE_TITLES[surfaceMode]}
+        title={SURFACE_MODE_TITLES[surfaceMode]}
+        onClick={toggleSurfaceMode}
+      >
+        <span className="wallpaper-toggle-dot" aria-hidden="true" />
+        <span>{SURFACE_MODE_LABELS[surfaceMode]}</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="surface-segmented" role="group" aria-label="背景壁纸模式">
+      <button
+        type="button"
+        className={`surface-segmented__btn ${surfaceMode === "vivid-dynamic" ? "is-active is-dynamic" : ""}`}
+        aria-pressed={surfaceMode === "vivid-dynamic"}
+        title="晨光动态壁纸 + 瓷釉磨砂玻璃"
+        onClick={() => setSurfaceMode("vivid-dynamic")}
+      >
+        <span className="wallpaper-toggle-dot" aria-hidden="true" />
+        <span>动态</span>
+      </button>
+      <button
+        type="button"
+        className={`surface-segmented__btn ${surfaceMode === "vivid-static" ? "is-active" : ""}`}
+        aria-pressed={surfaceMode === "vivid-static"}
+        title="晨光静态壁纸 + 瓷釉磨砂玻璃（更省电）"
+        onClick={() => setSurfaceMode("vivid-static")}
+      >
+        <span>静态</span>
+      </button>
+      <button
+        type="button"
+        className={`surface-segmented__btn ${surfaceMode === "clean" ? "is-active" : ""}`}
+        aria-pressed={surfaceMode === "clean"}
+        title="纯净瓷白画布（专注盯单）"
+        onClick={() => setSurfaceMode("clean")}
+      >
+        <span>纯白</span>
+      </button>
+    </div>
   );
 }
 

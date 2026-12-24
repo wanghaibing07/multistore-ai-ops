@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { getPublicCode } from "../api/publicClient";
 import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
 import { CastoriceIcon } from "../components/CastoriceIcon";
 import { SELF_BRAND_NAME, SELF_BRAND_SHORT } from "../utils/brand";
+import { useDocumentFavicon } from "../utils/favicon";
 import { isImeComposing } from "../utils/ime";
 import { clearRecentCodes, readRecentCodes } from "../utils/recentCodes";
 import { parseRedeemInput, type RedeemInputResult } from "../utils/validation";
@@ -21,6 +23,7 @@ function codeSuffix(code: string) {
 }
 
 export function HomePage() {
+  useDocumentFavicon("castorice");
   const [rawInput, setRawInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<"paste" | "lookup" | null>(null);
@@ -111,10 +114,13 @@ export function HomePage() {
       </div>
       <main className="pickup-home__card" aria-labelledby="home-hero-heading">
         <div className="pickup-home__brand">
-          <CastoriceIcon name="emblem" size={32} />
+          <CastoriceIcon name="emblem" size={36} />
           {SELF_BRAND_SHORT}
         </div>
         <h1 id="home-hero-heading">自助提货与进度查询</h1>
+        <p className="pickup-home__subtitle">
+          粘贴发货消息即可，系统会自动提取兑换码。
+        </p>
 
         <form onSubmit={handleSubmit} aria-busy={busy} noValidate>
           <label htmlFor="redeem-code-input">兑换码或提货链接</label>
@@ -198,6 +204,21 @@ export function HomePage() {
             </div>
           </section>
         )}
+
+        <ul className="pickup-home__trust" aria-label="服务特点">
+          <li>
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>自助查进度、取账号</span>
+          </li>
+          <li>
+            <KeyRound size={14} aria-hidden="true" />
+            <span>自带 6 位验证码</span>
+          </li>
+          <li>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>实时看发货进度</span>
+          </li>
+        </ul>
       </main>
     </div>
   );

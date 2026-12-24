@@ -19,7 +19,9 @@ import {
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
+import { GlassTooltip } from "../../components/GlassTooltip";
 import { useToast } from "../../components/ToastProvider";
+import "../../styles/admin-ops-pages.css";
 import type {
   AdminAgisoEventsResponse,
   AdminAgisoPushCardsResponse,
@@ -544,7 +546,7 @@ export function AdminAutomationPage({
       void loadStatus();
       void loadEvents();
       pushToast(
-        `拉单完成：拉取 ${res.fetched} 单，补发 ${res.fulfilled} 单，失败 ${res.failed} 单`,
+        `拉单完成：查到 ${res.fetched} 单，补发 ${res.fulfilled} 单，失败 ${res.failed} 单`,
         res.failed > 0 ? "error" : "success"
       );
     } catch (caught) {
@@ -615,32 +617,18 @@ export function AdminAutomationPage({
 
   return (
     <div className="stack-lg">
-      <header className="admin-header">
+      <header className="admin-header admin-header--minimal ops-page-header">
         <div>
-          <h1 className="admin-page-title">渠道自动化</h1>
-          <p className="admin-page-sub">
+          <h1 className="admin-title admin-page-title">渠道自动化</h1>
+          <p className="admin-sub admin-page-sub">
             统一监控阿奇索（淘宝）与 16688 库存水位、SKU 映射、手工推卡和订单同步事件流
           </p>
         </div>
-        <div className="row" style={{ gap: 8 }}>
-          <button
-            type="button"
-            className={`btn btn-secondary btn-sm ${statusLoading ? "is-loading" : ""}`}
-            disabled={statusLoading}
-            onClick={handleRefreshAll}
-          >
-            <CastoriceIcon name="refresh" size={16} spin={statusLoading} />
-            <span>刷新数据</span>
-          </button>
-        </div>
       </header>
 
-      <section className="card stack-sm" aria-label="阿奇索与自动化运行状态">
+      <section className="ops-card ops-health-strip" aria-label="阿奇索与自动化运行状态">
         {statusLoading && !status ? (
-          <div className="stack-sm">
-            <div className="skeleton" style={{ height: 24, width: "45%" }} />
-            <div className="skeleton" style={{ height: 54, width: "100%" }} />
-          </div>
+          <div className="skeleton" style={{ height: 36, width: "100%" }} />
         ) : statusError && !status ? (
           <div className="callout callout-danger" role="alert">
             <CastoriceIcon name="admin-alert" size={20} className="callout-icon" />
@@ -657,8 +645,24 @@ export function AdminAutomationPage({
           </div>
         ) : status ? (
           <>
-            <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="ops-health-row">
+              <div className="ops-health-primary">
+                <span className="ops-health-indicator">
+                  <span
+                    className={`ops-status-dot ${
+                      status.configured && status.webhook_ready && status.api_ready
+                        ? "is-ok"
+                        : "is-warn"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {status.configured && status.webhook_ready && status.api_ready
+                      ? "自动化运行正常"
+                      : "自动化待检查"}
+                  </span>
+                </span>
+                <span className="ops-health-divider" aria-hidden="true" />
                 <span className={`badge ${status.configured ? "badge-success" : "badge-neutral"}`}>
                   配置：{status.configured ? "已配置" : "未配置"}
                 </span>
@@ -666,99 +670,111 @@ export function AdminAutomationPage({
                   Webhook：{status.webhook_ready ? "就绪" : "未就绪"}
                 </span>
                 <span className={`badge ${status.api_ready ? "badge-success" : "badge-warning"}`}>
-                  开放 API：{status.api_ready ? "就绪" : "未就绪"}
+                  API：{status.api_ready ? "就绪" : "未就绪"}
                 </span>
                 <span
                   className={`badge mono ${
                     status.execution_mode === "live" ? "badge-info" : "badge-warning"
                   }`}
                 >
-                  模式：{status.execution_mode}
+                  {status.execution_mode}
                 </span>
+                <span className="ops-health-divider" aria-hidden="true" />
+                <div className="ops-health-metrics">
+                  <span>
+                    SKU 映射 <strong>{status.sku_mappings_count}</strong>
+                  </span>
+                  <span>
+                    补卡规则 <strong>{status.restock_rules_count}</strong>
+                  </span>
+                  <span>
+                    事件 <strong>{status.events_total}</strong>
+                  </span>
+                </div>
               </div>
-              <div className="row" style={{ gap: 10, flexWrap: "wrap", fontSize: 12.5, color: "var(--ink-3)" }}>
-                <span>SKU 映射：{status.sku_mappings_count}</span>
-                <span>补卡规则：{status.restock_rules_count}</span>
-                <span>事件总数：{status.events_total}</span>
-              </div>
+              <button
+                type="button"
+                className={`btn btn-secondary btn-sm ${statusLoading ? "is-loading" : ""}`}
+                disabled={statusLoading}
+                onClick={handleRefreshAll}
+              >
+                <CastoriceIcon name="refresh" size={15} spin={statusLoading} />
+                <span>刷新状态</span>
+              </button>
             </div>
 
-            <div className="inset-panel row-between" style={{ gap: 10, flexWrap: "wrap" }}>
-              <div className="stack-sm" style={{ gap: 2, minWidth: 0, flex: "1 1 280px" }}>
-                <span className="kv-label">阿奇索 Webhook 回调地址</span>
-                <span className="mono" style={{ fontSize: 12.5, wordBreak: "break-all" }}>
-                  {status.webhook_url || "-"}
-                </span>
-              </div>
-              {status.webhook_url && (
-                <CopyButton
-                  text={status.webhook_url}
-                  label="复制回调地址"
-                  toastMessage="已复制阿奇索 Webhook 回调地址"
-                  variant="secondary"
-                />
-              )}
-            </div>
-
-            <div className="automation-chip-grid" aria-label="自动化开关状态">
-              {flagItems.map((flag) => (
-                <span
-                  key={flag.label}
-                  className={`automation-flag-chip ${flag.on ? "is-on" : "is-off"}`}
-                >
-                  <span className="automation-flag-dot" aria-hidden="true" />
-                  <span>{flag.label}</span>
-                </span>
-              ))}
-            </div>
-
-            {Object.keys(status.deliveries_summary || {}).length > 0 && (
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>发货汇总：</span>
-                {Object.entries(status.deliveries_summary).map(([key, value]) => (
+            <div className="ops-health-meta-row">
+              <div className="ops-health-switches" aria-label="自动化开关状态">
+                {flagItems.map((flag) => (
+                  <span
+                    key={flag.label}
+                    className={`automation-flag-chip ${flag.on ? "is-on" : "is-off"}`}
+                  >
+                    <span className="automation-flag-dot" aria-hidden="true" />
+                    <span>{flag.label}</span>
+                  </span>
+                ))}
+                {Object.entries(status.deliveries_summary || {}).map(([key, value]) => (
                   <span key={key} className="badge badge-neutral mono">
                     {formatDeliverySummaryLabel(key)} {value}
                   </span>
                 ))}
               </div>
-            )}
+              {status.webhook_url && (
+                <div className="ops-health-webhook">
+                  <span>Webhook</span>
+                  <code title={status.webhook_url}>{status.webhook_url}</code>
+                  <CopyButton
+                    text={status.webhook_url}
+                    label="复制"
+                    toastMessage="已复制阿奇索 Webhook 回调地址"
+                    variant="secondary"
+                  />
+                </div>
+              )}
+            </div>
           </>
         ) : null}
       </section>
 
-      <div className="pill-scroller" role="tablist" aria-label="渠道自动化功能切换">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "stock"}
-          className={`filter-pill ${subTab === "stock" ? "is-active" : ""}`}
-          onClick={() => setSubTab("stock")}
-        >
-          库存与自动补卡
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "mappings"}
-          className={`filter-pill ${subTab === "mappings" ? "is-active" : ""}`}
-          onClick={() => setSubTab("mappings")}
-        >
-          SKU 映射与手工推卡
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "events"}
-          className={`filter-pill ${subTab === "events" ? "is-active" : ""}`}
-          onClick={() => setSubTab("events")}
-        >
-          订单同步与事件流
-        </button>
+      <div className="ops-subtabs-bar">
+        <div className="ops-subtabs" role="tablist" aria-label="渠道自动化功能切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "stock"}
+            className={`ops-subtab ${subTab === "stock" ? "is-active" : ""}`}
+            onClick={() => setSubTab("stock")}
+          >
+            <span>库存与自动补卡</span>
+            {status && <span className="ops-subtab-count">{status.restock_rules_count}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "mappings"}
+            className={`ops-subtab ${subTab === "mappings" ? "is-active" : ""}`}
+            onClick={() => setSubTab("mappings")}
+          >
+            <span>SKU 映射与手工推卡</span>
+            {status && <span className="ops-subtab-count">{status.sku_mappings_count}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "events"}
+            className={`ops-subtab ${subTab === "events" ? "is-active" : ""}`}
+            onClick={() => setSubTab("events")}
+          >
+            <span>订单同步与事件流</span>
+            {status && <span className="ops-subtab-count">{status.events_total}</span>}
+          </button>
+        </div>
       </div>
 
       {subTab === "stock" && (
         <div className="stack-lg">
-          <section className="card stack-sm" aria-label="阿奇索淘宝库存与补卡">
+          <section className="ops-card stack-sm" aria-label="阿奇索淘宝库存与补卡">
             <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
               <div>
                 <h2 className="card-title" style={{ fontSize: 16 }}>
@@ -804,8 +820,8 @@ export function AdminAutomationPage({
             ) : agisoStockLoading && !agisoStock ? (
               <div className="skeleton" style={{ height: 90, width: "100%" }} />
             ) : agisoStock && agisoStock.items.length > 0 ? (
-              <div className="automation-table-wrap">
-                <table className="data-table">
+              <div className="ops-table-wrap">
+                <table className="ops-table">
                   <thead>
                     <tr>
                       <th>商品规格</th>
@@ -873,8 +889,8 @@ export function AdminAutomationPage({
                   <p className="field-error">{agisoRestockResult.errors.join("；")}</p>
                 )}
                 {agisoRestockResult.items.length > 0 && (
-                  <div className="automation-table-wrap">
-                    <table className="data-table">
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
                       <thead>
                         <tr>
                           <th>SKU</th>
@@ -1008,8 +1024,8 @@ export function AdminAutomationPage({
                 </div>
 
                 {filteredChannelStockItems.length > 0 ? (
-                  <div className="automation-table-wrap">
-                    <table className="data-table">
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
                       <thead>
                         <tr>
                           <th>商品规格</th>
@@ -1046,33 +1062,33 @@ export function AdminAutomationPage({
                               </td>
                               <td className="mono">{item.goods_no || "-"}</td>
                               <td>
-                                <span
-                                  className={`badge ${
-                                    item.error
-                                      ? "badge-danger"
-                                      : !item.enabled
-                                        ? "badge-neutral"
-                                        : item.needs_restock
-                                          ? "badge-warning"
-                                          : "badge-success"
-                                  }`}
-                                  title={item.error ?? undefined}
-                                >
-                                  {item.error
-                                    ? "拉取异常"
-                                    : !item.enabled
-                                      ? "人工控库"
-                                      : item.needs_restock
-                                        ? "低于水位"
-                                        : "水位充足"}
-                                </span>
-                                {item.error && (
-                                  <div
-                                    className="automation-row-error"
-                                    title={item.error}
+                                <GlassTooltip content={item.error}>
+                                  <span
+                                    className={`badge ${
+                                      item.error
+                                        ? "badge-danger"
+                                        : !item.enabled
+                                          ? "badge-neutral"
+                                          : item.needs_restock
+                                            ? "badge-warning"
+                                            : "badge-success"
+                                    }`}
                                   >
-                                    {item.error}
-                                  </div>
+                                    {item.error
+                                      ? "同步出错"
+                                      : !item.enabled
+                                        ? "人工控库"
+                                        : item.needs_restock
+                                          ? "低于水位"
+                                          : "水位充足"}
+                                  </span>
+                                </GlassTooltip>
+                                {item.error && (
+                                  <GlassTooltip content={item.error}>
+                                    <div className="automation-row-error">
+                                      {item.error}
+                                    </div>
+                                  </GlassTooltip>
                                 )}
                               </td>
                               <td className="mono">
@@ -1146,8 +1162,8 @@ export function AdminAutomationPage({
                   <p className="field-error">{channelRestockResult.errors.join("；")}</p>
                 )}
                 {channelRestockResult.items.length > 0 && (
-                  <div className="automation-table-wrap">
-                    <table className="data-table">
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
                       <thead>
                         <tr>
                           <th>SKU / 编号</th>
@@ -1200,7 +1216,7 @@ export function AdminAutomationPage({
                 className={`btn btn-secondary ${remoteSkusLoading ? "is-loading" : ""}`}
                 disabled={remoteSkusLoading}
               >
-                <span>{remoteSkusLoading ? "查询中..." : "拉取远端 SKU"}</span>
+                <span>{remoteSkusLoading ? "查询中..." : "同步平台商品"}</span>
               </button>
             </form>
             {remoteSkusError && (
@@ -1210,8 +1226,8 @@ export function AdminAutomationPage({
               </div>
             )}
             {remoteSkus && remoteSkus.length > 0 && (
-              <div className="automation-table-wrap">
-                <table className="data-table">
+              <div className="ops-table-wrap">
+                <table className="ops-table">
                   <thead>
                     <tr>
                       <th>NumIid</th>
@@ -1363,8 +1379,8 @@ export function AdminAutomationPage({
                 {mappingsData.items.length === 0 ? (
                   <p className="field-hint">暂无数据库 SKU 映射规则。</p>
                 ) : (
-                  <div className="automation-table-wrap">
-                    <table className="data-table">
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
                       <thead>
                         <tr>
                           <th>ID</th>
@@ -1418,8 +1434,8 @@ export function AdminAutomationPage({
                     <strong style={{ fontSize: 13 }}>
                       环境变量只读规则（{mappingsData.env_rules.length}）
                     </strong>
-                    <div className="automation-table-wrap">
-                      <table className="data-table">
+                    <div className="ops-table-wrap">
+                      <table className="ops-table">
                         <thead>
                           <tr>
                             <th>目标规格</th>
@@ -1562,50 +1578,49 @@ export function AdminAutomationPage({
 
       {subTab === "events" && (
         <div className="stack-lg">
-          <div className="automation-two-col">
-            <section className="card stack-sm" aria-label="一键拉单补发">
-              <h2 className="card-title" style={{ fontSize: 16 }}>
-                一键拉单补发
-              </h2>
-              <form className="stack-sm" onSubmit={handleSyncOrders}>
-                <div className="automation-form-grid">
-                  <label className="field-group">
-                    <span className="field-label">回溯分钟（1~10080）</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="10080"
-                      className="input mono"
-                      value={syncLookback}
-                      onChange={(event) => setSyncLookback(event.target.value)}
-                    />
-                  </label>
-                  <label className="field-group">
-                    <span className="field-label">每页条数（1~100）</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      className="input mono"
-                      value={syncPageSize}
-                      onChange={(event) => setSyncPageSize(event.target.value)}
-                    />
-                  </label>
-                  <label className="field-group">
-                    <span className="field-label">最大页数（1~20）</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
-                      className="input mono"
-                      value={syncMaxPages}
-                      onChange={(event) => setSyncMaxPages(event.target.value)}
-                    />
-                  </label>
-                </div>
+          <div className="ops-action-strip-2col">
+            <section className="ops-card ops-action-tile" aria-label="一键拉单补发">
+              <div className="ops-action-tile-head">
+                <h2 className="ops-action-tile-title">一键拉单补发</h2>
+                <span className="ops-action-tile-hint">回溯分钟 / 每页 / 最大页</span>
+              </div>
+              <form className="ops-action-inline-form" onSubmit={handleSyncOrders}>
+                <input
+                  type="number"
+                  min="1"
+                  max="10080"
+                  aria-label="回溯分钟（1~10080）"
+                  title="回溯分钟（1~10080）"
+                  className="input mono ops-num-input"
+                  style={{ width: 84, minWidth: 74 }}
+                  value={syncLookback}
+                  onChange={(event) => setSyncLookback(event.target.value)}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  aria-label="每页条数（1~100）"
+                  title="每页条数（1~100）"
+                  className="input mono ops-num-input"
+                  style={{ width: 72, minWidth: 64 }}
+                  value={syncPageSize}
+                  onChange={(event) => setSyncPageSize(event.target.value)}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  aria-label="最大页数（1~20）"
+                  title="最大页数（1~20）"
+                  className="input mono ops-num-input"
+                  style={{ width: 66, minWidth: 58 }}
+                  value={syncMaxPages}
+                  onChange={(event) => setSyncMaxPages(event.target.value)}
+                />
                 <button
                   type="submit"
-                  className={`btn btn-primary ${syncingOrders ? "is-loading" : ""}`}
+                  className={`btn btn-primary btn-sm ${syncingOrders ? "is-loading" : ""}`}
                   disabled={syncingOrders}
                 >
                   <span>{syncingOrders ? "正在拉单补发..." : "立即拉单补发"}</span>
@@ -1614,7 +1629,7 @@ export function AdminAutomationPage({
               {syncResult && (
                 <div className="inset-panel stack-sm">
                   <div className="mono" style={{ fontSize: 12.5 }}>
-                    起点：{syncResult.modify_time_start} ｜ 拉取 {syncResult.fetched} · 补发{" "}
+                    起点：{syncResult.modify_time_start} ｜ 查到 {syncResult.fetched} · 补发{" "}
                     {syncResult.fulfilled} · 跳过 {syncResult.skipped} · 失败 {syncResult.failed}
                   </div>
                   {syncResult.items.length > 0 && (
@@ -1637,32 +1652,31 @@ export function AdminAutomationPage({
               )}
             </section>
 
-            <section className="card stack-sm" aria-label="按单号重试发货">
-              <h2 className="card-title" style={{ fontSize: 16 }}>
-                按淘宝单号重试发货
-              </h2>
-              <form className="stack-sm" onSubmit={handleRetryAgisoOrder}>
-                <label className="field-group">
-                  <span className="field-label">淘宝订单号（tid）</span>
-                  <input
-                    type="text"
-                    className="input mono"
-                    placeholder="输入淘宝主订单号 tid"
-                    value={retryTidInput}
-                    onChange={(event) => setRetryTidInput(event.target.value)}
-                  />
-                </label>
-                <label className="admin-inline-check">
+            <section className="ops-card ops-action-tile" aria-label="按单号重试发货">
+              <div className="ops-action-tile-head">
+                <h2 className="ops-action-tile-title">按单号重试发货</h2>
+                <label className="admin-inline-check" style={{ fontSize: 12 }}>
                   <input
                     type="checkbox"
                     checked={retryFetchFromAgiso}
                     onChange={(event) => setRetryFetchFromAgiso(event.target.checked)}
                   />
-                  <span>重拉阿奇索最新订单详情（fetch_from_agiso）</span>
+                  <span>重拉阿奇索详情</span>
                 </label>
+              </div>
+              <form className="ops-action-inline-form" onSubmit={handleRetryAgisoOrder}>
+                <input
+                  type="text"
+                  className="input mono"
+                  style={{ flex: "1 1 200px", minWidth: 160 }}
+                  aria-label="淘宝订单号（tid）"
+                  placeholder="输入淘宝主订单号 tid"
+                  value={retryTidInput}
+                  onChange={(event) => setRetryTidInput(event.target.value)}
+                />
                 <button
                   type="submit"
-                  className={`btn btn-warm ${retryingOrder ? "is-loading" : ""}`}
+                  className={`btn btn-warm btn-sm ${retryingOrder ? "is-loading" : ""}`}
                   disabled={retryingOrder}
                 >
                   <span>{retryingOrder ? "重试中..." : "按单号重试发货"}</span>
@@ -1693,12 +1707,10 @@ export function AdminAutomationPage({
             </section>
           </div>
 
-          <section className="card stack-sm" aria-label="阿奇索事件流与发货明细">
-            <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-              <h2 className="card-title" style={{ fontSize: 16 }}>
-                阿奇索事件流
-              </h2>
-              <span className="badge badge-neutral">共 {eventsData?.total ?? 0} 条</span>
+          <section className="ops-card stack-sm" aria-label="阿奇索事件流与发货明细">
+            <div className="ops-section-head">
+              <h2 className="ops-section-title">阿奇索事件流</h2>
+              <span className="badge badge-neutral ops-tabular">共 {eventsData?.total ?? 0} 条</span>
             </div>
 
             <form className="automation-events-filter" onSubmit={handleEventsSearch}>
@@ -1736,8 +1748,8 @@ export function AdminAutomationPage({
                 <strong style={{ fontSize: 13.5 }}>
                   订单 <span className="mono">{eventsQuery.tid}</span> 发货明细（点击兑换码打开详情）
                 </strong>
-                <div className="automation-table-wrap">
-                  <table className="data-table">
+                <div className="ops-table-wrap">
+                  <table className="ops-table">
                     <thead>
                       <tr>
                         <th>兑换码</th>
@@ -1790,8 +1802,8 @@ export function AdminAutomationPage({
               <div className="skeleton" style={{ height: 140, width: "100%" }} />
             ) : eventsData && eventsData.items.length > 0 ? (
               <>
-                <div className="automation-table-wrap">
-                  <table className="data-table">
+                <div className="ops-table-wrap">
+                  <table className="ops-table">
                     <thead>
                       <tr>
                         <th>时间</th>

@@ -47,6 +47,7 @@ export function GmailDoubleInput({
   const confirmId = `${baseId}-confirm`;
   const confirmErrorId = `${baseId}-confirm-error`;
   const confirmHintId = `${baseId}-confirm-hint`;
+  const confirmExplainId = `${baseId}-confirm-explain`;
 
   const check = validateGmailInput(email);
   const hasPrimary = email.trim().length > 0;
@@ -72,6 +73,7 @@ export function GmailDoubleInput({
   );
   const showConfirmError = confirmMismatch || confirmMissingAfterTouch;
   const confirmDescribedBy = [
+    confirmExplainId,
     pasteBlockedNotice ? confirmHintId : null,
     showConfirmError ? confirmErrorId : null,
   ]
@@ -194,6 +196,9 @@ export function GmailDoubleInput({
           <label className="field-label" htmlFor={confirmId}>
             <span>{confirmLabel}</span>
           </label>
+          <p id={confirmExplainId} className="field-helper">
+            为避免手误打错字母导致邀请发错或收不到，请再手动输入一遍确认（此处不支持粘贴）。
+          </p>
           <input
             id={confirmId}
             type="text"

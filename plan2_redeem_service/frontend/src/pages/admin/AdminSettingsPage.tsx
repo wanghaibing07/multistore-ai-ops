@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   getAdminExclusiveSettings,
@@ -11,7 +11,9 @@ import {
   updateAdminSku,
 } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
+import { GlassTooltip } from "../../components/GlassTooltip";
 import { useToast } from "../../components/ToastProvider";
+import "../../styles/admin-ops-pages.css";
 import type {
   AdminExclusiveSettingsResponse,
   AdminOverviewResponse,
@@ -42,7 +44,7 @@ interface AdminSettingsPageProps {
   onUpdated: () => Promise<void>;
 }
 
-interface SkuDraft {
+export interface SkuDraft {
   maxCost: string;
   goodsNo: string;
 }
@@ -106,6 +108,41 @@ function parseOptionalNonNegativeNumber(raw: string): number | null | "invalid" 
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0) return "invalid";
   return parsed;
+}
+
+export function parseMaxCostDraft(
+  raw: string
+): { ok: true; value: number } | { ok: false; reason: "empty" | "invalid" } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false, reason: "empty" };
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return { ok: false, reason: "invalid" };
+  return { ok: true, value: parsed };
+}
+
+export function mergeSkuDraftsOnRefresh(
+  current: Record<string, SkuDraft>,
+  prevServerDrafts: Record<string, SkuDraft>,
+  nextServerDrafts: Record<string, SkuDraft>,
+  justSavedSkus: ReadonlySet<string>
+): Record<string, SkuDraft> {
+  const merged: Record<string, SkuDraft> = { ...nextServerDrafts };
+  for (const key of Object.keys(nextServerDrafts)) {
+    if (justSavedSkus.has(key)) {
+      merged[key] = nextServerDrafts[key];
+      continue;
+    }
+    const prevServer = prevServerDrafts[key];
+    const curDraft = current[key];
+    if (
+      curDraft &&
+      prevServer &&
+      (curDraft.maxCost !== prevServer.maxCost || curDraft.goodsNo !== prevServer.goodsNo)
+    ) {
+      merged[key] = curDraft;
+    }
+  }
+  return merged;
 }
 
 function buildExclusiveDraft(settings: AdminExclusiveSettingsResponse): ExclusiveDraft {
@@ -239,7 +276,11 @@ export function AdminSettingsPage({
   const [drafts, setDrafts] = useState<Record<string, SkuDraft>>(() =>
     buildDrafts(overview.skus)
   );
+  const prevServerDraftsRef = useRef<Record<string, SkuDraft>>(buildDrafts(overview.skus));
+  const justSavedSkusRef = useRef<Set<string>>(new Set());
   const [savingSku, setSavingSku] = useState<SkuKey | null>(null);
+  const [savingAllSkus, setSavingAllSkus] = useState(false);
+  const [activeAnchor, setActiveAnchor] = useState<string>("settings-exclusive");
   const [skuSearch, setSkuSearch] = useState("");
   const [skuCategory, setSkuCategory] = useState<"all" | SkuCategory>("all");
 
@@ -334,7 +375,7 @@ export function AdminSettingsPage({
           setCatalogHealthError(null);
         } else {
           setCatalogHealthError(
-            caught instanceof ApiError ? caught.message : "拉取上游 Canboso 商品健康巡检失败"
+            caught instanceof ApiError ? caught.message : "同步上游 Canboso 商品健康巡检失败"
           );
         }
       } finally {
@@ -353,24 +394,38 @@ export function AdminSettingsPage({
   }, [loadCatalogHealth]);
 
   useEffect(() => {
-    setDrafts(buildDrafts(overview.skus));
+    const nextServerDrafts = buildDrafts(overview.skus);
+    const prevServerDrafts = prevServerDraftsRef.current;
+    const justSaved = new Set(justSavedSkusRef.current);
+    justSavedSkusRef.current.clear();
+    prevServerDraftsRef.current = nextServerDrafts;
+    setDrafts((current) =>
+      mergeSkuDraftsOnRefresh(current, prevServerDrafts, nextServerDrafts, justSaved)
+    );
   }, [overview.skus]);
 
   const handleSaveSku = async (skuKey: SkuKey) => {
+    if (savingAllSkus || savingSku !== null) return;
     const draft = drafts[skuKey];
     if (!draft) return;
-    const parsedCost = Number(draft.maxCost);
-    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
-      pushToast("单笔最高进价必须是大于等于 0 的数字（0 表示无上限）", "error");
+    const parsed = parseMaxCostDraft(draft.maxCost);
+    if (!parsed.ok) {
+      pushToast(
+        parsed.reason === "empty"
+          ? "单笔最高进价不能为空（填 0 表示无上限）"
+          : "单笔最高进价必须是大于等于 0 的数字（0 表示无上限）",
+        "error"
+      );
       return;
     }
 
     setSavingSku(skuKey);
     try {
       await updateAdminSku(token, skuKey, {
-        max_cost_usd: parsedCost,
+        max_cost_usd: parsed.value,
         goods_no: draft.goodsNo.trim() || null,
       });
+      justSavedSkusRef.current.add(skuKey);
       await onUpdated();
       pushToast(`${getSkuShortLabel(skuKey)} 限价与 16688 编号已保存`, "success");
     } catch (caught) {
@@ -381,6 +436,84 @@ export function AdminSettingsPage({
       pushToast(caught instanceof ApiError ? caught.message : "保存设置失败", "error");
     } finally {
       setSavingSku(null);
+    }
+  };
+
+  const dirtySkus = useMemo(() => {
+    return overview.skus.filter((sku) => {
+      const draft = drafts[sku.sku_key];
+      if (!draft) return false;
+      return (
+        draft.maxCost !== String(sku.max_cost_usd) ||
+        draft.goodsNo.trim() !== (sku.goods_no || "").trim()
+      );
+    });
+  }, [overview.skus, drafts]);
+
+  const handleDiscardAllSkuDrafts = () => {
+    const reset = buildDrafts(overview.skus);
+    justSavedSkusRef.current.clear();
+    prevServerDraftsRef.current = reset;
+    setDrafts(reset);
+    pushToast("已还原全部未保存的限价与编号修改", "info");
+  };
+
+  const handleSaveAllDirtySkus = async () => {
+    if (dirtySkus.length === 0 || savingAllSkus || savingSku !== null) return;
+    const parsedCosts = new Map<SkuKey, number>();
+    for (const sku of dirtySkus) {
+      const draft = drafts[sku.sku_key];
+      const parsed = parseMaxCostDraft(draft?.maxCost ?? "");
+      if (!parsed.ok) {
+        pushToast(
+          parsed.reason === "empty"
+            ? `${getSkuShortLabel(sku.sku_key)} 单笔最高进价不能为空（填 0 表示无上限）`
+            : `${getSkuShortLabel(sku.sku_key)} 单笔最高进价必须是大于等于 0 的数字`,
+          "error"
+        );
+        return;
+      }
+      parsedCosts.set(sku.sku_key, parsed.value);
+    }
+
+    setSavingAllSkus(true);
+    let savedCount = 0;
+    try {
+      for (const sku of dirtySkus) {
+        const draft = drafts[sku.sku_key];
+        await updateAdminSku(token, sku.sku_key, {
+          max_cost_usd: parsedCosts.get(sku.sku_key)!,
+          goods_no: draft.goodsNo.trim() || null,
+        });
+        justSavedSkusRef.current.add(sku.sku_key);
+        savedCount += 1;
+      }
+      await onUpdated();
+      pushToast(`已批量保存 ${savedCount} 个规格的限价与 16688 编号`, "success");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (savedCount > 0) {
+        await onUpdated();
+      }
+      pushToast(
+        caught instanceof ApiError
+          ? `已保存 ${savedCount} 项，后续失败：${caught.message}`
+          : "批量保存规格配置失败",
+        "error"
+      );
+    } finally {
+      setSavingAllSkus(false);
+    }
+  };
+
+  const jumpToSection = (sectionId: string) => {
+    setActiveAnchor(sectionId);
+    if (typeof document !== "undefined") {
+      const el = document.getElementById(sectionId);
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
 
@@ -528,7 +661,7 @@ export function AdminSettingsPage({
           : "";
       const errorSuffix =
         result.errors.length > 0 ? `；异常：${result.errors.join(" / ")}` : "";
-      const summary = `回信拉取完成：检查 ${result.checked} 封，匹配 ${result.matched} 封，测试回信命中 ${testMatchedCount} 封，更新 ${result.updated_codes.length} 笔，忽略 ${result.ignored} 封${codesSuffix}${errorSuffix}`;
+      const summary = `收信完成：检查 ${result.checked} 封，匹配 ${result.matched} 封，测试回信命中 ${testMatchedCount} 封，更新 ${result.updated_codes.length} 笔，忽略 ${result.ignored} 封${codesSuffix}${errorSuffix}`;
       setDotOpMessage({
         tone: !result.ok || result.errors.length > 0 ? "warning" : "success",
         text: summary,
@@ -538,7 +671,7 @@ export function AdminSettingsPage({
       }
       pushToast(
         result.ok
-          ? `Dot 回信拉取完成：匹配 ${result.matched} 封，更新 ${result.updated_codes.length} 笔订单`
+          ? `Dot 回信同步完成：匹配 ${result.matched} 封，更新 ${result.updated_codes.length} 笔订单`
           : summary,
         result.ok && result.errors.length === 0 ? "success" : "info"
       );
@@ -547,7 +680,7 @@ export function AdminSettingsPage({
         onUnauthorized();
         return;
       }
-      const message = caught instanceof ApiError ? caught.message : "拉取 Dot 回信失败";
+      const message = caught instanceof ApiError ? caught.message : "收取 Dot 回信失败";
       setDotOpMessage({ tone: "danger", text: message });
       pushToast(message, "error");
     } finally {
@@ -676,23 +809,72 @@ export function AdminSettingsPage({
 
   return (
     <div className="stack-lg">
-      <header className="admin-header">
+      <header className="admin-header admin-header--minimal ops-page-header">
         <div>
-          <h1 className="admin-page-title">系统路由、上游健康与规格限价</h1>
-          <p className="admin-page-sub">
+          <h1 className="admin-title admin-page-title">系统设置与路由</h1>
+          <p className="admin-sub admin-page-sub">
             集中管理独享整组 Canboso VIP 优先直连梯队、上游商品 ID 失联换绑，以及全部 {overview.skus.length} 个规格的进价上限与 16688 防串货编号。
           </p>
         </div>
+        {dirtySkus.length > 0 && (
+          <div className="ops-header-actions">
+            <span className="badge badge-warning ops-tabular">
+              待保存限价 {dirtySkus.length} 项
+            </span>
+            <button
+              type="button"
+              className={`btn btn-primary btn-sm ${savingAllSkus ? "is-loading" : ""}`}
+              disabled={savingAllSkus || savingSku !== null}
+              onClick={() => void handleSaveAllDirtySkus()}
+            >
+              {savingAllSkus ? "批量保存中..." : `保存全部修改 (${dirtySkus.length})`}
+            </button>
+          </div>
+        )}
       </header>
 
-      <section className="card stack" aria-label="独享整组极速直连路由">
+      <nav className="ops-anchor-bar" aria-label="系统设置快速定位">
+        <div className="ops-subtabs">
+          {[
+            { id: "settings-exclusive", label: "独享路由" },
+            {
+              id: "settings-upstream",
+              label: "上游巡检",
+              count: brokenHealthItems.length > 0 ? brokenHealthItems.length : undefined,
+            },
+            {
+              id: "settings-pricing",
+              label: "限价与编号",
+              count: dirtySkus.length > 0 ? dirtySkus.length : overview.skus.length,
+            },
+            { id: "settings-email", label: "邮件测试" },
+          ].map((item) => (
+            <a
+              key={item.id}
+              href={`#${item.id}`}
+              className={`ops-subtab ${activeAnchor === item.id ? "is-active" : ""}`}
+              onClick={(event) => {
+                event.preventDefault();
+                jumpToSection(item.id);
+              }}
+            >
+              <span>{item.label}</span>
+              {item.count !== undefined && (
+                <span className="ops-subtab-count">{item.count}</span>
+              )}
+            </a>
+          ))}
+        </div>
+      </nav>
+
+      <section id="settings-exclusive" className="ops-card ops-settings-section stack" aria-label="独享整组极速直连路由">
         <div className="row-between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div className="row" style={{ gap: 10 }}>
             <CastoriceIcon name="zap" size={24} />
             <div>
-              <h2 className="card-title">独享整组极速直连路由（Canboso VIP 优先梯队）</h2>
+              <h2 className="card-title">独享整组发货通道与档位设置（Canboso 优先）</h2>
               <p className="card-subtitle">
-                默认通过 Canboso API 极速直连下单并按梯队自动降级兜底，热更新保存后立即对新单生效，不修改服务器 .env 密钥。
+                默认通过 Canboso API 直连下单，缺货时按档位自动替补；保存后立刻对新单生效，不改动服务器 .env 密钥。
               </p>
             </div>
           </div>
@@ -767,7 +949,7 @@ export function AdminSettingsPage({
             <div className="admin-dot-settings-grid">
               <div className="field-group">
                 <label className="field-label" htmlFor="exclusive-provider-select">
-                  <span>独享履约主通道</span>
+                  <span>独享发货主通道</span>
                   <span className="field-hint">推荐保持 Canboso 极速直连，仅应急时切回遗留 Dot 邮件</span>
                 </label>
                 <select
@@ -890,7 +1072,7 @@ export function AdminSettingsPage({
 
               <div className="settings-tier-box">
                 <div className="settings-tier-head">
-                  <strong>标准梯队（兜底/性价比）</strong>
+                  <strong>标准档（备用 / 性价比）</strong>
                   <span className="badge badge-neutral">standard</span>
                 </div>
                 <div className="field-group">
@@ -995,7 +1177,7 @@ export function AdminSettingsPage({
                   {[
                     { label: "Dot 总就绪", ready: exclusiveSettings.capabilities.dot_ready },
                     { label: "SMTP 发信", ready: exclusiveSettings.capabilities.smtp_configured },
-                    { label: "IMAP 拉取", ready: exclusiveSettings.capabilities.imap_configured },
+                    { label: "IMAP 自动收信", ready: exclusiveSettings.capabilities.imap_configured },
                     { label: "Webhook 回信", ready: exclusiveSettings.capabilities.webhook_configured },
                     { label: "外部查单 API", ready: exclusiveSettings.capabilities.status_api_configured },
                   ].map((cap) => (
@@ -1107,7 +1289,7 @@ export function AdminSettingsPage({
                         }
                       />
                       <span className="check-card-body">
-                        <strong>启用 IMAP 自动拉取 Dot 回信</strong>
+                        <strong>启用 IMAP 自动收 Dot 回信</strong>
                         <span>兼容存量 Dot 订单回执解析（需 .env 已配置 IMAP）。</span>
                       </span>
                     </label>
@@ -1115,39 +1297,41 @@ export function AdminSettingsPage({
                 </div>
 
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className={`btn btn-secondary btn-sm ${syncingDotReplies ? "is-loading" : ""}`}
-                    disabled={syncingDotReplies || exclusiveLoading || isExclusiveDirty}
-                    aria-busy={syncingDotReplies}
-                    title={isExclusiveDirty ? "请先保存配置后再拉取" : undefined}
-                    onClick={() => void handleSyncDotReplies()}
-                  >
-                    <CastoriceIcon name="refresh" size={15} spin={syncingDotReplies} />
-                    <span>{syncingDotReplies ? "拉取中..." : "立即拉取 Dot 回信（IMAP）"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-secondary btn-sm ${sendingDotTestEmail ? "is-loading" : ""}`}
-                    disabled={sendingDotTestEmail || exclusiveLoading || isExclusiveDirty}
-                    aria-busy={sendingDotTestEmail}
-                    title={isExclusiveDirty ? "请先保存配置后再发送" : undefined}
-                    onClick={() => void handleSendDotTestEmail()}
-                  >
-                    <CastoriceIcon
-                      name={sendingDotTestEmail ? "refresh" : "mail"}
-                      size={15}
-                      spin={sendingDotTestEmail}
-                    />
-                    <span>{sendingDotTestEmail ? "发送中..." : "发送 Dot 联调测试邮件"}</span>
-                  </button>
+                  <GlassTooltip content={isExclusiveDirty ? "请先保存配置后再收信" : null}>
+                    <button
+                      type="button"
+                      className={`btn btn-secondary btn-sm ${syncingDotReplies ? "is-loading" : ""}`}
+                      disabled={syncingDotReplies || exclusiveLoading || isExclusiveDirty}
+                      aria-busy={syncingDotReplies}
+                      onClick={() => void handleSyncDotReplies()}
+                    >
+                      <CastoriceIcon name="refresh" size={15} spin={syncingDotReplies} />
+                      <span>{syncingDotReplies ? "收信中..." : "立即收 Dot 回信（IMAP）"}</span>
+                    </button>
+                  </GlassTooltip>
+                  <GlassTooltip content={isExclusiveDirty ? "请先保存配置后再发送" : null}>
+                    <button
+                      type="button"
+                      className={`btn btn-secondary btn-sm ${sendingDotTestEmail ? "is-loading" : ""}`}
+                      disabled={sendingDotTestEmail || exclusiveLoading || isExclusiveDirty}
+                      aria-busy={sendingDotTestEmail}
+                      onClick={() => void handleSendDotTestEmail()}
+                    >
+                      <CastoriceIcon
+                        name={sendingDotTestEmail ? "refresh" : "mail"}
+                        size={15}
+                        spin={sendingDotTestEmail}
+                      />
+                      <span>{sendingDotTestEmail ? "发送中..." : "发送 Dot 联调测试邮件"}</span>
+                    </button>
+                  </GlassTooltip>
                 </div>
               </div>
             </details>
 
             <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
               <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-                保存后仅写入运行期覆盖配置，不改动服务器 .env 中的凭据密钥。
+                保存后仅写入运行期配置，不改动服务器 .env 里的密钥。
               </span>
               <button
                 type="submit"
@@ -1163,10 +1347,10 @@ export function AdminSettingsPage({
         ) : null}
       </section>
 
-      <section className="card stack" aria-label="上游 Canboso 商品 ID 健康巡检">
+      <section id="settings-upstream" className="ops-card ops-settings-section stack" aria-label="上游 Canboso 商品 ID 健康巡检">
         <div className="row-between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div className="row" style={{ gap: 10 }}>
-            <CastoriceIcon name="shield" size={24} />
+            <CastoriceIcon name="chibi-shield" size={32} />
             <div>
               <h2 className="card-title">上游 Canboso 商品 ID 健康巡检 &amp; 一键换绑</h2>
               <p className="card-subtitle">
@@ -1191,7 +1375,7 @@ export function AdminSettingsPage({
               onClick={() => void loadCatalogHealth(true)}
             >
               <CastoriceIcon name="zap" size={15} />
-              <span>强制实时拉取上游目录</span>
+              <span>立刻刷新上游商品列表</span>
             </button>
           </div>
         </div>
@@ -1387,36 +1571,49 @@ export function AdminSettingsPage({
         )}
       </section>
 
-      <section className="card stack" aria-label="全品类规格进价上限与 16688 编号设置">
-        <div className="row-between" style={{ gap: 12, flexWrap: "wrap" }}>
+      <section id="settings-pricing" className="ops-card ops-settings-section stack" aria-label="全品类规格进价上限与 16688 编号设置">
+        <div className="ops-section-head">
           <div className="row" style={{ gap: 10 }}>
-            <CastoriceIcon name="admin-settings" size={24} />
+            <CastoriceIcon name="admin-settings" size={20} />
             <div>
-              <h2 className="card-title">全品类进价上限与 16688 防串货编号</h2>
-              <p className="card-subtitle">
+              <h2 className="ops-section-title">全品类进价上限与 16688 防串货编号</h2>
+              <p className="ops-section-sub">
                 单笔最高进价填 0 表示不设限；大于 0 时上游涨价超过上限会自动熔断停单，异常规格已自动置顶。
               </p>
             </div>
           </div>
-          <input
-            type="search"
-            className="input exec-sku-search"
-            placeholder="搜索规格名 / sku_key / Canboso ID / 16688 编号"
-            value={skuSearch}
-            onChange={(event) => setSkuSearch(event.target.value)}
-            aria-label="搜索规格"
-          />
+          <div className="ops-section-meta">
+            <input
+              type="search"
+              className="input exec-sku-search"
+              placeholder="搜索规格名 / sku_key / 编号…"
+              value={skuSearch}
+              onChange={(event) => setSkuSearch(event.target.value)}
+              aria-label="搜索规格"
+            />
+            {dirtySkus.length > 0 && (
+              <button
+                type="button"
+                className={`btn btn-primary btn-sm ${savingAllSkus ? "is-loading" : ""}`}
+                disabled={savingAllSkus || savingSku !== null}
+                onClick={() => void handleSaveAllDirtySkus()}
+              >
+                <span>{savingAllSkus ? "保存中..." : `保存全部修改 (${dirtySkus.length})`}</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="exec-sku-tabs" role="tablist" aria-label="按品牌分类筛选规格">
+        <div className="ops-subtabs" role="tablist" aria-label="按品牌分类筛选规格">
           <button
             type="button"
             role="tab"
             aria-selected={skuCategory === "all"}
-            className={`exec-sku-tab ${skuCategory === "all" ? "is-active" : ""}`}
+            className={`ops-subtab ${skuCategory === "all" ? "is-active" : ""}`}
             onClick={() => setSkuCategory("all")}
           >
-            全部 ({overview.skus.length})
+            <span>全部</span>
+            <span className="ops-subtab-count">{overview.skus.length}</span>
           </button>
           {presentCategories.map((cat) => {
             const count = overview.skus.filter((s) => getSkuCategory(s.sku_key) === cat.category).length;
@@ -1426,22 +1623,23 @@ export function AdminSettingsPage({
                 type="button"
                 role="tab"
                 aria-selected={skuCategory === cat.category}
-                className={`exec-sku-tab ${skuCategory === cat.category ? "is-active" : ""}`}
+                className={`ops-subtab ${skuCategory === cat.category ? "is-active" : ""}`}
                 onClick={() => setSkuCategory(cat.category)}
               >
-                {cat.shortLabel} ({count})
+                <span>{cat.shortLabel}</span>
+                <span className="ops-subtab-count">{count}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="exec-sku-table-wrap">
-          <table className="exec-sku-table settings-sku-table">
+        <div className="ops-table-wrap">
+          <table className="ops-table settings-sku-table">
             <thead>
               <tr>
                 <th>规格与发货模式</th>
                 <th>Canboso ID / 现价</th>
-                <th>单笔最高进价 (USD)</th>
+                <th className="ops-col-num">单笔最高进价 (USD)</th>
                 <th>16688 商品编号</th>
                 <th>操作</th>
               </tr>
@@ -1449,7 +1647,7 @@ export function AdminSettingsPage({
             <tbody>
               {filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="exec-sku-empty">
+                  <td colSpan={5} className="ops-table-empty">
                     没有匹配当前筛选条件的规格。
                   </td>
                 </tr>
@@ -1473,10 +1671,16 @@ export function AdminSettingsPage({
                   return (
                     <tr
                       key={sku.sku_key}
-                      className={sku.price_exceeded || !sku.is_available ? "settings-sku-row--warn" : ""}
+                      className={[
+                        sku.price_exceeded || !sku.is_available ? "settings-sku-row--warn" : "",
+                        isDirty ? "is-dirty" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       <td>
                         <div className="exec-sku-cell-name">
+                          {isDirty && <span className="ops-dirty-dot" title="有未保存修改" />}
                           <span
                             className={`sku-tag ${
                               isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"
@@ -1511,13 +1715,13 @@ export function AdminSettingsPage({
                             : `现价 ${formatUsd(sku.current_price_usd)}`}
                         </span>
                       </td>
-                      <td>
+                      <td className="ops-col-num">
                         <input
                           type="number"
                           step="0.01"
                           min="0"
                           aria-label={`${sku.title} 单笔最高进价 USD`}
-                          className="input mono settings-table-input settings-table-input--num"
+                          className="input mono settings-table-input settings-table-input--num ops-num-input"
                           value={draft.maxCost}
                           onChange={(event) =>
                             setDrafts((prev) => ({
@@ -1528,6 +1732,7 @@ export function AdminSettingsPage({
                           onKeyDown={(event) => {
                             if (event.key === "Enter") {
                               event.preventDefault();
+                              if (saving || savingAllSkus || savingSku !== null) return;
                               void handleSaveSku(sku.sku_key);
                             }
                           }}
@@ -1549,6 +1754,7 @@ export function AdminSettingsPage({
                           onKeyDown={(event) => {
                             if (event.key === "Enter") {
                               event.preventDefault();
+                              if (saving || savingAllSkus || savingSku !== null) return;
                               void handleSaveSku(sku.sku_key);
                             }
                           }}
@@ -1560,7 +1766,7 @@ export function AdminSettingsPage({
                           className={`btn btn-sm ${
                             isDirty ? "btn-primary" : "btn-secondary"
                           } ${saving ? "is-loading" : ""}`}
-                          disabled={saving}
+                          disabled={saving || savingAllSkus}
                           aria-busy={saving}
                           onClick={() => void handleSaveSku(sku.sku_key)}
                         >
@@ -1579,15 +1785,43 @@ export function AdminSettingsPage({
             </tbody>
           </table>
         </div>
+
+        {dirtySkus.length > 0 && (
+          <div className="ops-sticky-bar" role="status" aria-live="polite">
+            <div className="ops-sticky-bar-copy">
+              <span className="ops-sticky-bar-pill">已修改 {dirtySkus.length} 项</span>
+              <span>规格进价上限或 16688 编号有未保存更改</span>
+            </div>
+            <div className="ops-sticky-bar-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={savingAllSkus || savingSku !== null}
+                onClick={handleDiscardAllSkuDrafts}
+              >
+                放弃修改
+              </button>
+              <button
+                type="button"
+                className={`btn btn-primary btn-sm ${savingAllSkus ? "is-loading" : ""}`}
+                disabled={savingAllSkus || savingSku !== null}
+                aria-busy={savingAllSkus}
+                onClick={() => void handleSaveAllDirtySkus()}
+              >
+                <span>{savingAllSkus ? "批量保存中..." : `保存全部修改 (${dirtySkus.length})`}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
-      <section className="card stack" aria-label="异常提醒邮件测试">
+      <section id="settings-email" className="ops-card ops-settings-section stack" aria-label="异常提醒邮件测试">
         <div className="row-between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div className="row" style={{ gap: 10 }}>
-            <CastoriceIcon name="chibi-mail" size={28} />
+            <CastoriceIcon name="chibi-mail" size={32} />
             <div>
-              <h2 className="card-title">商家邮件通知测试</h2>
-              <p className="card-subtitle">
+              <h2 className="ops-section-title">商家邮件通知测试</h2>
+              <p className="ops-section-sub">
                 只在余额偏低、超价停单、上游出错、超 24 小时未完成交付，或者独享买家提交保修时发邮件提醒，平常不打扰。
               </p>
             </div>

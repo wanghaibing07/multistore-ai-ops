@@ -158,17 +158,17 @@ export function DeveloperApiSnippets({ skuKey, rawCredentialText }: DeveloperApi
 
   return (
     <div className="dev-snippets-card" data-testid="developer-api-snippets">
-      <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+      <div className="dev-snippets-head">
         <div className="row" style={{ gap: 8 }}>
-          <Terminal size={16} aria-hidden="true" style={{ color: "#7e22ce" }} />
+          <Terminal size={16} aria-hidden="true" style={{ color: "var(--accent)" }} />
           <strong style={{ fontSize: 14 }}>{config.heading}</strong>
         </div>
-        <span className="field-hint mono" style={{ fontSize: 12 }}>
+        <span className="dev-snippets-base mono">
           Base URL: {config.baseUrl}
         </span>
       </div>
 
-      <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-3)" }}>{config.redeemNote}</p>
+      <p className="dev-snippets-note">{config.redeemNote}</p>
 
       <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
         <div className="dev-snippets-tabs" role="tablist" aria-label="开发者接入片段切换">
@@ -199,7 +199,7 @@ export function DeveloperApiSnippets({ skuKey, rawCredentialText }: DeveloperApi
       <pre className="dev-snippet-pre mono">
         <code>{activeSnippet.code}</code>
       </pre>
-      <div className="field-hint" style={{ fontSize: 12 }}>
+      <div className="dev-snippets-hint">
         {activeSnippet.hint}
       </div>
     </div>

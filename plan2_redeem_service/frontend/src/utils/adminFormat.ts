@@ -124,7 +124,7 @@ export function getOrderDisplayStatusMeta(item: {
         ? item.is_dispatched
         : Boolean(item.external_order_id && item.external_order_id.trim());
     if (!isDispatched) {
-      return { label: "在库存", tone: "neutral" };
+      return { label: "在库待发", tone: "neutral" };
     }
     return { label: "已发出待提货", tone: "info" };
   }
@@ -192,7 +192,7 @@ export function getUpstreamStatusLabel(status: string | null | undefined): strin
 
 const STATUS_LABELS: Record<string, string> = {
   unused: "待提货",
-  in_stock: "在库存",
+  in_stock: "在库待发",
   dispatched_unused: "已发出待提货",
   validating: "核对中",
   purchasing: "正在下单",
@@ -228,7 +228,7 @@ const DOT_STAGE_LABELS: Record<string, string> = {
   manual_review: "转人工跟进中",
   payment_profile_open: "付款资料未关闭",
   invite_missing: "未收到家庭组邀请",
-  failed: "履约失败",
+  failed: "发货失败",
   timeout: "等待回信超时",
 };
 
@@ -236,6 +236,39 @@ export function getDotStageLabel(stage: string | null | undefined): string {
   const normalized = (stage || "").trim();
   if (!normalized) return "-";
   return DOT_STAGE_LABELS[normalized] ?? normalized;
+}
+
+const ERROR_CODE_SHORT_LABELS: Record<string, string> = {
+  PRICE_LIMIT_EXCEEDED: "进价超上限",
+  LOW_BALANCE: "上游余额不足",
+  UPSTREAM_OUT_OF_STOCK: "上游暂时没货",
+  UPSTREAM_STOCK_OUT: "上游暂时没货",
+  UPSTREAM_TIMEOUT: "上游响应超时",
+  UPSTREAM_ERROR: "上游接口报错",
+  CANBOSO_ORDER_CANCELLED: "上游已取消/退款",
+  CANBOSO_PURCHASE_UNCONFIRMED: "上游下单未确认",
+  PURCHASING_STUCK_RECOVERY: "下单卡住自动恢复",
+  FULFILLMENT_TIMEOUT: "排队超 24 小时",
+  TG_BOT_DELIVERY_PENDING: "等 TG 机器人回传",
+  CHANNEL16688_OPENAPI_PAUSED: "16688 接口暂停",
+  CHANNEL16688_RECIPIENT_DISPUTED: "16688 收件邮箱争议",
+  ORDER_NOT_ELIGIBLE: "16688 订单不符条件",
+  DOT_EMAIL_SEND_FAILED: "Dot 派单发信失败",
+  DOT_PAYMENT_PROFILE_OPEN: "付款资料未关闭",
+  DOT_INVITE_MISSING: "未收到家庭组邀请",
+  DOT_REPLY_TIMEOUT: "Dot 回信超时",
+  DOT_BUYER_ACTION_REQUIRED: "需买家配合",
+  DOT_FULFILLMENT_FAILED: "Dot 自动发货失败",
+};
+
+export function getErrorCodeShortLabel(code: string | null | undefined): string {
+  const normalized = (code || "").trim();
+  if (!normalized) return "";
+  const direct = ERROR_CODE_SHORT_LABELS[normalized];
+  if (direct) return direct;
+  const upper = ERROR_CODE_SHORT_LABELS[normalized.toUpperCase()];
+  if (upper) return upper;
+  return translateAuditReason(normalized).title || normalized;
 }
 
 export function getFulfillmentProviderLabel(provider: string | null | undefined): string {

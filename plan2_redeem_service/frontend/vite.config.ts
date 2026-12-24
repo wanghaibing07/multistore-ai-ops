@@ -1,8 +1,21 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+function stripBlankLineWhitespace() {
+  return {
+    name: "strip-blank-line-whitespace",
+    generateBundle(_options: unknown, bundle: Record<string, { type: string; code?: string }>) {
+      for (const output of Object.values(bundle)) {
+        if (output.type === "chunk" && typeof output.code === "string") {
+          output.code = output.code.replace(/^[ \t]+$/gm, "");
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), stripBlankLineWhitespace()],
   server: {
     host: "127.0.0.1",
     port: 5173,
@@ -21,6 +34,28 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
           if (id.includes("lucide-react")) return "vendor-icons";
+          if (
+            id.includes("react-day-picker") ||
+            id.includes("date-fns") ||
+            id.includes("@date-fns")
+          ) {
+            return "vendor-calendar";
+          }
+          if (id.includes("@tanstack")) {
+            return "vendor-table";
+          }
+          if (id.includes("cmdk") || id.includes("@radix-ui")) {
+            return "vendor-cmdk";
+          }
+          if (id.includes("sonner")) {
+            return "vendor-toast";
+          }
+          if (id.includes("@floating-ui")) {
+            return "vendor-floating";
+          }
+          if (id.includes("number-flow")) {
+            return "vendor-number-flow";
+          }
           if (
             id.includes("react-router") ||
             id.includes("react-dom") ||

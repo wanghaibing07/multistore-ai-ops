@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
+  AlertCircle,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import {
   ackAdminWarranty,
   ApiError,
   dispatchAdminDotEmail,
@@ -18,6 +26,7 @@ import {
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
+import { GlassTooltip } from "../../components/GlassTooltip";
 import { useToast } from "../../components/ToastProvider";
 import type {
   AdminCodeDetail,
@@ -155,7 +164,7 @@ function buildBuyerReassuranceCopy(detail: AdminCodeDetail): string {
     return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）已进入独享整组极速通道排队处理中，系统会自动跟进开通进度。请稍候片刻并留意提货页 ${detail.redeem_url} 的实时更新。`;
   }
   if (isDirectAccount) {
-    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）正在自动配发账号凭据，完成后会直接显示在提货页 ${detail.redeem_url}，请稍候刷新查看。`;
+    return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）正在自动给您准备账号密码，完成后会直接显示在提货页 ${detail.redeem_url}，请稍候刷新查看。`;
   }
   return `您好，您的「${skuLabel}」（兑换码 ${detail.code}）正在自动开通席位中，开通后邀请邮件会发往您提交的邮箱（请注意查看收件箱及垃圾邮件），也可随时刷新提货页 ${detail.redeem_url} 查看最新进度。`;
 }
@@ -169,6 +178,8 @@ interface AdminOrderDrawerProps {
   onUnauthorized: () => void;
   onMutated: () => void;
 }
+
+type DrawerWorkspaceTab = "fulfillment" | "aftersales" | "logs";
 
 export function AdminOrderDrawer({
   token,
@@ -185,6 +196,7 @@ export function AdminOrderDrawer({
   const [detail, setDetail] = useState<AdminCodeDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<DrawerWorkspaceTab>("fulfillment");
 
   // Screenshot blob state
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
@@ -282,6 +294,7 @@ export function AdminOrderDrawer({
   useEffect(() => {
     setDetail(null);
     setError(null);
+    setDrawerTab("fulfillment");
     setScreenshotZoomOpen(false);
     setPolling(false);
     setAcking(false);
@@ -727,7 +740,7 @@ export function AdminOrderDrawer({
         setManualDeliveryNote("");
       }
       onMutated();
-      pushToast(`兑换码 ${targetCode} 已补录凭据并标记完成，买家刷新即可查看`, "success");
+      pushToast(`兑换码 ${targetCode} 已手动填入账号并标为完成，买家刷新即可查看`, "success");
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
@@ -737,7 +750,7 @@ export function AdminOrderDrawer({
         setManualDeliveryConfirmOpen(false);
         void loadDetail();
       }
-      pushToast(caught instanceof ApiError ? caught.message : "人工补录凭据失败", "error");
+      pushToast(caught instanceof ApiError ? caught.message : "手动填账号失败", "error");
     } finally {
       if (activeCodeRef.current === targetCode) {
         setManualDelivering(false);
@@ -912,7 +925,7 @@ export function AdminOrderDrawer({
         onUnauthorized();
         return;
       }
-      pushToast(caught instanceof ApiError ? caught.message : "更新 Dot 履约状态失败", "error");
+      pushToast(caught instanceof ApiError ? caught.message : "更新 Dot 发货状态失败", "error");
     } finally {
       if (activeCodeRef.current === targetCode) {
         setDotUpdating(false);
@@ -1054,6 +1067,15 @@ export function AdminOrderDrawer({
     canRevoke ||
     showActiveUpstreamGuard ||
     showDotRetryGuard;
+  const warrantyNeedsAck = Boolean(
+    detail?.warranty &&
+      (detail.warranty.status === "submitted" ||
+        (detail.warranty.status !== "registered_upstream" &&
+          detail.warranty.tg_forward_status === "failed"))
+  );
+  const aftersalesCount =
+    (detail?.warranty ? 1 : 0) +
+    (detail?.upstream_refund_usd !== null && detail?.upstream_refund_usd !== undefined ? 1 : 0);
 
   return (
     <>
@@ -1073,12 +1095,20 @@ export function AdminOrderDrawer({
           aria-labelledby={titleId}
         >
           <header className="drawer-header">
-            <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "wrap" }}>
-              <h2 id={titleId} className="card-title mono" style={{ fontSize: 16 }}>
-                {code}
-              </h2>
+            <div className="drawer-header-summary">
+              <div className="drawer-code-row">
+                <h2 id={titleId} className="card-title mono drawer-code-heading">
+                  {code}
+                </h2>
+                <CopyButton
+                  text={code}
+                  label="复制"
+                  toastMessage="已复制兑换码"
+                  variant="ghost"
+                />
+              </div>
               {detail && (
-                <>
+                <div className="drawer-header-badges">
                   <span
                     className={`sku-tag ${
                       isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"
@@ -1095,37 +1125,47 @@ export function AdminOrderDrawer({
                     externalOrderId={detail.external_order_id}
                     isDispatched={detail.is_dispatched}
                   />
-                </>
+                </div>
               )}
             </div>
             <div className="drawer-header-actions">
               {orderCodes && orderCodes.length > 1 && currentOrderIndex >= 0 && onSelectCode ? (
                 <div className="drawer-nav-group" role="group" aria-label="上下单连审导航">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={!prevOrderCode}
-                    title="上一单（快捷键 K）"
-                    aria-label="上一单（快捷键 K）"
-                    onClick={() => prevOrderCode && onSelectCode(prevOrderCode)}
+                  <GlassTooltip
+                    content={prevOrderCode ? "上一单" : "已是列表第一单"}
+                    shortcut={prevOrderCode ? "K" : undefined}
+                    placement="bottom"
                   >
-                    <CastoriceIcon name="arrow-left" size={15} />
-                    <span>K</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={!prevOrderCode}
+                      aria-label="上一单（快捷键 K）"
+                      onClick={() => prevOrderCode && onSelectCode(prevOrderCode)}
+                    >
+                      <ChevronLeft size={15} aria-hidden="true" />
+                      <span>K</span>
+                    </button>
+                  </GlassTooltip>
                   <span className="drawer-nav-counter mono tabular">
                     {currentOrderIndex + 1}/{orderCodes.length}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={!nextOrderCode}
-                    title="下一单（快捷键 J）"
-                    aria-label="下一单（快捷键 J）"
-                    onClick={() => nextOrderCode && onSelectCode(nextOrderCode)}
+                  <GlassTooltip
+                    content={nextOrderCode ? "下一单" : "已是列表最后一单"}
+                    shortcut={nextOrderCode ? "J" : undefined}
+                    placement="bottom"
                   >
-                    <span>J</span>
-                    <CastoriceIcon name="arrow-right" size={15} />
-                  </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={!nextOrderCode}
+                      aria-label="下一单（快捷键 J）"
+                      onClick={() => nextOrderCode && onSelectCode(nextOrderCode)}
+                    >
+                      <span>J</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  </GlassTooltip>
                 </div>
               ) : null}
               <button
@@ -1134,10 +1174,56 @@ export function AdminOrderDrawer({
                 aria-label="关闭订单详情"
                 onClick={onClose}
               >
-                <CastoriceIcon name="close" size={19} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
           </header>
+
+          {detail && (
+            <div className="drawer-tabs-bar">
+              <div className="ops-subtabs drawer-subtabs" role="tablist" aria-label="订单详情工作区">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === "fulfillment"}
+                  className={`ops-subtab-btn ${drawerTab === "fulfillment" ? "is-active" : ""}`}
+                  onClick={() => setDrawerTab("fulfillment")}
+                >
+                  <span>发货与操作</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === "aftersales"}
+                  className={`ops-subtab-btn ${drawerTab === "aftersales" ? "is-active" : ""}`}
+                  onClick={() => setDrawerTab("aftersales")}
+                >
+                  <span>售后与保修</span>
+                  {aftersalesCount > 0 && (
+                    <span
+                      className={`ops-subtab-badge tabular ${warrantyNeedsAck ? "is-warn" : ""}`}
+                    >
+                      {warrantyNeedsAck ? "待处理" : aftersalesCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === "logs"}
+                  className={`ops-subtab-btn ${drawerTab === "logs" ? "is-active" : ""}`}
+                  onClick={() => setDrawerTab("logs")}
+                >
+                  <span>日志与上游</span>
+                  {showDotSection ? (
+                    <span className="ops-subtab-badge is-dot">Dot</span>
+                  ) : detail.audit_events.length > 0 ? (
+                    <span className="ops-subtab-badge tabular">{detail.audit_events.length}</span>
+                  ) : null}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="drawer-body">
             {loading && !detail ? (
@@ -1148,7 +1234,7 @@ export function AdminOrderDrawer({
               </div>
             ) : error ? (
               <div className="callout callout-danger" role="alert">
-                <CastoriceIcon name="alert" size={20} className="callout-icon" />
+                <AlertCircle size={18} className="callout-icon" aria-hidden="true" />
                 <div className="stack-sm">
                   <span>{error}</span>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadDetail()}>
@@ -1160,7 +1246,7 @@ export function AdminOrderDrawer({
               <>
                 {(detail.last_error_code || detail.last_error_message) && (
                   <div className="callout callout-danger" role="alert">
-                    <CastoriceIcon name="admin-alert" size={24} className="callout-icon" />
+                    <AlertTriangle size={18} className="callout-icon" aria-hidden="true" />
                     <div>
                       <strong>异常提醒：</strong>
                       {formatOrderErrorMessage(detail.last_error_code, detail.last_error_message)}
@@ -1168,6 +1254,7 @@ export function AdminOrderDrawer({
                   </div>
                 )}
 
+                {drawerTab === "fulfillment" && (
                 <section className="stack-sm" aria-label="订单基础信息">
                   <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
                     <strong style={{ fontSize: 14 }}>基础信息</strong>
@@ -1285,7 +1372,7 @@ export function AdminOrderDrawer({
                               </span>
                             ) : (
                               <span className="muted" style={{ color: "var(--ink-3)" }}>
-                                待履约
+                                待发货
                               </span>
                             )}
                           </span>
@@ -1369,8 +1456,9 @@ export function AdminOrderDrawer({
                     </div>
                   )}
                 </section>
+                )}
 
-                {isExclusive && exclusiveStoreEmail && (() => {
+                {drawerTab === "fulfillment" && isExclusive && exclusiveStoreEmail && (() => {
                   const extraCredentials = Array.isArray(detail.delivery?.credentials)
                     ? detail.delivery.credentials.filter(
                         (item) => item.value && item.value.trim() !== exclusiveStoreEmail
@@ -1406,7 +1494,7 @@ export function AdminOrderDrawer({
                   );
                 })()}
 
-                {!isExclusive && detail.delivery && (() => {
+                {drawerTab === "fulfillment" && !isExclusive && detail.delivery && (() => {
                   const credentials = Array.isArray(detail.delivery.credentials)
                     ? detail.delivery.credentials
                     : [];
@@ -1472,7 +1560,31 @@ export function AdminOrderDrawer({
                   );
                 })()}
 
-                {detail.warranty && (() => {
+                {drawerTab === "fulfillment" && (warrantyNeedsAck || showDotSection) && (
+                  <div className="drawer-tab-shortcuts">
+                    {warrantyNeedsAck && (
+                      <button
+                        type="button"
+                        className="drawer-shortcut-pill is-warn"
+                        onClick={() => setDrawerTab("aftersales")}
+                      >
+                        <ShieldCheck size={14} aria-hidden="true" />
+                        <span>有待处理保修报备 · 前往「售后与保修」</span>
+                      </button>
+                    )}
+                    {showDotSection && (
+                      <button
+                        type="button"
+                        className="drawer-shortcut-pill is-info"
+                        onClick={() => setDrawerTab("logs")}
+                      >
+                        <span>Dot 专线运维 · 前往「日志与上游」</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {drawerTab === "aftersales" && detail.warranty && (() => {
                   const warranty = detail.warranty;
                   const isTgAutoForwarded =
                     warranty.status === "registered_upstream" &&
@@ -1763,7 +1875,7 @@ export function AdminOrderDrawer({
                   );
                 })()}
 
-                {showDotSection && (() => {
+                {drawerTab === "logs" && showDotSection && (() => {
                   const dotStage = dotFulfillment?.stage || detail.dot_stage || "";
                   const dotStageBadgeClass =
                     dotStage === "completed"
@@ -1778,11 +1890,11 @@ export function AdminOrderDrawer({
                   return (
                     <section
                       className="admin-dot-panel stack"
-                      aria-label="Dot 自动化履约运维"
+                      aria-label="Dot 自动发货运维"
                     >
                       <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
                         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                          <strong style={{ fontSize: 14.5 }}>Dot 自动化履约</strong>
+                          <strong style={{ fontSize: 14.5 }}>Dot 自动发货</strong>
                           {dotStage ? (
                             <span className={dotStageBadgeClass}>
                               {getDotStageLabel(dotStage)}
@@ -1803,33 +1915,37 @@ export function AdminOrderDrawer({
                               <span>一键转 Canboso 极速直连重下</span>
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            className={`btn btn-secondary btn-sm ${dotDispatching ? "is-loading" : ""}`}
-                            disabled={!canDispatchDot || dotDispatching}
-                            aria-busy={dotDispatching}
-                            title={
+                          <GlassTooltip
+                            content={
                               dotBlockedByExistingUpstream
                                 ? "该非 Dot 订单已有有效上游单号，已禁止发 Dot 派单邮件以防双渠道重复扣费"
-                                : undefined
+                                : null
                             }
-                            onClick={() => {
-                              setDotDispatchConfirmOpen(true);
-                            }}
+                            placement="top"
                           >
-                            <CastoriceIcon
-                              name={dotDispatching ? "refresh" : "mail"}
-                              size={15}
-                              spin={dotDispatching}
-                            />
-                            <span>
-                              {dotDispatching
-                                ? "发送中..."
-                                : dotAlreadyDispatched
-                                ? "重发 Dot 派单邮件"
-                                : "发送 Dot 派单邮件"}
-                            </span>
-                          </button>
+                            <button
+                              type="button"
+                              className={`btn btn-secondary btn-sm ${dotDispatching ? "is-loading" : ""}`}
+                              disabled={!canDispatchDot || dotDispatching}
+                              aria-busy={dotDispatching}
+                              onClick={() => {
+                                setDotDispatchConfirmOpen(true);
+                              }}
+                            >
+                              <CastoriceIcon
+                                name={dotDispatching ? "refresh" : "mail"}
+                                size={15}
+                                spin={dotDispatching}
+                              />
+                              <span>
+                                {dotDispatching
+                                  ? "发送中..."
+                                  : dotAlreadyDispatched
+                                  ? "重发 Dot 派单邮件"
+                                  : "发送 Dot 派单邮件"}
+                              </span>
+                            </button>
+                          </GlassTooltip>
                         </div>
                       </div>
 
@@ -1849,7 +1965,7 @@ export function AdminOrderDrawer({
                         <>
                           <div className="kv-grid">
                             <div className="kv-item">
-                              <span className="kv-label">履约通道</span>
+                              <span className="kv-label">发货通道</span>
                               <span className="kv-value">
                                 {getFulfillmentProviderLabel(
                                   dotFulfillment.provider || detail.fulfillment_provider
@@ -1971,7 +2087,7 @@ export function AdminOrderDrawer({
                         </>
                       ) : (
                         <div className="inset-panel" style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-                          当前履约通道：
+                          当前发货通道：
                           <strong>
                             {getFulfillmentProviderLabel(detail.fulfillment_provider)}
                           </strong>
@@ -2014,7 +2130,7 @@ export function AdminOrderDrawer({
                               <option value="invite_missing">
                                 未收到家庭组邀请 (invite_missing)
                               </option>
-                              <option value="failed">履约失败转人工 (failed)</option>
+                              <option value="failed">发货失败转人工 (failed)</option>
                             </select>
                           </div>
 
@@ -2156,7 +2272,7 @@ export function AdminOrderDrawer({
                   );
                 })()}
 
-                {hasActions && (
+                {drawerTab === "fulfillment" && hasActions && (
                   <section className="stack-sm" aria-label="订单操作">
                     <strong style={{ fontSize: 14 }}>订单操作</strong>
 
@@ -2249,14 +2365,14 @@ export function AdminOrderDrawer({
                           }
                         }}
                       >
-                        <strong style={{ fontSize: 13.5 }}>人工补录凭据并完成（兜底）</strong>
+                        <strong style={{ fontSize: 13.5 }}>手动填账号并标记完成（备用）</strong>
                         <p className="ops-price-label" style={{ margin: 0 }}>
-                          当上游接口未回传凭据且 TG 自动取号未命中时，可直接粘贴机器人下发的账号凭据（支持{" "}
+                          上游没自动回传、TG 也没抓到号时，可直接粘贴机器人发来的账号（支持{" "}
                           <span className="mono">邮箱|密码|2FA</span> 或多行原始格式），系统解析后立即向买家展示。
                         </p>
                         <div className="field-group">
                           <label className="field-label" htmlFor="manual-delivery-text-input">
-                            <span>账号凭据原文</span>
+                            <span>账号密码原文</span>
                           </label>
                           <textarea
                             id="manual-delivery-text-input"
@@ -2290,7 +2406,7 @@ export function AdminOrderDrawer({
                             disabled={manualDelivering || !manualDeliveryText.trim()}
                             aria-busy={manualDelivering}
                           >
-                            <span>补录凭据并标记完成</span>
+                            <span>填入账号并标为完成</span>
                           </button>
                         </div>
                       </form>
@@ -2305,13 +2421,13 @@ export function AdminOrderDrawer({
                         }}
                       >
                         <strong style={{ fontSize: 13.5 }}>
-                          {effectiveForceNewOrder ? "重下新单（启用新幂等键）" : "重新向上游下单"}
+                          {effectiveForceNewOrder ? "换新单号重下（重新扣款）" : "重新向上游下单"}
                         </strong>
                         {forceNewOrderRequired ? (
                           <div className="callout callout-info" role="note">
                             <CastoriceIcon name="alert" size={18} className="callout-icon" />
                             <div>
-                              原上游订单已取消/退款，本次将以新幂等键重新向 Canboso 下单（会按现价重新扣款）。
+                              原上游订单已取消/退款，本次将按新单号重新向 Canboso 下单（会按现价重新扣款）。
                             </div>
                           </div>
                         ) : canReorder ? (
@@ -2322,7 +2438,7 @@ export function AdminOrderDrawer({
                               onChange={(event) => setForceNewOrder(event.target.checked)}
                             />
                             <span className="check-card-body">
-                              <strong>启用新幂等键重下新单</strong>
+                              <strong>换新单号重新下单</strong>
                               <span>
                                 仅当确认原请求无法沿用或需要更换买家收件邮箱时再勾选。
                               </span>
@@ -2477,7 +2593,7 @@ export function AdminOrderDrawer({
                   </section>
                 )}
 
-                {canRecordRefund && (
+                {drawerTab === "aftersales" && canRecordRefund && (
                   <section className="inset-panel stack-sm" aria-label="上游实退登记">
                     <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
                       <strong style={{ fontSize: 13.5 }}>上游实退登记（USD）</strong>
@@ -2548,6 +2664,67 @@ export function AdminOrderDrawer({
                   </section>
                 )}
 
+                {drawerTab === "aftersales" && !detail.warranty && !canRecordRefund && (
+                  <section className="inset-panel drawer-empty-tab" aria-label="售后与保修空状态">
+                    <ShieldCheck size={20} className="drawer-empty-tab-icon" aria-hidden="true" />
+                    <div>
+                      <strong>暂无保修或实退记录</strong>
+                      <p className="field-hint">
+                        当前订单尚未产生买家保修登记，且没有可登记上游实退的采购单号。
+                      </p>
+                    </div>
+                  </section>
+                )}
+
+                {drawerTab === "logs" && (
+                  <section className="inset-panel stack-sm" aria-label="上游通道与状态遥测">
+                    <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: 13.5 }}>上游通道遥测</strong>
+                      <span className="badge badge-neutral">
+                        {getFulfillmentProviderLabel(detail.fulfillment_provider)}
+                      </span>
+                    </div>
+                    <div className="kv-grid">
+                      <div className="kv-item">
+                        <span className="kv-label">上游单号</span>
+                        <span className="kv-value mono">{detail.upstream_order_code || "-"}</span>
+                      </div>
+                      <div className="kv-item">
+                        <span className="kv-label">上游状态</span>
+                        <span className="kv-value">
+                          {getUpstreamStatusLabel(detail.upstream_status)}
+                        </span>
+                      </div>
+                      <div className="kv-item">
+                        <span className="kv-label">采购成本 / 实退</span>
+                        <span className="kv-value mono tabular">
+                          {formatUsd(detail.cost_usd)}
+                          {detail.upstream_refund_usd !== null &&
+                          detail.upstream_refund_usd !== undefined
+                            ? ` / 实退 ${formatUsd(detail.upstream_refund_usd)}`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="kv-item">
+                        <span className="kv-label">Dot 阶段 / 耗时</span>
+                        <span className="kv-value tabular">
+                          {detail.dot_stage ? getDotStageLabel(detail.dot_stage) : "-"}
+                          {detail.elapsed_minutes !== null && detail.elapsed_minutes !== undefined
+                            ? ` · ${formatElapsedMinutes(detail.elapsed_minutes)}`
+                            : ""}
+                        </span>
+                      </div>
+                      {detail.last_error_code && (
+                        <div className="kv-item">
+                          <span className="kv-label">最近错误码</span>
+                          <span className="kv-value mono">{detail.last_error_code}</span>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {drawerTab === "logs" && (
                 <section className="stack-sm" aria-label="订单动态">
                   <strong style={{ fontSize: 14 }}>订单动态</strong>
                   {detail.audit_events.length === 0 ? (
@@ -2578,6 +2755,7 @@ export function AdminOrderDrawer({
                     </ol>
                   )}
                 </section>
+                )}
               </>
             ) : null}
           </div>
@@ -2646,8 +2824,8 @@ export function AdminOrderDrawer({
         <p>
           即将为兑换码 <strong className="mono">{code}</strong> 重新向上游发起下单。
           {effectiveForceNewOrder
-            ? "本次会使用新幂等键向 Canboso 创建新订单。"
-            : "系统会沿用原幂等键防止重复扣款。"}
+            ? "这次会用新单号向 Canboso 重新下单扣款。"
+            : "系统会沿用原单号，防止重复扣款。"}
           {overridePriceLimit
             ? "你已勾选按当前进价放行，生产模式下会直接按上游现价下单。"
             : "系统会继续检查单笔最高进价限制。"}
@@ -2707,14 +2885,14 @@ export function AdminOrderDrawer({
 
       <ConfirmDialog
         open={manualDeliveryConfirmOpen && canManualDeliver && detail?.code === code}
-        title="确认人工补录凭据并完成订单"
+        title="确认手动填账号并完成订单"
         confirmLabel="确认写入并完成"
         busy={manualDelivering}
         onConfirm={() => void handleManualDeliverConfirm()}
         onClose={() => setManualDeliveryConfirmOpen(false)}
       >
         <p>
-          即将把已填写的账号凭据（共{" "}
+          即将把已填写的账号信息（共{" "}
           <strong>
             {manualDeliveryText
               .trim()
@@ -2730,7 +2908,7 @@ export function AdminOrderDrawer({
           并标记为已完成。
         </p>
         <p>
-          请确认凭据与本笔上游订单一一对应；写入后买家刷新原提货链接即可直接看到账号信息，不会向上游重复扣款。
+          请确认账号信息与本笔上游订单一一对应；写入后买家刷新原提货链接即可直接看到账号信息，不会向上游重复扣款。
         </p>
       </ConfirmDialog>
 
@@ -2775,7 +2953,7 @@ export function AdminOrderDrawer({
             </>
           ) : (
             <>
-              请核对买家管理员邮箱与家庭组邀请状态无误后再发送首次 Dot 派单邮件，避免误触发扣费或重复履约。
+              请核对买家管理员邮箱与家庭组邀请状态无误后再发送首次 Dot 派单邮件，避免误触发扣费或重复发货。
             </>
           )}
         </p>

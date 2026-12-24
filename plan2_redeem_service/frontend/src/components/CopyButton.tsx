@@ -16,7 +16,7 @@ interface CopyButtonProps {
 export function CopyButton({
   text,
   label = "复制",
-  copiedLabel = "✓ 已复制",
+  copiedLabel = "已复制",
   toastMessage = "已复制到剪贴板",
   variant = "secondary",
   size = "sm",
@@ -61,6 +61,8 @@ export function CopyButton({
     .filter(Boolean)
     .join(" ");
 
+  const resolvedCopiedLabel = copiedLabel.replace(/^[✓✔]\s*/, "");
+
   return (
     <button type="button" className={classNames} onClick={handleCopy}>
       {state === "success" ? (
@@ -68,9 +70,9 @@ export function CopyButton({
       ) : state === "error" ? (
         <CastoriceIcon name="alert" size={15} />
       ) : (
-        <CastoriceIcon name="paste" size={15} />
+        <CastoriceIcon name="copy" size={15} />
       )}
-      <span>{state === "success" ? copiedLabel : state === "error" ? "复制失败" : label}</span>
+      <span>{state === "success" ? resolvedCopiedLabel : state === "error" ? "复制失败" : label}</span>
     </button>
   );
 }

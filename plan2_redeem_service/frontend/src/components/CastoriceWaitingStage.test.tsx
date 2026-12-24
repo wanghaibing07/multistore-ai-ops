@@ -30,7 +30,7 @@ const waitingRecord: PublicCodeResponse = {
 
 describe("exclusive buyer waiting card", () => {
   it.each([
-    ["submitted", "已提交，等待店铺发邀请"],
+    ["submitted", "已提交，等待店铺接受邀请"],
     ["accepted", "店铺已接受申请，等待加入"],
     ["processing", "正在安排加入家庭组"],
   ] as const)("renders facts only in the %s stage", (progressStage, expectedText) => {
@@ -40,6 +40,17 @@ describe("exclusive buyer waiting card", () => {
     };
     const html = renderToStaticMarkup(<CastoriceWaitingStage record={record} />);
     expect(html).toContain(expectedText);
+    expect(html).toContain("chibi-wait.png");
     expect(html).not.toMatch(/极速|优先通道|核验通过/);
+  });
+
+  it("keeps white-label waiting card free of brand stickers", () => {
+    const record = {
+      ...waitingRecord,
+      fulfillment: { ...waitingRecord.fulfillment, progress_stage: "submitted" as const },
+    };
+    const html = renderToStaticMarkup(<CastoriceWaitingStage record={record} isWhiteLabel />);
+    expect(html).toContain("已提交，等待店铺接受邀请");
+    expect(html).not.toContain("/assets/stickers/");
   });
 });

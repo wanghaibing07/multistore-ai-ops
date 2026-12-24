@@ -1,13 +1,9 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, type ReactNode } from "react";
+import { Toaster, toast } from "sonner";
+import "sonner/dist/styles.css";
 import { CastoriceIcon } from "./CastoriceIcon";
 
-type ToastTone = "info" | "success" | "error";
-
-interface ToastItem {
-  id: number;
-  message: string;
-  tone: ToastTone;
-}
+export type ToastTone = "info" | "success" | "error";
 
 interface ToastContextValue {
   pushToast: (message: string, tone?: ToastTone) => void;
@@ -17,43 +13,60 @@ const ToastContext = createContext<ToastContextValue>({
   pushToast: () => undefined,
 });
 
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<ToastItem[]>([]);
+function renderToastIcon(tone: ToastTone) {
+  if (tone === "success") {
+    return (
+      <span className="porcelain-toast-badge porcelain-toast-badge--success" aria-hidden="true">
+        <CastoriceIcon name="check" size={13} />
+      </span>
+    );
+  }
+  if (tone === "error") {
+    return (
+      <span className="porcelain-toast-badge porcelain-toast-badge--error" aria-hidden="true">
+        <CastoriceIcon name="alert" size={13} />
+      </span>
+    );
+  }
+  return (
+    <span className="porcelain-toast-badge porcelain-toast-badge--info" aria-hidden="true">
+      <CastoriceIcon name="shield" size={13} />
+    </span>
+  );
+}
 
+export function ToastProvider({ children }: { children: ReactNode }) {
   const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
-    const id = Date.now() + Math.floor(Math.random() * 1000);
-    setItems((prev) => [...prev.slice(-3), { id, message, tone }]);
-    window.setTimeout(() => {
-      setItems((prev) => prev.filter((item) => item.id !== id));
-    }, 3200);
+    const options = {
+      duration: tone === "error" ? 4400 : 3200,
+      icon: renderToastIcon(tone),
+      className: `porcelain-toast porcelain-toast-${tone}`,
+    };
+    if (tone === "success") {
+      toast.success(message, options);
+      return;
+    }
+    if (tone === "error") {
+      toast.error(message, options);
+      return;
+    }
+    toast(message, options);
   }, []);
 
   return (
     <ToastContext.Provider value={{ pushToast }}>
       {children}
-      <div className="toast-stack" role="status" aria-live="polite">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className={`toast ${
-              item.tone === "success"
-                ? "toast-success"
-                : item.tone === "error"
-                ? "toast-error"
-                : ""
-            }`}
-          >
-            {item.tone === "success" ? (
-              <CastoriceIcon name="check" size={17} className="toast-icon-success" />
-            ) : item.tone === "error" ? (
-              <CastoriceIcon name="alert" size={17} className="toast-icon-error" />
-            ) : (
-              <CastoriceIcon name="emblem" size={18} className="toast-icon-info" />
-            )}
-            <span>{item.message}</span>
-          </div>
-        ))}
-      </div>
+      <Toaster
+        position="top-right"
+        visibleToasts={4}
+        closeButton
+        gap={10}
+        offset={18}
+        className="porcelain-toaster"
+        toastOptions={{
+          className: "porcelain-toast",
+        }}
+      />
     </ToastContext.Provider>
   );
 }

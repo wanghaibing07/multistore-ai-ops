@@ -3,20 +3,26 @@ import {
   WALLPAPER_POSTER_URL,
   WALLPAPER_VIDEO_URL,
   useWallpaperMotionState,
+  useWorkspaceSurfaceMode,
 } from "../../components/BuyerWallpaper";
 
 interface AdminWallpaperBackdropProps {
-  variant?: "login" | "workspace";
+  variant?: "login" | "workspace" | "agent-login" | "agent-workspace";
 }
 
 export function AdminWallpaperBackdrop({ variant = "workspace" }: AdminWallpaperBackdropProps) {
-  const { dynamicEnabled } = useWallpaperMotionState();
+  const isAgentVariant = variant === "agent-login" || variant === "agent-workspace";
+  const { isVivid, isDynamic } = useWorkspaceSurfaceMode();
+  const { reducedMotion } = useWallpaperMotionState();
   const [videoReady, setVideoReady] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  const allowVividArtwork = !isAgentVariant && isVivid;
+  const allowVideo = allowVividArtwork && isDynamic && !reducedMotion;
+
   useEffect(() => {
-    if (!dynamicEnabled || videoFailed) {
+    if (!allowVideo || videoFailed) {
       setVideoReady(false);
       return;
     }
@@ -40,11 +46,11 @@ export function AdminWallpaperBackdrop({ variant = "workspace" }: AdminWallpaper
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [dynamicEnabled, videoFailed]);
+  }, [allowVideo, videoFailed]);
 
   useEffect(() => {
     const videoEl = videoRef.current;
-    if (!dynamicEnabled || !videoReady || videoFailed || !videoEl) return;
+    if (!allowVideo || !videoReady || videoFailed || !videoEl) return;
 
     videoEl.muted = true;
     videoEl.defaultMuted = true;
@@ -63,17 +69,19 @@ export function AdminWallpaperBackdrop({ variant = "workspace" }: AdminWallpaper
     return () => {
       document.removeEventListener("visibilitychange", syncPlay);
     };
-  }, [dynamicEnabled, videoReady, videoFailed]);
+  }, [allowVideo, videoReady, videoFailed]);
 
-  const shouldRenderVideo = dynamicEnabled && videoReady && !videoFailed;
+  const shouldRenderVideo = allowVideo && videoReady && !videoFailed;
 
   return (
     <div
-      className={`admin-wallpaper admin-wallpaper--${variant}`}
-      data-wallpaper-mode={dynamicEnabled ? "dynamic" : "static"}
+      className={`admin-wallpaper admin-wallpaper--${variant} ${
+        allowVividArtwork ? "admin-wallpaper--vivid" : "admin-wallpaper--clean"
+      }`}
+      data-wallpaper-mode={allowVividArtwork ? (allowVideo ? "dynamic" : "static") : "clean"}
       aria-hidden="true"
     >
-      <div className="admin-wallpaper-poster" />
+      {allowVividArtwork ? <div className="admin-wallpaper-poster" /> : null}
       {shouldRenderVideo && (
         <video
           ref={videoRef}

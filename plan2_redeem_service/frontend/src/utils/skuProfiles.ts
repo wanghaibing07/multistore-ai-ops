@@ -217,7 +217,7 @@ function makeGmailDirectConfig(opts: {
         ? [
             {
               lead: "老号 2FA / 辅助邮箱验证：",
-              text: "若提示双重验证，请选「Google 身份验证器应用」，直接点击上方本页内置的「一键复制 6 位码」或用手机身份验证器扫描本页二维码导入（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
+              text: "若提示双重验证，请选「Google 身份验证器应用」，直接点击上方本页内置的「复制 6 位验证码」或用手机身份验证器扫描本页二维码导入（勿点 g.co/sc）；若提示辅助邮箱验证，选「确认辅助邮箱」直接填入（无需辅邮密码）。",
             },
           ]
         : []),
@@ -289,7 +289,7 @@ function makeUltraMotherDirectConfig(): DirectAccountUiConfig {
       },
       {
         lead: "双重验证怎么过：",
-        text: "若提示双重验证，请选「Google 身份验证器应用」，直接点击本页内置的「一键复制 6 位码」，或用手机身份验证器扫描本页二维码导入。",
+        text: "若提示双重验证，请选「Google 身份验证器应用」，直接点击本页内置的「复制 6 位验证码」，或用手机身份验证器扫描本页二维码导入。",
       },
       {
         lead: "核验通过后改安全项：",
@@ -543,7 +543,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
       },
       {
         lead: "填入 6 位动态验证码：",
-        text: "如提示双重验证（2FA），直接点击上方本页内置的「一键复制 6 位码」填入即可；也可扫描本页二维码导入任意 Authenticator 身份验证器应用长期保存。",
+        text: "如提示双重验证（2FA），直接点击上方本页内置的「复制 6 位验证码」填入即可；也可扫描本页二维码导入任意 Authenticator 身份验证器应用长期保存。",
       },
       {
         lead: "设备与账号保护：",

@@ -37,6 +37,7 @@ interface AgentApiHubSectionProps {
   onJumpToOrder: () => void;
 }
 
+type ApiHubTab = "credentials" | "guides" | "reference" | "sandbox";
 type GuideTab = "agiso" | "ldxp" | "openapi";
 type SandboxMode = "agiso_custom" | "partner_api" | "ldxp";
 type OpenApiLang = "curl" | "python" | "nodejs" | "php" | "go";
@@ -166,6 +167,7 @@ export function AgentApiHubSection({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
 
+  const [activeHubTab, setActiveHubTab] = useState<ApiHubTab>("credentials");
   const [guideTab, setGuideTab] = useState<GuideTab>("agiso");
   const [openApiLang, setOpenApiLang] = useState<OpenApiLang>("curl");
 
@@ -555,14 +557,14 @@ func main() {
 
   return (
     <div className="stack">
-      <div className="row-between">
+      <header className="admin-header admin-header--minimal ops-page-header">
         <div>
-          <h1 className="admin-page-title">API 自动发货对接中心</h1>
-          <p className="admin-page-sub">
+          <h1 className="admin-title">API 自动发货对接中心</h1>
+          <p className="admin-sub">
             一站配置闲鱼/淘宝阿奇索 91卡券、链动小铺与通用 OpenAPI，支持 Dry-Run 沙箱零成本联调
           </p>
         </div>
-        <div className="row">
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <ToneBadge
             tone={agent.api_enabled === false ? "danger" : "success"}
             label={agent.api_enabled === false ? "API 已停用" : "API 已启用"}
@@ -572,10 +574,10 @@ func main() {
             label={agent.require_api_signature ? "强制 HMAC 签名" : "API Key 快速模式"}
           />
         </div>
-      </div>
+      </header>
 
       {rotatedResult && (
-        <section className="card agent-reveal-card stack-sm" aria-live="polite">
+        <section className="card ops-card agent-reveal-card stack-sm" aria-live="polite">
           <div className="row-between">
             <div className="row">
               <CastoriceIcon name="check" size={20} />
@@ -610,12 +612,56 @@ func main() {
         </section>
       )}
 
-      <div className="agent-portal-two-col">
-        <section className="card stack">
+      <div className="agent-apihub-nav">
+        <nav className="ops-subtabs" role="tablist" aria-label="API 对接中心功能切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeHubTab === "credentials"}
+            className={`ops-subtab ${activeHubTab === "credentials" ? "is-active" : ""}`}
+            onClick={() => setActiveHubTab("credentials")}
+          >
+            <span>凭证与安全</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeHubTab === "guides"}
+            className={`ops-subtab ${activeHubTab === "guides" ? "is-active" : ""}`}
+            onClick={() => setActiveHubTab("guides")}
+          >
+            <span>平台接入指南</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeHubTab === "reference"}
+            className={`ops-subtab ${activeHubTab === "reference" ? "is-active" : ""}`}
+            onClick={() => setActiveHubTab("reference")}
+          >
+            <span>错误码与 SKU</span>
+            <span className="ops-subtab-count">{catalog.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeHubTab === "sandbox"}
+            className={`ops-subtab ${activeHubTab === "sandbox" ? "is-active" : ""}`}
+            onClick={() => setActiveHubTab("sandbox")}
+          >
+            <span>在线沙箱</span>
+          </button>
+        </nav>
+      </div>
+
+      {activeHubTab === "credentials" && (
+        <div className="agent-apihub-panel">
+          <div className="agent-portal-two-col">
+            <section className="card ops-card stack">
           <div className="row-between">
             <div>
               <h2 className="card-title">凭证、安全与售后话术</h2>
-              <p className="card-subtitle">配置 API 鉴权安全策略，自定义发货话术里的买家售后联系方式</p>
+              <p className="card-subtitle">配置 API 安全限制，自定义发货话术里的买家售后联系方式</p>
             </div>
             <button
               type="button"
@@ -757,7 +803,7 @@ func main() {
           </form>
         </section>
 
-        <section className="card stack">
+        <section className="card ops-card stack">
           <div>
             <h2 className="card-title">修改工作台登录密码</h2>
             <p className="card-subtitle">首次拿到初始密码后建议立即修改为个人强密码，不影响 API 密钥</p>
@@ -820,8 +866,12 @@ func main() {
           </form>
         </section>
       </div>
+        </div>
+      )}
 
-      <section className="card stack">
+      {activeHubTab === "guides" && (
+        <div className="agent-apihub-panel">
+      <section className="card ops-card stack">
         <div className="row-between">
           <div>
             <h2 className="card-title">多平台「抄作业级」接入指南</h2>
@@ -829,12 +879,12 @@ func main() {
               以下地址已自动填入当前服务域名 <code className="mono">{apiOrigin}</code>，照填即可上线自动发货
             </p>
           </div>
-          <div className="agent-subtabs" role="tablist" aria-label="接入平台指引切换">
+          <div className="ops-subtabs" role="tablist" aria-label="接入平台指引切换">
             <button
               type="button"
               role="tab"
               aria-selected={guideTab === "agiso"}
-              className={`filter-pill ${guideTab === "agiso" ? "is-active" : ""}`}
+              className={`ops-subtab ${guideTab === "agiso" ? "is-active" : ""}`}
               onClick={() => setGuideTab("agiso")}
             >
               闲鱼 / 淘宝（阿奇索 91卡券）
@@ -843,7 +893,7 @@ func main() {
               type="button"
               role="tab"
               aria-selected={guideTab === "ldxp"}
-              className={`filter-pill ${guideTab === "ldxp" ? "is-active" : ""}`}
+              className={`ops-subtab ${guideTab === "ldxp" ? "is-active" : ""}`}
               onClick={() => setGuideTab("ldxp")}
             >
               链动小铺上货 & 自动对接
@@ -852,7 +902,7 @@ func main() {
               type="button"
               role="tab"
               aria-selected={guideTab === "openapi"}
-              className={`filter-pill ${guideTab === "openapi" ? "is-active" : ""}`}
+              className={`ops-subtab ${guideTab === "openapi" ? "is-active" : ""}`}
               onClick={() => setGuideTab("openapi")}
             >
               通用 REST OpenAPI
@@ -966,7 +1016,7 @@ func main() {
                     下单成功后，在交付卡直接点击 <strong>「复制链动小铺直粘格式」</strong>（或下载 TXT 导入），一行一卡直接贴入链动小铺卡密库。
                   </li>
                   <li>
-                    <strong>彻底零压货保障：</strong>若商品调价或长期未售出，随时到「订单与账单」一键作废未核销卡密，按实付拿货价原路退回钱包余额！
+                    <strong>彻底零压货保障：</strong>若商品调价或长期未售出，随时到「订单与账单」一键作废未用卡密，按实付拿货价原路退回钱包余额！
                   </li>
                 </ol>
                 <div>
@@ -1020,12 +1070,12 @@ func main() {
               <div className="agent-endpoint-row">
                 <ToneBadge tone="success" label="POST" />
                 <code className="mono">/api/v1/partner/orders</code>
-                <span className="field-hint">幂等下单提货（传 out_trade_no 防重复扣款，返回发货话术与直达链接）</span>
+                <span className="field-hint">按单号下单提货（传 out_trade_no 防重复扣款，返回发货话术与直达链接）</span>
               </div>
               <div className="agent-endpoint-row">
                 <ToneBadge tone="warning" label="POST" />
                 <code className="mono">/api/v1/partner/orders/&#123;order_no&#125;/refund-unused</code>
-                <span className="field-hint">作废订单内未核销兑换码并原路退回钱包</span>
+                <span className="field-hint">作废订单内未用兑换码并原路退回钱包</span>
               </div>
             </div>
 
@@ -1061,8 +1111,12 @@ func main() {
           </div>
         )}
       </section>
+        </div>
+      )}
 
-      <section className="card stack">
+      {activeHubTab === "reference" && (
+        <div className="agent-apihub-panel">
+      <section className="card ops-card stack">
         <div className="row-between">
           <div>
             <h2 className="card-title">常见错误码速查表与排查清单</h2>
@@ -1070,11 +1124,11 @@ func main() {
               联调遇到报错或自动发货未命中时，优先按错误码与下方签名 / 状态同步清单逐项定位
             </p>
           </div>
-          <ToneBadge tone="info" label="支持 out_trade_no 幂等重试" />
+          <ToneBadge tone="info" label="同单号防重 · 支持重试" />
         </div>
 
-        <div className="automation-table-wrap">
-          <table className="data-table">
+        <div className="ops-table-wrap">
+          <table className="ops-table">
             <thead>
               <tr>
                 <th style={{ width: 96 }}>HTTP 状态</th>
@@ -1087,10 +1141,10 @@ func main() {
               {API_ERROR_CODE_GUIDE.map((item) => (
                 <tr key={item.code}>
                   <td>
-                    <code className="mono">{item.status}</code>
+                    <code className="ops-code-pill">{item.status}</code>
                   </td>
                   <td>
-                    <code className="mono">{item.code}</code>
+                    <code className="ops-code-pill">{item.code}</code>
                   </td>
                   <td>{item.cause}</td>
                   <td>{item.action}</td>
@@ -1120,7 +1174,7 @@ func main() {
             </ol>
           </div>
           <div className="inset-panel stack-xs">
-            <strong>幂等防重与状态同步排查清单</strong>
+            <strong>同单号防重复扣款与状态排查</strong>
             <ol className="agent-guide-list">
               <li>
                 每个下游电商订单务必透传唯一 <code className="mono">out_trade_no</code>；超时或 5xx 时沿用原单号重试，系统直接回放原单且绝不重复扣款。
@@ -1130,7 +1184,7 @@ func main() {
                 <code className="mono">can_order</code> 与拿货价，避免缺货超卖或售价倒挂。
               </li>
               <li>
-                买家售前退款时，若兑换码尚未核销，可调用{" "}
+                买家售前退款时，若兑换码尚未使用，可调用{" "}
                 <code className="mono">/refund-unused</code> 自动作废并原路退回预存钱包。
               </li>
               <li>
@@ -1141,7 +1195,7 @@ func main() {
         </div>
       </section>
 
-      <section className="card stack">
+      <section className="card ops-card stack">
         <div className="row-between">
           <div>
             <h2 className="card-title">SKU 编码速查表（productCode）</h2>
@@ -1185,8 +1239,8 @@ func main() {
           </div>
         </div>
 
-        <div className="automation-table-wrap">
-          <table className="data-table">
+        <div className="ops-table-wrap">
+          <table className="ops-table">
             <thead>
               <tr>
                 <th>商品名称</th>
@@ -1201,8 +1255,11 @@ func main() {
             <tbody>
               {filteredCatalog.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "24px 12px" }}>
-                    暂无匹配的开放商品
+                  <td colSpan={7}>
+                    <div className="ops-empty-state">
+                      <p className="ops-empty-state-title">暂无匹配的开放商品</p>
+                      <span>尝试切换品类筛选或清空搜索关键词</span>
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -1244,8 +1301,12 @@ func main() {
           </table>
         </div>
       </section>
+        </div>
+      )}
 
-      <section className="card stack">
+      {activeHubTab === "sandbox" && (
+        <div className="agent-apihub-panel">
+      <section className="card ops-card stack">
         <div className="row-between">
           <div>
             <h2 className="card-title">在线 API 沙箱联调测试台（Dry-Run 不扣款）</h2>
@@ -1253,7 +1314,7 @@ func main() {
               模拟真实发货请求并预览完整请求头、请求体与平台返回 JSON，安全验证字段映射，零余额消耗
             </p>
           </div>
-          <ToneBadge tone="success" label="安全演练 · 不扣余额 · 不消耗真码" />
+          <ToneBadge tone="success" label="模拟测试 · 不扣余额 · 不耗真码" />
         </div>
 
         {sandboxMode === "agiso_custom" && hasAgisoSignatureConflict && (
@@ -1415,6 +1476,8 @@ func main() {
           </div>
         )}
       </section>
+        </div>
+      )}
 
       <ConfirmDialog
         open={rotateConfirmOpen}

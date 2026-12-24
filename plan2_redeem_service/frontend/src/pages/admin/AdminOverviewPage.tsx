@@ -1,7 +1,35 @@
+import type { Format } from "@number-flow/react";
+import {
+  createColumnHelper,
+  createSortedRowModel,
+  rowSortingFeature,
+  sortFn_alphanumeric,
+  sortFn_basic,
+  tableFeatures,
+  useTable,
+  type SortingState,
+} from "@tanstack/react-table";
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
+  RefreshCw,
+  Search,
+  Server,
+  ShieldAlert,
+  SlidersHorizontal,
+  Wallet,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { ApiError, retryAdminCode } from "../../api/adminClient";
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { GlassTooltip } from "../../components/GlassTooltip";
+import { RollingNumber, RollingNumberGroup } from "../../components/RollingNumber";
 import { useToast } from "../../components/ToastProvider";
 import type {
   AdminOrderStatusFilter,
@@ -15,12 +43,12 @@ import {
   formatDateTime,
   formatElapsedMinutes,
   formatUsd,
-  formatYuan,
   getChannelLabel,
   getSkuCategory,
   getSkuShortLabel,
   isExclusiveUltraSku,
 } from "../../utils/format";
+import { getErrorCodeShortLabel, getRawStatusLabel } from "../../utils/adminFormat";
 import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
 import type { SkuCategory } from "../../utils/skuProfiles";
 
@@ -61,6 +89,67 @@ function isSkuAbnormal(sku: AdminSkuStatus): boolean {
   return Boolean(sku.price_exceeded || !sku.is_available || sku.available == null || sku.available === 0 || isLowStock || isNearPriceCap);
 }
 
+const USD_FORMAT: Format = {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: false,
+};
+
+const YUAN_FORMAT: Format = {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: false,
+};
+
+const INT_FORMAT: Format = {
+  maximumFractionDigits: 0,
+  useGrouping: false,
+};
+
+const RATE_FORMAT: Format = {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+  useGrouping: false,
+};
+
+const skuTableFeatures = tableFeatures({
+  rowSortingFeature,
+  sortedRowModel: createSortedRowModel(),
+  sortFns: {
+    alphanumeric: sortFn_alphanumeric,
+    basic: sortFn_basic,
+  },
+});
+
+const skuColumnHelper = createColumnHelper<typeof skuTableFeatures, AdminSkuStatus>();
+
+function getSkuHealthSeverity(sku: AdminSkuStatus): number {
+  if (sku.price_exceeded) return 5;
+  if (!sku.is_available || sku.available === 0) return 4;
+  if (sku.available == null) return 3;
+  const isNearPriceCap =
+    sku.current_price_usd !== null &&
+    sku.max_cost_usd > 0 &&
+    sku.current_price_usd >= sku.max_cost_usd * 0.85;
+  const isLowStock = sku.available > 0 && sku.available <= 10;
+  if (isNearPriceCap && isLowStock) return 2.5;
+  if (isNearPriceCap || isLowStock) return 2;
+  return 1;
+}
+
+function getSkuTotalInStock(sku: AdminSkuStatus): number {
+  const counts = [
+    sku.in_stock_codes_taobao,
+    sku.in_stock_codes_16688,
+    sku.in_stock_codes_ldxp,
+    sku.in_stock_codes_agent,
+  ];
+  if (counts.every((count) => count === null || count === undefined)) {
+    return -1;
+  }
+  return counts.reduce<number>((sum, count) => sum + (count ?? 0), 0);
+}
+
 export function AdminOverviewPage({
   token,
   overview,
@@ -77,6 +166,8 @@ export function AdminOverviewPage({
   const [skuSearch, setSkuSearch] = useState("");
   const [skuCategory, setSkuCategory] = useState<"all" | SkuCategory>("all");
   const [showHealthySkus, setShowHealthySkus] = useState(false);
+  const [onlyAbnormalSkus, setOnlyAbnormalSkus] = useState(false);
+  const [skuSorting, setSkuSorting] = useState<SortingState>([]);
   const [canbosoConfirmItem, setCanbosoConfirmItem] = useState<AdminUrgentOrderItem | null>(null);
   const [canbosoConfirmError, setCanbosoConfirmError] = useState<string | null>(null);
 
@@ -110,7 +201,7 @@ export function AdminOverviewPage({
       pushToast(
         switchToCanboso
           ? `已将 ${item.code} 切至 Canboso 极速直连重下`
-          : `已重新触发 ${item.code} 履约`,
+          : `已重新给 ${item.code} 发起发货`,
         "success"
       );
       if (switchToCanboso) {
@@ -174,6 +265,9 @@ export function AdminOverviewPage({
         if (skuCategory !== "all" && getSkuCategory(sku.sku_key) !== skuCategory) {
           return false;
         }
+        if (onlyAbnormalSkus && !isSkuAbnormal(sku)) {
+          return false;
+        }
         if (!q) return true;
         return (
           (getSkuCategory(sku.sku_key) === "google_ultra" && "家庭组".includes(q)) ||
@@ -184,7 +278,7 @@ export function AdminOverviewPage({
         );
       })
       .sort((a, b) => Number(isSkuAbnormal(b)) - Number(isSkuAbnormal(a)));
-  }, [skus, skuCategory, skuSearch]);
+  }, [skus, skuCategory, skuSearch, onlyAbnormalSkus]);
 
   const filteredAbnormalSkus = useMemo(
     () => filteredSkus.filter(isSkuAbnormal),
@@ -194,11 +288,185 @@ export function AdminOverviewPage({
     () => filteredSkus.filter((sku) => !isSkuAbnormal(sku)),
     [filteredSkus]
   );
-  const isSearchingOrFiltered = Boolean(skuSearch.trim() || skuCategory !== "all");
+  const isSearchingOrFiltered = Boolean(
+    skuSearch.trim() || skuCategory !== "all" || onlyAbnormalSkus
+  );
   const visibleHealthySkus =
     isSearchingOrFiltered || showHealthySkus || filteredAbnormalSkus.length === 0
       ? filteredHealthySkus
       : [];
+
+  const visibleSkus = useMemo(
+    () => [...filteredAbnormalSkus, ...visibleHealthySkus],
+    [filteredAbnormalSkus, visibleHealthySkus]
+  );
+
+  const skuColumns = useMemo(
+    () =>
+      skuColumnHelper.columns([
+      skuColumnHelper.accessor((sku) => getSkuShortLabel(sku.sku_key), {
+        id: "sku_name",
+        header: "规格与交付模式",
+        sortFn: "alphanumeric",
+        cell: ({ row }) => {
+          const sku = row.original;
+          const isExclusive = isExclusiveUltraSku(sku.sku_key);
+          const deliveryModeTitle = getAdminSkuMeta(
+            sku.sku_key,
+            sku.product_type,
+            sku.fulfillment_flow
+          ).adminDeliveryModeTitle;
+          return (
+            <div className="exec-sku-cell-name">
+              <span
+                className={`sku-tag ${
+                  isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"
+                }`}
+              >
+                {getSkuShortLabel(sku.sku_key)}
+              </span>
+              <span className="exec-sku-mode">{deliveryModeTitle}</span>
+            </div>
+          );
+        },
+      }),
+      skuColumnHelper.accessor((sku) => getSkuHealthSeverity(sku), {
+        id: "health",
+        header: "健康状态",
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          const sku = row.original;
+          const isNearPriceCap = Boolean(
+            !sku.price_exceeded &&
+              sku.current_price_usd !== null &&
+              sku.max_cost_usd > 0 &&
+              sku.current_price_usd >= sku.max_cost_usd * 0.85
+          );
+          const isLowStock = Boolean(
+            sku.is_available &&
+              sku.available !== null &&
+              sku.available > 0 &&
+              sku.available <= 10
+          );
+          return (
+            <div className="ops-status-badges">
+              {sku.price_exceeded && <span className="badge badge-danger">超价停单</span>}
+              {(!sku.is_available || sku.available === 0) && (
+                <span className="badge badge-warning">
+                  {sku.available === 0 ? "上游无货" : "上游不可用"}
+                </span>
+              )}
+              {sku.is_available && sku.available == null && (
+                <span className="badge badge-neutral">余量待核实</span>
+              )}
+              {!isSkuAbnormal(sku) && <span className="badge badge-success">正常</span>}
+              {isNearPriceCap ? <span className="badge badge-warning">接近限价</span> : null}
+              {isLowStock ? <span className="badge badge-warning">低库存</span> : null}
+            </div>
+          );
+        },
+      }),
+      skuColumnHelper.accessor((sku) => sku.current_price_usd ?? Number.POSITIVE_INFINITY, {
+        id: "price",
+        header: "实时进价 / 上限",
+        sortFn: "basic",
+        cell: ({ row }) => {
+          const sku = row.original;
+          const ratio =
+            sku.current_price_usd !== null && sku.max_cost_usd > 0
+              ? Math.min(100, Math.round((sku.current_price_usd / sku.max_cost_usd) * 100))
+              : 0;
+          const isNearPriceCap = Boolean(
+            !sku.price_exceeded &&
+              sku.current_price_usd !== null &&
+              sku.max_cost_usd > 0 &&
+              sku.current_price_usd >= sku.max_cost_usd * 0.85
+          );
+          return (
+            <>
+              <div className="mono tabular">
+                {formatUsd(sku.current_price_usd)} /{" "}
+                {sku.max_cost_usd > 0 ? formatUsd(sku.max_cost_usd) : "不限"}
+              </div>
+              <div className="price-bar-track exec-mini-bar" aria-hidden="true">
+                <div
+                  className={`price-bar-fill ${
+                    sku.price_exceeded ? "is-danger" : isNearPriceCap ? "is-warning" : ""
+                  }`}
+                  style={{ width: `${ratio}%` }}
+                />
+              </div>
+            </>
+          );
+        },
+      }),
+      skuColumnHelper.accessor((sku) => sku.available ?? -1, {
+        id: "available",
+        header: "上游库存",
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => row.original.available ?? "待核实",
+      }),
+      skuColumnHelper.accessor((sku) => getSkuTotalInStock(sku), {
+        id: "in_stock",
+        header: "在库未发（淘 / 16688 / 链动 / 代理）",
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          const sku = row.original;
+          return [
+            sku.in_stock_codes_taobao,
+            sku.in_stock_codes_16688,
+            sku.in_stock_codes_ldxp,
+            sku.in_stock_codes_agent,
+          ]
+            .map((count) => count ?? "待核实")
+            .join(" / ");
+        },
+      }),
+      skuColumnHelper.accessor((sku) => sku.goods_no ?? "", {
+        id: "goods_no",
+        header: "16688 编号",
+        sortFn: "alphanumeric",
+        cell: ({ row }) => (
+          <button
+            type="button"
+            className="ops-inline-link mono tabular"
+            onClick={onJumpToSettings}
+          >
+            {row.original.goods_no || "去设置"}
+          </button>
+        ),
+      }),
+      skuColumnHelper.display({
+        id: "actions",
+        header: "操作",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => onJumpToOrders({ sku_key: row.original.sku_key })}
+          >
+            看订单
+          </button>
+        ),
+      }),
+    ]),
+    [onJumpToOrders, onJumpToSettings]
+  );
+
+  const skuTable = useTable({
+    features: skuTableFeatures,
+    data: visibleSkus,
+    columns: skuColumns,
+    getRowId: (sku, index) => sku.sku_key || String(index),
+    state: {
+      sorting: skuSorting,
+    },
+    onSortingChange: setSkuSorting,
+  });
 
 
   const summaryItems: Array<{
@@ -221,15 +489,15 @@ export function AdminOverviewPage({
       key: "waiting",
       label: "排队处理中",
       value: counts.waiting_fulfillment,
-      meta: "等待上游履约",
+      meta: "等上游发货",
       status: "waiting_fulfillment",
       highlight: counts.waiting_fulfillment > 0 ? "amber" : "idle",
     },
     {
       key: "in_stock",
-      label: "在库存",
+      label: "在库待发",
       value: counts.in_stock ?? 0,
-      meta: "还在库存池里，尚未发给买家",
+      meta: "还在库存里，还没发给买家",
       status: "in_stock",
       highlight: "idle",
     },
@@ -245,7 +513,7 @@ export function AdminOverviewPage({
       key: "completed",
       label: "已完成",
       value: counts.completed,
-      meta: "已发邀请、已出凭据或已完成报备",
+      meta: "已发邀请、已出账号或已报备",
       status: "completed",
       highlight: counts.completed > 0 ? "success" : "idle",
     },
@@ -284,19 +552,24 @@ export function AdminOverviewPage({
 
   return (
     <div className="admin-overview-flow">
-      <header className="admin-header admin-header--minimal">
+      <header className="admin-header admin-header--minimal ops-section-head">
         <div className="admin-header-copy">
           <h1 className="admin-page-title">经营概览</h1>
         </div>
         <div className="row">
           <button
             type="button"
-            className={`btn btn-secondary admin-refresh-btn ${refreshing ? "is-loading" : ""}`}
+            className={`btn btn-secondary btn-sm admin-refresh-btn ${refreshing ? "is-loading" : ""}`}
             disabled={refreshing}
             aria-busy={refreshing}
             onClick={handleRefresh}
           >
-            <CastoriceIcon name="refresh" size={17} spin={refreshing} />
+            <RefreshCw
+              size={15}
+              strokeWidth={1.9}
+              className={refreshing ? "icon-spin" : undefined}
+              aria-hidden="true"
+            />
             <span>刷新余额与进价</span>
           </button>
         </div>
@@ -304,7 +577,7 @@ export function AdminOverviewPage({
 
       {isDegraded && (
         <div className="callout callout-warning" role="alert">
-          <CastoriceIcon name="alert" size={20} className="callout-icon" />
+          <AlertTriangle size={18} strokeWidth={1.9} className="callout-icon" aria-hidden="true" />
           <div>
             <strong>上游实时查询已降级：</strong>
             {degradedMessage ||
@@ -315,7 +588,7 @@ export function AdminOverviewPage({
 
       {canboso.is_low_balance && (
         <div className="callout callout-danger" role="alert">
-          <CastoriceIcon name="admin-alert" size={26} className="callout-icon" />
+          <AlertCircle size={18} strokeWidth={1.9} className="callout-icon" aria-hidden="true" />
           <div>
             <strong>上游余额偏低：</strong>当前余额 {formatUsd(canboso.balance_usd)}，低于提醒线{" "}
             {formatUsd(canboso.low_balance_threshold_usd)}。余额不够时新单会自动转到「需人工处理」并给你发邮件。
@@ -323,10 +596,16 @@ export function AdminOverviewPage({
         </div>
       )}
 
-      <section className="exec-pulse-grid" aria-label="待办与经营数据">
-        <article className="exec-pulse-card">
-          <div className="row-between">
-            <h2 className="card-title" style={{ fontSize: 14.5 }}>订单异常</h2>
+      <RollingNumberGroup>
+        <section className="exec-pulse-grid" aria-label="待办与经营数据">
+        <article className="exec-pulse-card ops-card">
+          <div className="exec-pulse-head">
+            <div className="exec-pulse-title-wrap">
+              <span className="ops-icon-badge" aria-hidden="true">
+                <ShieldAlert size={16} strokeWidth={1.85} />
+              </span>
+              <h2 className="exec-pulse-title">订单异常</h2>
+            </div>
             <span
               className={`badge ${
                 overdue24hCount + manualAttentionCount + dotTimeoutCount + stuckPurchasingCount > 0
@@ -335,7 +614,7 @@ export function AdminOverviewPage({
               }`}
             >
               {overdue24hCount + manualAttentionCount + dotTimeoutCount + stuckPurchasingCount > 0
-                ? "有待处理项"
+                ? "有待处理"
                 : "暂无待办"}
             </span>
           </div>
@@ -346,8 +625,10 @@ export function AdminOverviewPage({
               className={`exec-redlight-pill ${overdue24hCount > 0 ? "is-danger" : ""}`}
               onClick={() => onJumpToOrders({ quick_filter: "overdue_24h" })}
             >
-              <span>超 24h 未完</span>
-              <strong className="tabular">{overdue24hCount}</strong>
+              <span>超 24h 未完成</span>
+              <strong className="tabular">
+                <RollingNumber value={overdue24hCount} format={INT_FORMAT} />
+              </strong>
             </button>
             <button
               type="button"
@@ -355,7 +636,9 @@ export function AdminOverviewPage({
               onClick={() => onJumpToOrders({ status: "manual_attention" })}
             >
               <span>需人工处理</span>
-              <strong className="tabular">{manualAttentionCount}</strong>
+              <strong className="tabular">
+                <RollingNumber value={manualAttentionCount} format={INT_FORMAT} />
+              </strong>
             </button>
             <button
               type="button"
@@ -363,28 +646,30 @@ export function AdminOverviewPage({
               onClick={() => onJumpToOrders({ quick_filter: "dot_timeout" })}
             >
               <span>Dot 超时</span>
-              <strong className="tabular">{dotTimeoutCount}</strong>
+              <strong className="tabular">
+                <RollingNumber value={dotTimeoutCount} format={INT_FORMAT} />
+              </strong>
             </button>
             <button
               type="button"
               className={`exec-redlight-pill ${stuckPurchasingCount > 0 ? "is-warn" : ""}`}
               onClick={() => onJumpToOrders({ quick_filter: "stuck_purchasing" })}
             >
-              <span>下单停滞</span>
-              <strong className="tabular">{stuckPurchasingCount}</strong>
+              <span>下单卡住</span>
+              <strong className="tabular">
+                <RollingNumber value={stuckPurchasingCount} format={INT_FORMAT} />
+              </strong>
             </button>
           </div>
         </article>
 
-        <article className="exec-pulse-card">
-          <div className="row-between">
-            <div className="row" style={{ gap: 8 }}>
+        <article className="exec-pulse-card ops-card">
+          <div className="exec-pulse-head">
+            <div className="exec-pulse-title-wrap">
               <span className="ops-icon-badge" aria-hidden="true">
-                <CastoriceIcon name="admin-wallet" size={24} />
+                <Wallet size={16} strokeWidth={1.85} />
               </span>
-              <h2 className="card-title" style={{ fontSize: 14.5 }}>
-                Canboso 余额与续航
-              </h2>
+              <h2 className="exec-pulse-title">Canboso 余额</h2>
             </div>
             <span className={`badge ${canboso.is_low_balance ? "badge-danger" : canboso.balance_usd == null ? "badge-neutral" : "badge-success"}`}>
               {canboso.is_low_balance ? "余额偏低" : canboso.balance_usd == null ? "待核实" : "余额充足"}
@@ -395,23 +680,42 @@ export function AdminOverviewPage({
             className="kpi-value ops-balance-figure tabular"
             style={{ color: canboso.is_low_balance ? "var(--down)" : "var(--ink-1)" }}
           >
-            {formatUsd(canboso.balance_usd)}
+            <RollingNumber
+              value={canboso.balance_usd}
+              prefix="$"
+              format={USD_FORMAT}
+              fallback="-"
+            />
           </div>
 
           <div className="ops-meta-list">
             <div className="ops-meta-row">
-              <span className="ops-meta-key">预计可续航</span>
+              <span className="ops-meta-key">预计可用</span>
               <span className="mono tabular ops-meta-val">
                 {finance?.estimated_runway_days !== null &&
                 finance?.estimated_runway_days !== undefined
-                  ? `约 ${Math.max(0, Math.round(finance.estimated_runway_days))} 天`
-                  : "按 7 日消耗估算中"}
+                  ? (
+                      <>
+                        约{" "}
+                        <RollingNumber
+                          value={Math.max(0, Math.round(finance.estimated_runway_days))}
+                          format={INT_FORMAT}
+                        />{" "}
+                        天
+                      </>
+                    )
+                  : "按近 7 天消耗估算"}
               </span>
             </div>
             <div className="ops-meta-row">
               <span className="ops-meta-key">低余额提醒线</span>
               <span className="mono tabular ops-meta-val">
-                {formatUsd(canboso.low_balance_threshold_usd)}
+                <RollingNumber
+                  value={canboso.low_balance_threshold_usd}
+                  prefix="$"
+                  format={USD_FORMAT}
+                  fallback="-"
+                />
               </span>
             </div>
             <div className="ops-meta-row">
@@ -421,36 +725,92 @@ export function AdminOverviewPage({
           </div>
         </article>
 
-        <article className="exec-pulse-card">
-          <div className="row-between">
-            <h2 className="card-title" style={{ fontSize: 14.5 }}>24h / 7d 履约与支出</h2>
+        <article className="exec-pulse-card ops-card">
+          <div className="exec-pulse-head">
+            <div className="exec-pulse-title-wrap">
+              <span className="ops-icon-badge" aria-hidden="true">
+                <Activity size={16} strokeWidth={1.85} />
+              </span>
+              <h2 className="exec-pulse-title">24h 出货</h2>
+            </div>
             {successRate24h !== null ? (
               <span className={`badge ${successRateBadgeClass} tabular`}>
-                24h 成功率 {Number(successRate24h.toFixed(1))}%
+                24h 成功率{" "}
+                <RollingNumber
+                  value={Number(successRate24h.toFixed(1))}
+                  format={RATE_FORMAT}
+                  suffix="%"
+                />
               </span>
             ) : null}
           </div>
 
           <div className="exec-metric-pair">
             <div>
-              <div className="ops-price-label">24h 履约 / 采购支出</div>
-              <div className="exec-metric-val tabular">
-                {orders24h !== null ? `${orders24h} 单` : "—"} · {formatUsd(spend24hUsd)}
+              <div className="ops-price-label">24h 出货 / 采购成本</div>
+              <div className="exec-metric-val exec-metric-val-stacked tabular">
+                <span className="exec-metric-primary">
+                  {orders24h !== null ? (
+                    <>
+                      <RollingNumber value={orders24h} format={INT_FORMAT} />
+                      <span className="exec-metric-unit">单</span>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </span>
+                <span className="exec-metric-money">
+                  <RollingNumber
+                    value={spend24hUsd}
+                    prefix="$"
+                    format={USD_FORMAT}
+                    fallback="—"
+                  />
+                </span>
               </div>
               {finance?.spend_24h_rmb !== null && finance?.spend_24h_rmb !== undefined ? (
                 <div className="ops-price-label tabular">
-                  约 {formatYuan(finance.spend_24h_rmb)}
+                  约{" "}
+                  <RollingNumber
+                    value={finance.spend_24h_rmb}
+                    prefix="¥"
+                    format={YUAN_FORMAT}
+                    fallback="—"
+                  />
                 </div>
               ) : null}
             </div>
             <div>
               <div className="ops-price-label">近 7 天累计</div>
-              <div className="exec-metric-val tabular">
-                {orders7d !== null ? `${orders7d} 单` : "—"} · {formatUsd(spend7dUsd)}
+              <div className="exec-metric-val exec-metric-val-stacked tabular">
+                <span className="exec-metric-primary">
+                  {orders7d !== null ? (
+                    <>
+                      <RollingNumber value={orders7d} format={INT_FORMAT} />
+                      <span className="exec-metric-unit">单</span>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </span>
+                <span className="exec-metric-money">
+                  <RollingNumber
+                    value={spend7dUsd}
+                    prefix="$"
+                    format={USD_FORMAT}
+                    fallback="—"
+                  />
+                </span>
               </div>
               {finance?.spend_7d_rmb !== null && finance?.spend_7d_rmb !== undefined ? (
                 <div className="ops-price-label tabular">
-                  约 {formatYuan(finance.spend_7d_rmb)}
+                  约{" "}
+                  <RollingNumber
+                    value={finance.spend_7d_rmb}
+                    prefix="¥"
+                    format={YUAN_FORMAT}
+                    fallback="—"
+                  />
                 </div>
               ) : null}
             </div>
@@ -461,12 +821,18 @@ export function AdminOverviewPage({
               <div className="ops-meta-row">
                 <span className="ops-meta-key">今日上游已取消</span>
                 <span className="mono tabular ops-meta-val">
-                  {todayPurchases.cancelled_count} 单 · {formatUsd(todayPurchases.cancelled_gross_usd)}
+                  <RollingNumber value={todayPurchases.cancelled_count} format={INT_FORMAT} /> 单 ·{" "}
+                  <RollingNumber
+                    value={todayPurchases.cancelled_gross_usd}
+                    prefix="$"
+                    format={USD_FORMAT}
+                    fallback="-"
+                  />
                 </span>
               </div>
             ) : null}
             <div className="ops-meta-row">
-              <span className="ops-meta-key">24h 平均履约耗时</span>
+              <span className="ops-meta-key">24h 平均出货耗时</span>
               <span className="mono tabular ops-meta-val">
                 {sla?.avg_fulfill_minutes_24h !== null && sla?.avg_fulfill_minutes_24h !== undefined
                   ? formatElapsedMinutes(Math.round(sla.avg_fulfill_minutes_24h))
@@ -476,21 +842,32 @@ export function AdminOverviewPage({
           </div>
         </article>
 
-        <article className="exec-pulse-card">
-          <div className="row-between">
-            <h2 className="card-title" style={{ fontSize: 14.5 }}>上游巡检</h2>
+        <article className="exec-pulse-card ops-card">
+          <div className="exec-pulse-head">
+            <div className="exec-pulse-title-wrap">
+              <span className="ops-icon-badge" aria-hidden="true">
+                <Server size={16} strokeWidth={1.85} />
+              </span>
+              <h2 className="exec-pulse-title">上游与监控</h2>
+            </div>
             <button
               type="button"
               className={`exec-health-pill ${brokenSkuCount > 0 ? "is-warn" : "is-ok"}`}
               onClick={onJumpToSettings}
             >
-              {brokenSkuCount > 0 ? `${brokenSkuCount} 规格需关注 · 去处理` : "未发现停单"}
+              {brokenSkuCount > 0 ? (
+                <>
+                  <RollingNumber value={brokenSkuCount} format={INT_FORMAT} /> 款需关注
+                </>
+              ) : (
+                "未发现停单"
+              )}
             </button>
           </div>
 
           <div className="ops-meta-list">
             <div className="ops-meta-row">
-              <span className="ops-meta-key">Poller 后台心跳</span>
+              <span className="ops-meta-key">后台自动巡检</span>
               <span
                 className={`badge ${
                   pollerHealthy === false
@@ -501,7 +878,7 @@ export function AdminOverviewPage({
                 }`}
               >
                 {pollerHealthy === false
-                  ? "心跳异常"
+                  ? "巡检异常"
                   : pollerHealthy === true
                   ? "运行正常"
                   : "后台轮询中"}
@@ -509,7 +886,7 @@ export function AdminOverviewPage({
             </div>
             {poller?.last_heartbeat_at || poller?.last_run_at ? (
               <div className="ops-meta-row">
-                <span className="ops-meta-key">最近轮询时间</span>
+                <span className="ops-meta-key">最近巡检时间</span>
                 <span className="mono tabular ops-meta-val">
                   {formatDateTime(poller.last_heartbeat_at || poller.last_run_at)}
                 </span>
@@ -530,7 +907,7 @@ export function AdminOverviewPage({
                   {overview.telegram_warranty.enabled && overview.telegram_warranty.ready
                     ? "已开启 · 就绪"
                     : overview.telegram_warranty.enabled
-                    ? "已开启 · 凭证待补"
+                    ? "已开启 · 缺配置"
                     : "人工报备模式"}
                 </span>
               </div>
@@ -550,35 +927,41 @@ export function AdminOverviewPage({
                   {overview.telegram_bot_delivery.enabled && overview.telegram_bot_delivery.ready
                     ? "已开启 · 就绪"
                     : overview.telegram_bot_delivery.enabled
-                    ? "已开启 · 配置待补"
+                    ? "已开启 · 缺配置"
                     : "手动补录模式"}
                 </span>
               </div>
             )}
           </div>
         </article>
-      </section>
+        </section>
+      </RollingNumberGroup>
 
       {errorTop.length > 0 && (
         <div className="exec-error-strip" aria-label="高频异常错误码">
           <span className="exec-error-strip-title">高频异常：</span>
           {errorTop.map((err) => (
-            <button
+            <GlassTooltip
               key={err.error_code}
-              type="button"
-              className="exec-error-chip"
-              title={err.error_code}
-              onClick={() => onJumpToOrders({ error_code: err.error_code })}
+              content={`点击按「${getErrorCodeShortLabel(err.error_code)}」（${err.error_code}）筛选订单`}
             >
-              <span className="mono">{err.error_code}</span>
-              <strong className="tabular">{err.count}</strong>
-            </button>
+              <button
+                type="button"
+                className="exec-error-chip"
+                onClick={() => onJumpToOrders({ error_code: err.error_code })}
+              >
+                <span>{getErrorCodeShortLabel(err.error_code)}</span>
+                <strong className="tabular">
+                  <RollingNumber value={err.count} format={INT_FORMAT} />
+                </strong>
+              </button>
+            </GlassTooltip>
           ))}
         </div>
       )}
 
       <section className="exec-urgent-section" aria-label="紧急异常直达处理队列">
-        <div className="admin-section-bar">
+        <div className="admin-section-bar ops-section-head">
           <h2 className="admin-section-title">
             紧急订单 {urgentOrders.length > 0 ? `（前 ${urgentOrders.length} 笔）` : ""}
           </h2>
@@ -588,13 +971,17 @@ export function AdminOverviewPage({
             onClick={() => onJumpToOrders({ status: "manual_attention" })}
           >
             <span>全部待处理订单</span>
-            <CastoriceIcon name="arrow-right" size={15} />
+            <ArrowRight size={14} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
 
         {urgentOrders.length === 0 ? (
           <div className="exec-urgent-empty">
-            <span>当前没有卡死或高优超时订单。</span>
+            <div className="exec-urgent-empty-main">
+              <CastoriceIcon name="chibi-celebrate" size={28} />
+              <span className="exec-status-dot is-healthy" aria-hidden="true" />
+              <span>目前没有卡单或超时订单，队列一切正常。</span>
+            </div>
             {manualAttentionCount > 0 || overdue24hCount > 0 ? (
               <button
                 type="button"
@@ -612,7 +999,15 @@ export function AdminOverviewPage({
                   ? `${overdue24hCount} 笔超时单`
                   : `${manualAttentionCount} 笔待人工单`}
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                className="ops-inline-link"
+                onClick={() => onJumpToOrders({})}
+              >
+                查看订单监控
+              </button>
+            )}
           </div>
         ) : (
           <div className="exec-urgent-list">
@@ -653,7 +1048,11 @@ export function AdminOverviewPage({
                     </div>
                     <div className="exec-urgent-sub">
                       {item.buyer_email_masked && <span className="mono">{item.buyer_email_masked}</span>}
-                      <span>{item.urgent_reason || item.last_error_code || item.status}</span>
+                      <span>
+                        {item.urgent_reason ||
+                          getErrorCodeShortLabel(item.last_error_code) ||
+                          getRawStatusLabel(item.status)}
+                      </span>
                     </div>
                   </div>
                   <div className="exec-urgent-actions">
@@ -696,193 +1095,181 @@ export function AdminOverviewPage({
       </section>
 
       <section className="ops-orders-section" aria-label="订单状态统计">
-        <div className="admin-section-bar">
+        <div className="admin-section-bar ops-section-head">
           <h2 className="admin-section-title">订单处理进度</h2>
         </div>
 
-        <div className="kpi-summary-strip" aria-label="订单汇总胶囊">
-          {summaryItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              title={item.meta}
-              className={`kpi-summary-pill ${
-                item.highlight === "amber"
-                  ? "is-amber"
-                  : item.highlight === "success"
-                  ? "is-success"
-                  : ""
-              }`}
-              onClick={() => onJumpToOrders(item.status)}
-            >
-              <span className="kpi-summary-label">{item.label}</span>
-              <span className="kpi-summary-value tabular">{item.value}</span>
-            </button>
-          ))}
-        </div>
+        <RollingNumberGroup>
+          <div className="kpi-summary-strip" aria-label="订单汇总胶囊">
+            {summaryItems.map((item) => (
+              <GlassTooltip key={item.key} content={item.meta}>
+                <button
+                  type="button"
+                  className={`kpi-summary-pill ${
+                    item.highlight === "amber"
+                      ? "is-amber"
+                      : item.highlight === "success"
+                      ? "is-success"
+                      : ""
+                  }`}
+                  onClick={() => onJumpToOrders(item.status)}
+                >
+                  <span className="kpi-summary-label">{item.label}</span>
+                  <span className="kpi-summary-value tabular">
+                    <RollingNumber value={item.value} format={INT_FORMAT} />
+                  </span>
+                </button>
+              </GlassTooltip>
+            ))}
+          </div>
+        </RollingNumberGroup>
       </section>
 
       <section className="exec-sku-section" aria-label="全品类库存与健康表">
-        <div className="admin-section-bar">
+        <div className="admin-section-bar ops-section-head">
           <h2 className="admin-section-title">
             库存与进价（{skus.length} 款 · {abnormalSkusAll.length} 款需关注）
           </h2>
-          <div className="exec-sku-tools">
-            <input
-              type="search"
-              className="input exec-sku-search"
-              aria-label="搜索库存规格"
-              placeholder="家庭组、规格或 16688 编号"
-              value={skuSearch}
-              onChange={(event) => setSkuSearch(event.target.value)}
-            />
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onJumpToSettings}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.85} aria-hidden="true" />
+            <span>批量改限价 / 换绑</span>
+          </button>
+        </div>
+
+        <div className="exec-sku-toolbar">
+          <div className="exec-sku-tabs" role="tablist" aria-label="按品牌分类筛选规格">
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={onJumpToSettings}
+              role="tab"
+              aria-selected={skuCategory === "all"}
+              className={`exec-sku-tab ${skuCategory === "all" ? "is-active" : ""}`}
+              onClick={() => setSkuCategory("all")}
             >
-              批量改限价 / 换绑
+              全部 ({skus.length})
+            </button>
+            {presentCategories.map((cat) => {
+              const count = skus.filter((s) => getSkuCategory(s.sku_key) === cat.category).length;
+              return (
+                <button
+                  key={cat.category}
+                  type="button"
+                  role="tab"
+                  aria-selected={skuCategory === cat.category}
+                  className={`exec-sku-tab ${skuCategory === cat.category ? "is-active" : ""}`}
+                  onClick={() => setSkuCategory(cat.category)}
+                >
+                  {cat.category === "google_ultra" ? "家庭组" : cat.shortLabel} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="exec-sku-tools">
+            <div className="exec-sku-search-wrap">
+              <Search size={14} className="exec-sku-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                className="input exec-sku-search"
+                aria-label="搜索库存规格"
+                placeholder="家庭组、规格或 16688 编号"
+                value={skuSearch}
+                onChange={(event) => setSkuSearch(event.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              aria-pressed={onlyAbnormalSkus}
+              className={`exec-sku-filter-toggle ${onlyAbnormalSkus ? "is-active" : ""}`}
+              onClick={() => setOnlyAbnormalSkus((prev) => !prev)}
+            >
+              <span>仅看异常</span>
+              <span className="exec-sku-filter-count tabular">{abnormalSkusAll.length}</span>
             </button>
           </div>
         </div>
 
-        <div className="exec-sku-tabs" role="tablist" aria-label="按品牌分类筛选规格">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={skuCategory === "all"}
-            className={`exec-sku-tab ${skuCategory === "all" ? "is-active" : ""}`}
-            onClick={() => setSkuCategory("all")}
-          >
-            全部 ({skus.length})
-          </button>
-          {presentCategories.map((cat) => {
-            const count = skus.filter((s) => getSkuCategory(s.sku_key) === cat.category).length;
-            return (
-              <button
-                key={cat.category}
-                type="button"
-                role="tab"
-                aria-selected={skuCategory === cat.category}
-                className={`exec-sku-tab ${skuCategory === cat.category ? "is-active" : ""}`}
-                onClick={() => setSkuCategory(cat.category)}
-              >
-                {cat.category === "google_ultra" ? "家庭组" : cat.shortLabel} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="exec-sku-table-wrap">
-          <table className="exec-sku-table">
+        <div className="ops-table-wrap exec-sku-table-wrap">
+          <table className="ops-table exec-sku-table">
             <thead>
-              <tr>
-                <th>规格与交付模式</th>
-                <th>健康状态</th>
-                <th>实时进价 / 上限</th>
-                <th>上游库存</th>
-                <th>在库未发（淘 / 16688 / 链动 / 代理）</th>
-                <th>16688 编号</th>
-                <th>操作</th>
-              </tr>
+              {skuTable.getHeaderGroups().map((headerGroup) => (
+                <tr key={headerGroup.id}>
+                  {headerGroup.headers.map((header) => {
+                    const canSort = header.column.getCanSort();
+                    const sorted = header.column.getIsSorted();
+                    const ariaSort = !canSort
+                      ? undefined
+                      : sorted === "asc"
+                      ? "ascending"
+                      : sorted === "desc"
+                      ? "descending"
+                      : "none";
+                    return (
+                      <th key={header.id} aria-sort={ariaSort}>
+                        {header.isPlaceholder ? null : canSort ? (
+                          <button
+                            type="button"
+                            className={`table-sort-btn ${sorted ? "is-sorted" : ""}`}
+                            onClick={header.column.getToggleSortingHandler()}
+                          >
+                            <span>
+                              <skuTable.FlexRender header={header} />
+                            </span>
+                            {sorted === "asc" ? (
+                              <ArrowUp size={13} className="table-sort-icon" aria-hidden="true" />
+                            ) : sorted === "desc" ? (
+                              <ArrowDown size={13} className="table-sort-icon" aria-hidden="true" />
+                            ) : (
+                              <ArrowUpDown
+                                size={13}
+                                className="table-sort-icon"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        ) : (
+                          <skuTable.FlexRender header={header} />
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              ))}
             </thead>
             <tbody>
-              {[...filteredAbnormalSkus, ...visibleHealthySkus].map((sku) => {
-                const isExclusive = isExclusiveUltraSku(sku.sku_key);
-                const ratio =
-                  sku.current_price_usd !== null && sku.max_cost_usd > 0
-                    ? Math.min(100, Math.round((sku.current_price_usd / sku.max_cost_usd) * 100))
-                    : 0;
-                const isNearPriceCap = Boolean(
-                  !sku.price_exceeded &&
-                    sku.current_price_usd !== null &&
-                    sku.max_cost_usd > 0 &&
-                    sku.current_price_usd >= sku.max_cost_usd * 0.85
-                );
+              {skuTable.getRowModel().rows.map((row) => {
+                const sku = row.original;
                 const isLowStock = Boolean(
                   sku.is_available &&
                     sku.available !== null &&
                     sku.available > 0 &&
                     sku.available <= 10
                 );
-                const deliveryModeTitle = getAdminSkuMeta(
-                  sku.sku_key,
-                  sku.product_type,
-                  sku.fulfillment_flow
-                ).adminDeliveryModeTitle;
                 return (
                   <tr
-                    key={sku.sku_key}
+                    key={row.id}
                     className={isSkuAbnormal(sku) ? "is-abnormal" : ""}
                   >
-                    <td>
-                      <div className="exec-sku-cell-name">
-                        <span
-                          className={`sku-tag ${
-                            isExclusive ? "sku-tag-exclusive" : "sku-tag-shared"
-                          }`}
-                        >
-                          {getSkuShortLabel(sku.sku_key)}
-                        </span>
-                        <span className="exec-sku-mode">{deliveryModeTitle}</span>
-                      </div>
-                    </td>
-                    <td>
-                      <div className="ops-status-badges">
-                        {sku.price_exceeded && <span className="badge badge-danger">超价停单</span>}
-                        {(!sku.is_available || sku.available === 0) && (
-                          <span className="badge badge-warning">{sku.available === 0 ? "上游无货" : "上游不可用"}</span>
-                        )}
-                        {sku.is_available && sku.available == null && <span className="badge badge-neutral">余量待核实</span>}
-                        {!isSkuAbnormal(sku) && <span className="badge badge-success">正常</span>}
-                        {isNearPriceCap ? <span className="badge badge-warning">近熔断</span> : null}
-                        {isLowStock ? <span className="badge badge-warning">低库存</span> : null}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="mono tabular">
-                        {formatUsd(sku.current_price_usd)} /{" "}
-                        {sku.max_cost_usd > 0 ? formatUsd(sku.max_cost_usd) : "不限"}
-                      </div>
-                      <div className="price-bar-track exec-mini-bar" aria-hidden="true">
-                        <div
-                          className={`price-bar-fill ${
-                            sku.price_exceeded ? "is-danger" : isNearPriceCap ? "is-warning" : ""
-                          }`}
-                          style={{ width: `${ratio}%` }}
-                        />
-                      </div>
-                    </td>
-                    <td className={`mono tabular ${isLowStock ? "is-warning" : ""}`}>
-                      {sku.available ?? "待核实"}
-                    </td>
-                    <td className="mono tabular">
-                      {[sku.in_stock_codes_taobao, sku.in_stock_codes_16688,
-                        sku.in_stock_codes_ldxp, sku.in_stock_codes_agent]
-                        .map((count) => count ?? "待核实").join(" / ")}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="ops-inline-link mono tabular"
-                        onClick={onJumpToSettings}
-                      >
-                        {sku.goods_no || "去设置"}
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onJumpToOrders({ sku_key: sku.sku_key })}
-                      >
-                        看订单
-                      </button>
-                    </td>
+                    {row.getAllCells().map((cell) => {
+                      const tdClass =
+                        cell.column.id === "available"
+                          ? `mono tabular ${isLowStock ? "is-warning" : ""}`
+                          : cell.column.id === "in_stock"
+                          ? "mono tabular"
+                          : undefined;
+                      return (
+                        <td key={cell.id} className={tdClass}>
+                          <skuTable.FlexRender cell={cell} />
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })}
-              {filteredAbnormalSkus.length === 0 && visibleHealthySkus.length === 0 ? (
+              {visibleSkus.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="exec-sku-empty">
                     没有匹配当前筛选条件的商品规格。

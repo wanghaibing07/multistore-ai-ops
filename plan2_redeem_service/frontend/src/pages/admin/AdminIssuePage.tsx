@@ -10,6 +10,7 @@ import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { CopyButton } from "../../components/CopyButton";
 import { ToneBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
+import "../../styles/admin-ops-pages.css";
 import type {
   AdminBatchCodeResponse,
   AdminBatchSummary,
@@ -198,7 +199,7 @@ function ExclusiveTierSelector({
       )}
       {skuStatus?.exclusive_fulfillment_provider === "dot_email" && (
         <div className="exclusive-tier-dot-note" role="note">
-          当前全局履约通道为 Dot 邮箱，发码锁定档位将在切回 Canboso 或人工改走 Canboso 时生效。
+          当前全局发货通道为 Dot 邮箱，发码锁定档位将在切回 Canboso 或人工改走 Canboso 时生效。
         </div>
       )}
     </div>
@@ -287,12 +288,12 @@ function SkuIntelStrip({
   if (upstreamAvailable === 0) {
     if (effectiveTierMeta) {
       warnings.push(
-        `当前${exclusiveTier ? "锁定" : "首选"}档位（${effectiveTierMeta.label}）上游实时库存为 0，买家提货时可能暂时无法自动履约${
+        `当前${exclusiveTier ? "锁定" : "首选"}档位（${effectiveTierMeta.label}）上游实时库存为 0，买家提货时可能暂时发不出去${
           !exclusiveTier && strategyHasFallback ? "（将按全局策略尝试回退）" : ""
         }。`
       );
     } else {
-      warnings.push("上游实时库存为 0，买家提货时可能暂时无法自动履约。");
+      warnings.push("上游实时库存为 0，买家提货时可能暂时发不出去。");
     }
   } else if (effectiveTierMeta && !effectiveTierStatus?.is_available) {
     warnings.push(
@@ -782,17 +783,25 @@ export function AdminIssuePage({
 
   return (
     <div className="stack-lg admin-issue-page">
-      <header className="admin-header">
+      <header className="admin-header admin-header--minimal ops-page-header">
         <div>
-          <h1 className="admin-page-title">发兑换码</h1>
-          <p className="admin-page-sub">
+          <h1 className="admin-title admin-page-title">发码工作台</h1>
+          <p className="admin-sub admin-page-sub">
             单笔发给买家，批量用于备货。买家提货时才向上游下单。
           </p>
         </div>
+        <div className="ops-header-actions">
+          <span className="badge badge-neutral ops-tabular">
+            可用规格 {matchingOptions.length} / {allSkuOptions.length}
+          </span>
+          <Link to="/admin/orders" className="btn btn-secondary btn-sm">
+            查看订单台账
+          </Link>
+        </div>
       </header>
 
-      <section className="card issue-filter-bar" aria-label="SKU 快速筛选">
-        <div className="issue-filter-search">
+      <section className="ops-card ops-card--compact ops-issue-filter-bar issue-filter-bar" aria-label="SKU 快速筛选">
+        <div className="issue-filter-search ops-issue-filter-input">
           <label htmlFor={skuSearchId} className="sr-only">
             按关键词筛选规格
           </label>
@@ -824,25 +833,28 @@ export function AdminIssuePage({
           <span>显示停售或维护规格</span>
         </label>
 
-        <span className="issue-filter-count">
+        <span className="issue-filter-count ops-issue-filter-meta">
           匹配 {matchingOptions.length} / {allSkuOptions.length} 款
         </span>
       </section>
 
-      <div className="admin-two-col">
+      <div className="admin-two-col ops-issue-grid">
         <section
-          className={`card stack ${focusedMode === "single" ? "issue-card-focused" : ""}`}
+          className={`ops-card ops-card--primary ops-issue-card ${focusedMode === "single" ? "issue-card-focused" : ""}`}
           aria-label="单笔发码"
         >
-          <div className="row">
-            <CastoriceIcon name="admin-craft" size={28} />
+          <div className="ops-section-head">
             <div>
-              <h2 className="card-title">单笔发码</h2>
-              <p className="card-subtitle">生成 1 个兑换码和发货话术</p>
+              <h2 className="ops-section-title">
+                <CastoriceIcon name="admin-craft" size={20} />
+                <span>单笔即时发码</span>
+              </h2>
+              <p className="ops-section-sub">生成 1 个兑换码和发货话术，适合成交后立即发给买家</p>
             </div>
+            <ToneBadge label="常用主路径" tone="info" />
           </div>
 
-          <form className="stack" onSubmit={handleSingleSubmit} noValidate>
+          <form className="ops-issue-form" onSubmit={handleSingleSubmit} noValidate>
             <div className="field-group">
               <label htmlFor={singleSkuId} className="field-label">商品规格</label>
               {renderSkuSelect(singleSkuId, singleSku, handleSingleSkuChange, singleLoading)}
@@ -935,30 +947,35 @@ export function AdminIssuePage({
               </p>
             )}
 
-            <button
-              type="submit"
-              className={`btn btn-primary btn-block ${singleLoading ? "is-loading" : ""}`}
-              disabled={singleLoading}
-              aria-busy={singleLoading}
-            >
-              {singleLoading ? (
-                <>
-                  <CastoriceIcon name="refresh" size={17} spin />
-                  <span>生成中...</span>
-                </>
-              ) : (
-                <>
-                  <CastoriceIcon name="voucher" size={18} />
-                  <span>
-                    {singleChannel === "taobao" ? "生成兑换码和旺旺话术" : "生成兑换码和发货话术"}
-                  </span>
-                </>
-              )}
-            </button>
+            <div className="ops-issue-footer">
+              <span className="ops-issue-footer-note">
+                {getSkuShortLabel(singleSku)} · {getChannelLabel(singleChannel)}
+              </span>
+              <button
+                type="submit"
+                className={`btn btn-primary ${singleLoading ? "is-loading" : ""}`}
+                disabled={singleLoading}
+                aria-busy={singleLoading}
+              >
+                {singleLoading ? (
+                  <>
+                    <CastoriceIcon name="refresh" size={17} spin />
+                    <span>生成中...</span>
+                  </>
+                ) : (
+                  <>
+                    <CastoriceIcon name="voucher" size={17} />
+                    <span>
+                      {singleChannel === "taobao" ? "生成兑换码和旺旺话术" : "生成兑换码和发货话术"}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
           {singleResult && (
-            <div className="inset-panel stack-sm">
+            <div className="ops-issue-result stack-sm">
               <div className="row-between">
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 14 }}>已生成 · {getSkuShortLabel(singleResult.item.sku_key)} · {getChannelLabel(singleResultChannel)}</strong>
@@ -1013,18 +1030,21 @@ export function AdminIssuePage({
         </section>
 
         <section
-          className={`card stack ${focusedMode === "batch" ? "issue-card-focused" : ""}`}
+          className={`ops-card ops-issue-card ${focusedMode === "batch" ? "issue-card-focused" : ""}`}
           aria-label="批量制码"
         >
-          <div className="row">
-            <CastoriceIcon name="admin-settings" size={28} />
+          <div className="ops-section-head">
             <div>
-              <h2 className="card-title">批量制码</h2>
-              <p className="card-subtitle">每批最多 500 个，支持导出 TXT</p>
+              <h2 className="ops-section-title">
+                <CastoriceIcon name="admin-settings" size={20} />
+                <span>批量制码</span>
+              </h2>
+              <p className="ops-section-sub">每批最多 500 个，支持直推 16688 或导出 TXT</p>
             </div>
+            <span className="badge badge-neutral ops-tabular">上限 500 码/批</span>
           </div>
 
-          <form className="stack" onSubmit={handleBatchSubmit} noValidate>
+          <form className="ops-issue-form" onSubmit={handleBatchSubmit} noValidate>
             <div className="field-group">
               <label htmlFor={batchSkuId} className="field-label">商品规格</label>
               {renderSkuSelect(batchSkuId, batchSku, handleBatchSkuChange, batchLoading)}
@@ -1172,28 +1192,33 @@ export function AdminIssuePage({
               </p>
             )}
 
-            <button
-              type="submit"
-              className={`btn btn-warm btn-block ${batchLoading ? "is-loading" : ""}`}
-              disabled={batchLoading}
-              aria-busy={batchLoading}
-            >
-              {batchLoading ? (
-                <>
-                  <CastoriceIcon name="refresh" size={17} spin />
-                  <span>批量生成中...</span>
-                </>
-              ) : (
-                <>
-                  <CastoriceIcon name="admin-settings" size={19} />
-                  <span>批量生成兑换码</span>
-                </>
-              )}
-            </button>
+            <div className="ops-issue-footer">
+              <span className="ops-issue-footer-note">
+                预计生成 {validBatchQty && validBatchQty <= 500 ? `${validBatchQty} 码` : "待核对"}
+              </span>
+              <button
+                type="submit"
+                className={`btn btn-warm ${batchLoading ? "is-loading" : ""}`}
+                disabled={batchLoading}
+                aria-busy={batchLoading}
+              >
+                {batchLoading ? (
+                  <>
+                    <CastoriceIcon name="refresh" size={17} spin />
+                    <span>批量生成中...</span>
+                  </>
+                ) : (
+                  <>
+                    <CastoriceIcon name="admin-settings" size={17} />
+                    <span>批量生成兑换码</span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
           {batchResult && (
-            <div className="inset-panel stack-sm">
+            <div className="ops-issue-result stack-sm">
               <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 14 }}>批次 {batchResult.batch_id}</strong>
@@ -1288,11 +1313,11 @@ export function AdminIssuePage({
         </section>
       </div>
 
-      <section className="card stack" aria-label="最近手动制码批次">
-        <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
+      <section className="ops-card stack" aria-label="最近手动制码批次">
+        <div className="ops-section-head">
           <div>
-            <h2 className="card-title">最近手动制码批次</h2>
-            <p className="card-subtitle">
+            <h2 className="ops-section-title">最近手动制码批次</h2>
+            <p className="ops-section-sub">
               展示最近 12 个批次的消耗与作废进度，点击可一键跳转订单页按批次号筛选明细
             </p>
           </div>
@@ -1320,17 +1345,17 @@ export function AdminIssuePage({
             <div className="skeleton" style={{ height: 38, width: "100%" }} />
           </div>
         ) : recentBatches.length === 0 ? (
-          <p className="card-subtitle">暂无手动批量制码记录。</p>
+          <div className="ops-table-empty">暂无手动批量制码记录。</div>
         ) : (
-          <div className="automation-table-wrap">
-            <table className="data-table">
+          <div className="ops-table-wrap">
+            <table className="ops-table">
               <thead>
                 <tr>
                   <th>批次号 / 标签</th>
                   <th>商品规格</th>
                   <th>渠道</th>
-                  <th>总数</th>
-                  <th>未用 / 已核销 / 已作废</th>
+                  <th className="ops-col-num">总数</th>
+                  <th>未用 / 已领 / 已作废</th>
                   <th>创建时间</th>
                   <th>操作</th>
                 </tr>
@@ -1343,11 +1368,11 @@ export function AdminIssuePage({
                   return (
                     <tr key={batch.batch_id}>
                       <td>
-                        <div style={{ fontWeight: 600, fontFamily: "var(--font-mono)" }}>
+                        <div className="ops-mono" style={{ fontWeight: 600 }}>
                           {batch.batch_id}
                         </div>
                         {batch.batch_label && (
-                          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
                             {batch.batch_label}
                           </div>
                         )}
@@ -1364,7 +1389,7 @@ export function AdminIssuePage({
                           )}
                         </div>
                         {batch.goods_no && (
-                          <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
+                          <div className="ops-mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                             商品号：{batch.goods_no}
                           </div>
                         )}
@@ -1372,19 +1397,19 @@ export function AdminIssuePage({
                       <td>
                         <ToneBadge label={getChannelLabel(batch.channel)} tone="info" />
                       </td>
-                      <td>
+                      <td className="ops-col-num">
                         <strong>{total}</strong>
                       </td>
-                      <td>
-                        <span style={{ color: "#0f766e", fontWeight: 600 }}>
+                      <td className="ops-tabular">
+                        <span style={{ color: "var(--tone-success)", fontWeight: 600 }}>
                           {batch.unused_count}
                         </span>
                         {" / "}
-                        <span style={{ color: "#7c3aed", fontWeight: 600 }}>{redeemed}</span>
+                        <span style={{ color: "var(--brand-iris)", fontWeight: 600 }}>{redeemed}</span>
                         {" / "}
-                        <span style={{ color: "#be123c" }}>{batch.revoked_count}</span>
+                        <span style={{ color: "var(--tone-danger)" }}>{batch.revoked_count}</span>
                       </td>
-                      <td style={{ whiteSpace: "nowrap", fontSize: 12.5, color: "var(--ink-3)" }}>
+                      <td className="ops-tabular" style={{ whiteSpace: "nowrap", fontSize: 12.5, color: "var(--text-muted)" }}>
                         {formatDateTime(batch.created_at)}
                       </td>
                       <td>

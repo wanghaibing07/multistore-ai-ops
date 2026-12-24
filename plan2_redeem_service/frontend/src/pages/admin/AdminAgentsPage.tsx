@@ -1,4 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -21,8 +29,11 @@ import {
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
+import { GlassTooltip } from "../../components/GlassTooltip";
 import { ToneBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
+import { useNativeDialog } from "../../components/useNativeDialog";
+import "../../styles/admin-ops-pages.css";
 import type {
   AdminAgentApiLogItem,
   AdminAgentCredentials,
@@ -245,6 +256,74 @@ function buildWechatHandoffText(
     `充值提示：请按工作台收款指引转账，转账备注「代理充值 ${credentials.username}」并联系管理员核账入池。`
   );
   return lines.join("\n");
+}
+
+interface OpsModalDialogProps {
+  open: boolean;
+  ariaLabel: string;
+  title: string;
+  subtitle?: string;
+  wide?: boolean;
+  busy?: boolean;
+  footerSplit?: boolean;
+  footer?: ReactNode;
+  onRequestClose: () => void;
+  children: ReactNode;
+}
+
+function OpsModalDialog({
+  open,
+  ariaLabel,
+  title,
+  subtitle,
+  wide = false,
+  busy = false,
+  footerSplit = false,
+  footer,
+  onRequestClose,
+  children,
+}: OpsModalDialogProps) {
+  const { dialogRef, handlePointerDown, handleClick, requestClose } = useNativeDialog({
+    open,
+    busy,
+    onClose: onRequestClose,
+  });
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={`native-dialog ops-modal-dialog ${wide ? "is-wide" : ""}`}
+      aria-label={ariaLabel}
+      onPointerDown={handlePointerDown}
+      onClick={handleClick}
+    >
+      {open && (
+        <>
+          <div className="ops-modal-header">
+            <div>
+              <h3 className="ops-modal-title">{title}</h3>
+              {subtitle && <p className="ops-modal-sub">{subtitle}</p>}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label="关闭弹窗"
+              disabled={busy}
+              onClick={requestClose}
+            >
+              <CastoriceIcon name="close" size={18} />
+            </button>
+          </div>
+          <div className="ops-modal-body stack">{children}</div>
+          {footer && (
+            <div className={`ops-modal-footer ${footerSplit ? "ops-modal-footer--split" : ""}`}>
+              {footer}
+            </div>
+          )}
+        </>
+      )}
+    </dialog>
+  );
 }
 
 export function AdminAgentsPage({
@@ -648,60 +727,6 @@ export function AdminAgentsPage({
     }
     setHandoffCloseConfirmOpen(true);
   };
-
-  useEffect(() => {
-    const hasConfirmOpen =
-      (walletConfirmOpen && Boolean(walletAgent)) ||
-      Boolean(toggleStatusAgent) ||
-      Boolean(resetMode) ||
-      Boolean(refundTargetOrder) ||
-      Boolean(pricingRiskConfirm) ||
-      (handoffCloseConfirmOpen && Boolean(handoffModal));
-    const hasModalOpen =
-      Boolean(overrideAgent) ||
-      Boolean(editAgent) ||
-      Boolean(walletAgent) ||
-      Boolean(handoffModal) ||
-      createOpen;
-    if (!hasModalOpen || hasConfirmOpen) return;
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (document.body.dataset.commandPaletteOpen === "1") return;
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      if (overrideAgent) {
-        setOverrideAgent(null);
-      } else if (editAgent) {
-        setEditAgent(null);
-      } else if (walletAgent) {
-        setWalletAgent(null);
-      } else if (handoffModal) {
-        if (handoffCopied) {
-          setHandoffModal(null);
-          setHandoffCloseConfirmOpen(false);
-        } else {
-          setHandoffCloseConfirmOpen(true);
-        }
-      } else if (createOpen) {
-        setCreateOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    createOpen,
-    editAgent,
-    handoffCloseConfirmOpen,
-    handoffCopied,
-    handoffModal,
-    overrideAgent,
-    pricingRiskConfirm,
-    refundTargetOrder,
-    resetMode,
-    toggleStatusAgent,
-    walletAgent,
-    walletConfirmOpen,
-  ]);
 
   // Handlers: Wallet Adjust
   const openWalletModal = (agent: AgentAccount) => {
@@ -1358,10 +1383,10 @@ export function AdminAgentsPage({
 
   return (
     <div className="stack-lg">
-      <header className="admin-header">
+      <header className="admin-header admin-header--minimal ops-page-header">
         <div>
-          <h1 className="admin-page-title">代理分销总控台</h1>
-          <p className="admin-page-sub">
+          <h1 className="admin-title">代理分销管理</h1>
+          <p className="admin-sub">
             管理自有代理账户、支付宝手工入账防重、
             {pricingLoaded && pricingRows.length > 0 ? `${pricingRows.length} 款` : "全量"}
             防倒挂拿货价、大代专属密价及 API 自动发货监控。
@@ -1406,48 +1431,49 @@ export function AdminAgentsPage({
       </header>
 
       {/* KPI Strip */}
-      <section className="agent-kpi-grid" aria-label="代理分销核心指标">
-        <div className="card agent-kpi-card">
-          <span className="agent-kpi-label">代理总数（活跃 / 冻结）</span>
-          <strong className="agent-kpi-value">{summary?.total_agents ?? 0}</strong>
-          <span className="agent-kpi-sub">
+      <section className="agent-kpi-grid ops-agent-kpi-grid" aria-label="代理分销核心指标">
+        <div className="ops-agent-kpi-card">
+          <span className="ops-agent-kpi-label">代理总数（活跃 / 冻结）</span>
+          <strong className="ops-agent-kpi-value">{summary?.total_agents ?? 0}</strong>
+          <span className="ops-agent-kpi-sub">
             活跃 {summary?.active_agents ?? 0} · 冻结 {summary?.frozen_agents ?? 0}
           </span>
         </div>
 
-        <div className="card agent-kpi-card">
-          <span className="agent-kpi-label">代理预存总余额</span>
-          <strong className="agent-kpi-value is-highlight">
+        <div className="ops-agent-kpi-card">
+          <span className="ops-agent-kpi-label">代理预存总余额</span>
+          <strong className="ops-agent-kpi-value" style={{ color: "var(--brand-iris)" }}>
             {formatFen(summary?.total_balance_fen ?? 0)}
           </strong>
-          <span className="agent-kpi-sub">支付宝 / 微信手工核账入池</span>
+          <span className="ops-agent-kpi-sub">支付宝 / 微信手工核账入池</span>
         </div>
 
-        <div className="card agent-kpi-card">
-          <span className="agent-kpi-label">今日代理提货</span>
-          <strong className="agent-kpi-value">{summary?.today_orders_count ?? 0} 单</strong>
-          <span className="agent-kpi-sub">
+        <div className="ops-agent-kpi-card">
+          <span className="ops-agent-kpi-label">今日代理提货</span>
+          <strong className="ops-agent-kpi-value">{summary?.today_orders_count ?? 0} 单</strong>
+          <span className="ops-agent-kpi-sub">
             今日流水 {formatFen(summary?.today_revenue_fen ?? 0)}
           </span>
         </div>
 
-        <div className="card agent-kpi-card">
-          <span className="agent-kpi-label">今日预估毛利</span>
+        <div className="ops-agent-kpi-card">
+          <span className="ops-agent-kpi-label">今日预估毛利</span>
           <strong
-            className={`agent-kpi-value ${
-              (summary?.today_profit_fen ?? 0) < 0 ? "is-danger" : "is-success"
-            }`}
+            className="ops-agent-kpi-value"
+            style={{
+              color: (summary?.today_profit_fen ?? 0) < 0 ? "var(--down)" : "var(--up)",
+            }}
           >
             {formatFen(summary?.today_profit_fen ?? 0)}
           </strong>
-          <span className="agent-kpi-sub">
+          <span className="ops-agent-kpi-sub">
             按汇率 {(summary?.fx_rate ?? activeFxRate).toFixed(2)} 实时折算
           </span>
         </div>
 
-        <div className="card agent-kpi-card">
-          <span className="agent-kpi-label">对代理开放规格</span>
-          <strong className="agent-kpi-value">{summary?.enabled_skus_count ?? 0} 款</strong>
+        <div className={`ops-agent-kpi-card ${displayInvertedCount > 0 ? "is-warn" : ""}`}>
+          <span className="ops-agent-kpi-label">对代理开放规格</span>
+          <strong className="ops-agent-kpi-value">{summary?.enabled_skus_count ?? 0} 款</strong>
           {displayInvertedCount > 0 ? (
             <button
               type="button"
@@ -1461,14 +1487,14 @@ export function AdminAgentsPage({
               {displayInvertedCount} 款倒挂风险，立即排查 →
             </button>
           ) : (
-            <span className="agent-kpi-sub">可在定价表按品类微调</span>
+            <span className="ops-agent-kpi-sub">可在定价表按品类微调</span>
           )}
         </div>
       </section>
 
       {/* Cold-Start 3-Step Checklist */}
       {showColdStartBanner && (
-        <section className="card agent-coldstart-card stack-sm" aria-label="开张 3 步冷启动清单">
+        <section className="card ops-card agent-coldstart-card stack-sm" aria-label="开张 3 步冷启动清单">
           <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
             <div>
               <strong style={{ fontSize: 14 }}>开张 3 步冷启动清单</strong>
@@ -1552,24 +1578,25 @@ export function AdminAgentsPage({
       )}
 
       {/* Sub Tabs */}
-      <nav className="agent-subtabs" role="tablist" aria-label="代理分销功能切换">
+      <nav className="ops-subtabs" role="tablist" aria-label="代理分销功能切换">
         <button
           type="button"
           role="tab"
           aria-selected={activeSubTab === "accounts"}
-          className={`filter-pill ${activeSubTab === "accounts" ? "is-active" : ""}`}
+          className={`ops-subtab ${activeSubTab === "accounts" ? "is-active" : ""}`}
           onClick={() => switchSubTab("accounts")}
         >
-          代理档案与支付宝充值
+          <span>代理档案与支付宝充值</span>
+          <span className="ops-subtab-count">{summary?.total_agents ?? agents.length}</span>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeSubTab === "pricing"}
-          className={`filter-pill ${activeSubTab === "pricing" ? "is-active" : ""}`}
+          className={`ops-subtab ${activeSubTab === "pricing" ? "is-active" : ""}`}
           onClick={() => switchSubTab("pricing")}
         >
-          全局代理定价与防倒挂
+          <span>全局代理定价与防倒挂</span>
           {displayInvertedCount > 0 && (
             <span className="agent-tab-alert-dot">{displayInvertedCount}</span>
           )}
@@ -1578,25 +1605,25 @@ export function AdminAgentsPage({
           type="button"
           role="tab"
           aria-selected={activeSubTab === "ledger"}
-          className={`filter-pill ${activeSubTab === "ledger" ? "is-active" : ""}`}
+          className={`ops-subtab ${activeSubTab === "ledger" ? "is-active" : ""}`}
           onClick={() => switchSubTab("ledger")}
         >
-          资金流水 & 提货订单
+          <span>资金流水 & 提货订单</span>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeSubTab === "logs"}
-          className={`filter-pill ${activeSubTab === "logs" ? "is-active" : ""}`}
+          className={`ops-subtab ${activeSubTab === "logs" ? "is-active" : ""}`}
           onClick={() => switchSubTab("logs")}
         >
-          代理 API 调用监控
+          <span>代理 API 调用监控</span>
         </button>
       </nav>
 
       {/* ==================== TAB 1: ACCOUNTS ==================== */}
       {activeSubTab === "accounts" && (
-        <section className="card stack">
+        <section className="card ops-card stack">
           <div className="agent-toolbar">
             <div className="row" style={{ gap: 8, flexWrap: "wrap", flex: 1 }}>
               <input
@@ -1619,13 +1646,6 @@ export function AdminAgentsPage({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setCreateOpen(true)}
-            >
-              + 新建代理账号
-            </button>
           </div>
 
           {agentsError && (
@@ -1648,8 +1668,8 @@ export function AdminAgentsPage({
               </p>
             </div>
           ) : (
-            <div className="automation-table-wrap">
-              <table className="data-table">
+            <div className="ops-table-wrap">
+              <table className="ops-table">
                 <thead>
                   <tr>
                     <th>代理名称 / 账号</th>
@@ -1737,7 +1757,7 @@ export function AdminAgentsPage({
                           <div className="agent-action-group">
                             <button
                               type="button"
-                              className="btn btn-primary btn-sm"
+                              className="btn btn-secondary btn-sm"
                               onClick={() => openWalletModal(agent)}
                             >
                               充值 / 调账
@@ -1783,7 +1803,7 @@ export function AdminAgentsPage({
       {/* ==================== TAB 2: GLOBAL PRICING ==================== */}
       {activeSubTab === "pricing" && (
         <div className="stack-lg">
-          <section className="card stack">
+          <section className="card ops-card stack">
             <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
               <div>
                 <h2 className="card-title">全局汇率与代理端充值指引</h2>
@@ -1865,7 +1885,7 @@ export function AdminAgentsPage({
             )}
           </section>
 
-          <section className="card stack">
+          <section className="card ops-card stack">
             <div className="agent-toolbar">
               <div className="row" style={{ gap: 8, flexWrap: "wrap", flex: 1 }}>
                 <select
@@ -1924,8 +1944,8 @@ export function AdminAgentsPage({
                 <div className="skeleton" style={{ height: 40, width: "100%" }} />
               </div>
             ) : (
-              <div className="automation-table-wrap">
-                <table className="data-table agent-pricing-table">
+              <div className="ops-table-wrap">
+                <table className="ops-table agent-pricing-table">
                   <thead>
                     <tr>
                       <th>商品规格</th>
@@ -2074,31 +2094,75 @@ export function AdminAgentsPage({
               </div>
             )}
           </section>
+
+          {hasUnsavedPricingChanges && (
+            <div className="ops-sticky-bar" role="status" aria-live="polite">
+              <div className="ops-sticky-bar-copy">
+                <span className="ops-sticky-bar-pill">
+                  未保存{" "}
+                  {dirtyPricingCount + (globalsPricingDirty ? 1 : 0)} 项
+                </span>
+                <span>
+                  {[
+                    globalsPricingDirty ? "汇率 / 充值指引已修改" : null,
+                    dirtyPricingCount > 0 ? `${dirtyPricingCount} 款商品定价已修改` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </div>
+              <div className="ops-sticky-bar-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={pricingSaving || pricingLoading}
+                  onClick={() => {
+                    setFxRateInput(baselineFxRate);
+                    setRechargeGuideInput(baselineRechargeGuide);
+                    void fetchPricing();
+                    pushToast("已放弃未保存的定价修改", "info");
+                  }}
+                >
+                  放弃修改
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-primary btn-sm ${pricingSaving ? "is-loading" : ""}`}
+                  disabled={pricingSaving || pricingLoading}
+                  onClick={() => void handleSaveGlobalPricing()}
+                >
+                  {pricingSaving ? "保存中..." : "保存全部修改"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ==================== TAB 3: LEDGER & ORDERS ==================== */}
       {activeSubTab === "ledger" && (
-        <section className="card stack">
+        <section className="card ops-card stack">
           <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div className="row" role="tablist" aria-label="订单与资金流水切换" style={{ gap: 8 }}>
+            <div className="ops-subtabs" role="tablist" aria-label="订单与资金流水切换">
               <button
                 type="button"
                 role="tab"
                 aria-selected={ledgerSubView === "orders"}
-                className={`filter-pill ${ledgerSubView === "orders" ? "is-active" : ""}`}
+                className={`ops-subtab ${ledgerSubView === "orders" ? "is-active" : ""}`}
                 onClick={() => setLedgerSubView("orders")}
               >
-                代理提货订单（{agentOrdersTotal}）
+                <span>代理提货订单</span>
+                <span className="ops-subtab-count">{agentOrdersTotal}</span>
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={ledgerSubView === "wallet"}
-                className={`filter-pill ${ledgerSubView === "wallet" ? "is-active" : ""}`}
+                className={`ops-subtab ${ledgerSubView === "wallet" ? "is-active" : ""}`}
                 onClick={() => setLedgerSubView("wallet")}
               >
-                钱包资金流水（{walletLedgerTotal}）
+                <span>钱包资金流水</span>
+                <span className="ops-subtab-count">{walletLedgerTotal}</span>
               </button>
             </div>
 
@@ -2185,8 +2249,8 @@ export function AdminAgentsPage({
             ) : agentOrders.length === 0 ? (
               <p className="card-subtitle">暂无符合条件的代理提货订单。</p>
             ) : (
-              <div className="automation-table-wrap">
-                <table className="data-table">
+              <div className="ops-table-wrap">
+                <table className="ops-table">
                   <thead>
                     <tr>
                       <th>代理单号 / 外部单号</th>
@@ -2293,16 +2357,16 @@ export function AdminAgentsPage({
                                   {codeItems.map((entry) => {
                                     const statusMeta = getCodeStatusMeta(entry.status);
                                     return (
-                                      <button
-                                        key={entry.code}
-                                        type="button"
-                                        className="agent-code-chip"
-                                        onClick={() => onOpenCode(entry.code)}
-                                        title="点击打开订单抽屉查看详情"
-                                      >
-                                        <span className="agent-code-chip-mono">{entry.code}</span>
-                                        <ToneBadge label={statusMeta.label} tone={statusMeta.tone} />
-                                      </button>
+                                      <GlassTooltip key={entry.code} content="点击打开订单抽屉查看详情">
+                                        <button
+                                          type="button"
+                                          className="agent-code-chip"
+                                          onClick={() => onOpenCode(entry.code)}
+                                        >
+                                          <span className="agent-code-chip-mono">{entry.code}</span>
+                                          <ToneBadge label={statusMeta.label} tone={statusMeta.tone} />
+                                        </button>
+                                      </GlassTooltip>
                                     );
                                   })}
                                 </div>
@@ -2321,8 +2385,8 @@ export function AdminAgentsPage({
           ) : walletLedger.length === 0 ? (
             <p className="card-subtitle">暂无符合条件的钱包资金流水。</p>
           ) : (
-            <div className="automation-table-wrap">
-              <table className="data-table">
+            <div className="ops-table-wrap">
+              <table className="ops-table">
                 <thead>
                   <tr>
                     <th>时间</th>
@@ -2397,7 +2461,7 @@ export function AdminAgentsPage({
 
       {/* ==================== TAB 4: API LOGS ==================== */}
       {activeSubTab === "logs" && (
-        <section className="card stack">
+        <section className="card ops-card stack">
           <div className="agent-toolbar">
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <select
@@ -2458,8 +2522,8 @@ export function AdminAgentsPage({
           ) : apiLogs.length === 0 ? (
             <p className="card-subtitle">暂无代理 API 调用记录。</p>
           ) : (
-            <div className="automation-table-wrap">
-              <table className="data-table">
+            <div className="ops-table-wrap">
+              <table className="ops-table">
                 <thead>
                   <tr>
                     <th>时间</th>
@@ -2515,14 +2579,15 @@ export function AdminAgentsPage({
                         </td>
                         <td style={{ fontSize: 12, color: log.ok ? "var(--ink-3)" : "var(--down)" }}>
                           <div className="agent-log-error-cell">
-                            <span
-                              className={`agent-log-error-text ${
-                                isLongError && !isErrorExpanded ? "is-clamped" : ""
-                              }`}
-                              title={!log.ok ? errorText : undefined}
-                            >
-                              {errorText}
-                            </span>
+                            <GlassTooltip content={!log.ok ? errorText : null}>
+                              <span
+                                className={`agent-log-error-text ${
+                                  isLongError && !isErrorExpanded ? "is-clamped" : ""
+                                }`}
+                              >
+                                {errorText}
+                              </span>
+                            </GlassTooltip>
                             {isLongError && (
                               <button
                                 type="button"
@@ -2549,21 +2614,34 @@ export function AdminAgentsPage({
       )}
 
       {/* ==================== MODAL: CREATE AGENT ==================== */}
-      {createOpen && (
-        <div className="agent-modal-backdrop" role="dialog" aria-modal="true" aria-label="新建代理">
-          <div className="card agent-modal-card stack">
-            <div className="row-between">
-              <h3 className="card-title">新建自有代理账号</h3>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setCreateOpen(false)}
-              >
-                <CastoriceIcon name="close" size={18} />
-              </button>
-            </div>
-
-            <form className="stack" onSubmit={handleCreateAgent}>
+      <OpsModalDialog
+        open={createOpen}
+        ariaLabel="新建代理"
+        title="新建自有代理账号"
+        busy={createBusy}
+        onRequestClose={() => setCreateOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={createBusy}
+              onClick={() => setCreateOpen(false)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              form="agent-create-form"
+              className="btn btn-primary"
+              disabled={createBusy}
+            >
+              {createBusy ? "创建中..." : "创建并生成入驻交接卡"}
+            </button>
+          </>
+        }
+      >
+        <form id="agent-create-form" className="stack" onSubmit={handleCreateAgent}>
               <div className="agent-modal-grid">
                 <div className="field-group">
                   <label className="field-label">
@@ -2720,43 +2798,56 @@ export function AdminAgentsPage({
                 </label>
               </div>
 
-              <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={createBusy}
-                  onClick={() => setCreateOpen(false)}
-                >
-                  取消
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={createBusy}>
-                  {createBusy ? "创建中..." : "创建并生成入驻交接卡"}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </OpsModalDialog>
 
       {/* ==================== MODAL: CREDENTIALS HANDOFF ==================== */}
-      {handoffModal && (
-        <div className="agent-modal-backdrop" role="dialog" aria-modal="true" aria-label="代理凭证交接卡">
-          <div className="card agent-modal-card stack">
-            <div className="row-between">
-              <h3 className="card-title">{handoffModal.title}</h3>
+      <OpsModalDialog
+        open={Boolean(handoffModal)}
+        ariaLabel="代理凭证交接卡"
+        title={handoffModal?.title ?? "代理凭证交接卡"}
+        footerSplit
+        onRequestClose={requestCloseHandoffModal}
+        footer={
+          handoffModal ? (
+            <>
+              <span onClickCapture={() => setHandoffCopied(true)}>
+                <CopyButton
+                  text={buildWechatHandoffText(
+                    handoffModal.agent,
+                    handoffModal.credentials,
+                    portalOrigin
+                  )}
+                  label="一键复制整段微信交接文案"
+                  toastMessage="已复制代理入驻交接文案"
+                  variant="primary"
+                  size="md"
+                />
+              </span>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-secondary"
                 onClick={requestCloseHandoffModal}
               >
-                <CastoriceIcon name="close" size={18} />
+                {handoffCopied ? "我已保存，关闭" : "关闭"}
               </button>
-            </div>
-
+            </>
+          ) : null
+        }
+      >
+        {handoffModal && (
+          <>
             <div className="issue-intel-warning">
               <CastoriceIcon name="admin-alert" size={16} />
               <span>初始密码与 API Secret 仅在此刻展示一次，关闭后无法找回明文，请立即复制发给代理。</span>
             </div>
+
+            {handoffCopied && (
+              <div className="callout callout-success" role="status" aria-live="polite">
+                <CastoriceIcon name="check" size={16} className="callout-icon" />
+                <span>已复制到剪贴板，可直接粘贴发给代理。</span>
+              </div>
+            )}
 
             <div className="credential-box stack-xs">
               <div className="row-between">
@@ -2791,54 +2882,43 @@ export function AdminAgentsPage({
                 </div>
               )}
             </div>
-
-            <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-              <span onClickCapture={() => setHandoffCopied(true)}>
-                <CopyButton
-                  text={buildWechatHandoffText(
-                    handoffModal.agent,
-                    handoffModal.credentials,
-                    portalOrigin
-                  )}
-                  label="一键复制整段微信交接文案"
-                  toastMessage="已复制代理入驻交接文案"
-                  variant="primary"
-                  size="md"
-                />
-              </span>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={requestCloseHandoffModal}
-              >
-                {handoffCopied ? "我已保存，关闭" : "关闭"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </OpsModalDialog>
 
       {/* ==================== MODAL: WALLET ADJUST ==================== */}
-      {walletAgent && (
-        <div className="agent-modal-backdrop" role="dialog" aria-modal="true" aria-label="代理充值调账">
-          <div className="card agent-modal-card stack">
-            <div className="row-between">
-              <div>
-                <h3 className="card-title">支付宝收款充值 / 人工调账</h3>
-                <p className="card-subtitle">
-                  代理：{getAgentName(walletAgent)}（@{walletAgent.username}）
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setWalletAgent(null)}
-              >
-                <CastoriceIcon name="close" size={18} />
-              </button>
-            </div>
-
-            <form className="stack" onSubmit={handleWalletPrepareConfirm}>
+      <OpsModalDialog
+        open={Boolean(walletAgent)}
+        ariaLabel="代理充值调账"
+        title="支付宝收款充值 / 人工调账"
+        subtitle={
+          walletAgent ? `代理：${getAgentName(walletAgent)}（@${walletAgent.username}）` : undefined
+        }
+        busy={walletBusy}
+        onRequestClose={() => setWalletAgent(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setWalletAgent(null)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              form="agent-wallet-form"
+              className={`btn ${
+                walletForm.entry_type === "adjust_minus" ? "btn-danger-solid" : "btn-primary"
+              }`}
+            >
+              下一步：二次核对入账
+            </button>
+          </>
+        }
+      >
+        {walletAgent && (
+          <form id="agent-wallet-form" className="stack" onSubmit={handleWalletPrepareConfirm}>
               <div className="field-group">
                 <label className="field-label">
                   <span>变动类型</span>
@@ -3029,48 +3109,41 @@ export function AdminAgentsPage({
                   <span>{walletError}</span>
                 </p>
               )}
-
-              <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setWalletAgent(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className={`btn ${
-                    walletForm.entry_type === "adjust_minus" ? "btn-danger-solid" : "btn-primary"
-                  }`}
-                >
-                  下一步：二次核对入账
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+        )}
+      </OpsModalDialog>
 
       {/* ==================== MODAL: EDIT & RESET CREDENTIALS ==================== */}
-      {editAgent && (
-        <div className="agent-modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑代理配置">
-          <div className="card agent-modal-card stack">
-            <div className="row-between">
-              <div>
-                <h3 className="card-title">编辑代理与凭证安全</h3>
-                <p className="card-subtitle">账号：@{editAgent.username}</p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setEditAgent(null)}
-              >
-                <CastoriceIcon name="close" size={18} />
-              </button>
-            </div>
-
-            <form className="stack" onSubmit={handleSaveEditAgent}>
+      <OpsModalDialog
+        open={Boolean(editAgent)}
+        ariaLabel="编辑代理配置"
+        title="编辑代理与凭证安全"
+        subtitle={editAgent ? `账号：@${editAgent.username}` : undefined}
+        busy={editBusy}
+        onRequestClose={() => setEditAgent(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={editBusy}
+              onClick={() => setEditAgent(null)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              form="agent-edit-form"
+              className="btn btn-primary"
+              disabled={editBusy}
+            >
+              {editBusy ? "保存中..." : "保存配置"}
+            </button>
+          </>
+        }
+      >
+        {editAgent && (
+          <form id="agent-edit-form" className="stack" onSubmit={handleSaveEditAgent}>
               <div className="agent-modal-grid">
                 <div className="field-group">
                   <label className="field-label">
@@ -3283,47 +3356,42 @@ export function AdminAgentsPage({
                   </button>
                 </div>
               </div>
-
-              <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={editBusy}
-                  onClick={() => setEditAgent(null)}
-                >
-                  取消
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={editBusy}>
-                  {editBusy ? "保存中..." : "保存配置"}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+        )}
+      </OpsModalDialog>
 
       {/* ==================== MODAL: PER-AGENT OVERRIDE PRICES ==================== */}
-      {overrideAgent && (
-        <div className="agent-modal-backdrop" role="dialog" aria-modal="true" aria-label="专属密价设置">
-          <div className="card agent-modal-card is-wide stack">
-            <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-              <div>
-                <h3 className="card-title">
-                  专属密价配置 · {getAgentName(overrideAgent)}
-                </h3>
-                <p className="card-subtitle">
-                  可针对单个 SKU 给大代设专属密价或单独开关；留空密价则按「全局默认价 × 代理折扣」自动折算。
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setOverrideAgent(null)}
-              >
-                <CastoriceIcon name="close" size={18} />
-              </button>
-            </div>
-
+      <OpsModalDialog
+        open={Boolean(overrideAgent)}
+        ariaLabel="专属密价设置"
+        title={overrideAgent ? `专属密价配置 · ${getAgentName(overrideAgent)}` : "专属密价配置"}
+        subtitle="可针对单个 SKU 给大代设专属密价或单独开关；留空密价则按「全局默认价 × 代理折扣」自动折算。"
+        wide
+        busy={overrideSaving}
+        onRequestClose={() => setOverrideAgent(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={overrideSaving}
+              onClick={() => setOverrideAgent(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={overrideSaving || overrideLoading}
+              onClick={() => void handleSaveOverrides()}
+            >
+              {overrideSaving ? "保存中..." : "保存专属密价"}
+            </button>
+          </>
+        }
+      >
+        {overrideAgent && (
+          <>
             <div className="agent-toolbar">
               <input
                 type="search"
@@ -3361,8 +3429,8 @@ export function AdminAgentsPage({
             {overrideLoading ? (
               <div className="skeleton" style={{ height: 180, width: "100%" }} />
             ) : (
-              <div className="automation-table-wrap" style={{ maxHeight: "52vh" }}>
-                <table className="data-table">
+              <div className="ops-table-wrap" style={{ maxHeight: "52vh" }}>
+                <table className="ops-table">
                   <thead>
                     <tr>
                       <th>商品规格</th>
@@ -3492,28 +3560,9 @@ export function AdminAgentsPage({
                 </table>
               </div>
             )}
-
-            <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={overrideSaving}
-                onClick={() => setOverrideAgent(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={overrideSaving || overrideLoading}
-                onClick={() => void handleSaveOverrides()}
-              >
-                {overrideSaving ? "保存中..." : "保存专属密价"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </OpsModalDialog>
 
       {/* ==================== CONFIRM DIALOGS ==================== */}
       <ConfirmDialog
@@ -3636,8 +3685,8 @@ export function AdminAgentsPage({
           <div className="stack-sm">
             <p style={{ fontSize: 13.5 }}>
               将把订单 <code>{refundTargetOrder.order_no || refundTargetOrder.agent_order_id}</code>{" "}
-              中尚未核销的 <strong>{getOrderUnusedCount(refundTargetOrder)}</strong>{" "}
-              个兑换码全部作废，并按单价 {formatFen(refundTargetOrder.unit_price_fen)} 原路退回代理余额（已核销或履约中的码会自动跳过）。
+              中还没用过的 <strong>{getOrderUnusedCount(refundTargetOrder)}</strong>{" "}
+              个兑换码全部作废，并按单价 {formatFen(refundTargetOrder.unit_price_fen)} 原路退回代理余额（已经领走或正在发货的码会自动跳过）。
             </p>
             <div className="field-group">
               <label className="field-label">

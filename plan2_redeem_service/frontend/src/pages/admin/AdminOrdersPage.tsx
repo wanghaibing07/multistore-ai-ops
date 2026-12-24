@@ -8,6 +8,48 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import {
+  FloatingFocusManager,
+  FloatingPortal,
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  useClick,
+  useDismiss,
+  useFloating,
+  useInteractions,
+  useRole,
+  useTransitionStyles,
+} from "@floating-ui/react";
+import {
+  columnVisibilityFeature,
+  createColumnHelper,
+  createSortedRowModel,
+  rowSortingFeature,
+  sortFn_alphanumeric,
+  sortFn_basic,
+  tableFeatures,
+  useTable,
+  type ColumnVisibilityState,
+  type SortingState,
+} from "@tanstack/react-table";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Filter,
+  Inbox,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -15,8 +57,9 @@ import {
   exportAdminReconciliationCsv,
   listAdminCodes,
 } from "../../api/adminClient";
-import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { DateRangePicker } from "../../components/DateRangePicker";
+import { GlassTooltip } from "../../components/GlassTooltip";
 import { useToast } from "../../components/ToastProvider";
 import type {
   AdminBatchActionResultItem,
@@ -42,6 +85,7 @@ import {
 import {
   formatOrderErrorMessage,
   getDotStageLabel,
+  getErrorCodeShortLabel,
   getExclusiveTierMeta,
   getRawStatusLabel,
 } from "../../utils/adminFormat";
@@ -87,7 +131,7 @@ const STATUS_TABS: Array<{
     label: "已发出待提货",
     countKey: "dispatched_unused",
   },
-  { value: "in_stock", label: "在库存", countKey: "in_stock" },
+  { value: "in_stock", label: "在库待发", countKey: "in_stock" },
   { value: "completed", label: "已完成", countKey: "completed" },
   { value: "revoked", label: "已作废", countKey: "revoked" },
   { value: "", label: "全部" },
@@ -105,8 +149,9 @@ const COMMON_ERROR_CODES: Array<{ code: string; label: string }> = [
   { code: "UPSTREAM_ERROR", label: "上游接口报错" },
   { code: "CANBOSO_ORDER_CANCELLED", label: "上游订单已取消/退款" },
   { code: "CANBOSO_PURCHASE_UNCONFIRMED", label: "上游下单未确认" },
-  { code: "PURCHASING_STUCK_RECOVERY", label: "下单卡死自动恢复" },
+  { code: "PURCHASING_STUCK_RECOVERY", label: "下单卡住自动恢复" },
   { code: "FULFILLMENT_TIMEOUT", label: "排队超 24 小时" },
+  { code: "TG_BOT_DELIVERY_PENDING", label: "等 TG 机器人回传" },
   { code: "CHANNEL16688_OPENAPI_PAUSED", label: "16688 OpenAPI 暂停" },
   { code: "CHANNEL16688_RECIPIENT_DISPUTED", label: "16688 收件邮箱争议" },
   { code: "ORDER_NOT_ELIGIBLE", label: "16688 订单不符合条件" },
@@ -115,22 +160,20 @@ const COMMON_ERROR_CODES: Array<{ code: string; label: string }> = [
   { code: "DOT_INVITE_MISSING", label: "未收到家庭组邀请" },
   { code: "DOT_REPLY_TIMEOUT", label: "Dot 回信超时" },
   { code: "DOT_BUYER_ACTION_REQUIRED", label: "需买家补充配合" },
-  { code: "DOT_FULFILLMENT_FAILED", label: "Dot 自动履约失败" },
+  { code: "DOT_FULFILLMENT_FAILED", label: "Dot 自动发货失败" },
 ];
 
 const FAMILY_OPTIONS = ALL_SKU_OPTIONS.filter(({ value }) => getSkuCategory(value) === "google_ultra");
-const ERROR_LABELS = new Map(COMMON_ERROR_CODES.map(({ code, label }) => [code, label]));
 
 function OrderErrorBadge({ item }: { item: AdminCodeSummary }) {
   const code = item.last_error_code;
   if (!code || (code === "DOT_REPLY_TIMEOUT" && isDotTimeoutOrder(item))) return null;
   return (
-    <span
-      className="badge badge-danger order-error-badge"
-      title={`${code} · ${formatOrderErrorMessage(code, null)}`}
-    >
-      {ERROR_LABELS.get(code) ?? code}
-    </span>
+    <GlassTooltip content={`${code} · ${formatOrderErrorMessage(code, null)}`}>
+      <span className="badge badge-danger order-error-badge" title={code}>
+        {getErrorCodeShortLabel(code)}
+      </span>
+    </GlassTooltip>
   );
 }
 
@@ -144,7 +187,7 @@ const QUICK_FILTER_OPTIONS: Array<{
 }> = [
   {
     value: "overdue_24h",
-    label: "超 24h 未完",
+    label: "超 24h 未完成",
     title: "提交后排队超过 24 小时",
     tone: "danger",
   },
@@ -156,7 +199,7 @@ const QUICK_FILTER_OPTIONS: Array<{
   },
   {
     value: "stuck_purchasing",
-    label: "下单停滞",
+    label: "下单卡住",
     title: "下单中超过 5 分钟未更新",
     tone: "danger",
   },
@@ -168,7 +211,7 @@ const QUICK_FILTER_OPTIONS: Array<{
   },
   {
     value: "needs_review",
-    label: "需人工复核",
+    label: "需人工处理",
     title: "筛选需商家人工介入处理的异常订单",
     tone: "warning",
   },
@@ -217,7 +260,7 @@ function getSlaBadgeTone(item: AdminCodeSummary): "ok" | "warn" | "danger" | nul
 
 const BATCH_ACTION_LABELS: Record<AdminBatchActionType, string> = {
   recheck: "重查上游进度",
-  retry: "重新触发履约",
+  retry: "重新发起发货",
   switch_to_canboso: "切至 Canboso 极速直连",
   revoke: "作废兑换码",
 };
@@ -273,20 +316,18 @@ function renderExclusiveTierBadges(item: AdminCodeSummary) {
   return (
     <>
       {lockedMeta && (
-        <span
-          className={`tier-mini-badge tier-mini-badge--${lockedMeta.tone}`}
-          title={`发码锁定档位：${lockedMeta.label}`}
-        >
-          锁·{lockedMeta.shortLabel}
-        </span>
+        <GlassTooltip content={`发码锁定档位：${lockedMeta.label}`}>
+          <span className={`tier-mini-badge tier-mini-badge--${lockedMeta.tone}`}>
+            锁·{lockedMeta.shortLabel}
+          </span>
+        </GlassTooltip>
       )}
       {showSelected && selectedMeta && (
-        <span
-          className={`tier-mini-badge tier-mini-badge--${selectedMeta.tone}`}
-          title={`实际路由档位：${selectedMeta.label}`}
-        >
-          走·{selectedMeta.shortLabel}
-        </span>
+        <GlassTooltip content={`实际路由档位：${selectedMeta.label}`}>
+          <span className={`tier-mini-badge tier-mini-badge--${selectedMeta.tone}`}>
+            走·{selectedMeta.shortLabel}
+          </span>
+        </GlassTooltip>
       )}
     </>
   );
@@ -305,7 +346,7 @@ function renderOrderEmails(item: AdminCodeSummary) {
     if (!buyerEmail && !storeEmail) {
       return (
         <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>
-          {isInStock ? "在库存未发出" : "还没提货"}
+          {isInStock ? "在库未发" : "还没提货"}
         </span>
       );
     }
@@ -337,27 +378,28 @@ function renderOrderEmails(item: AdminCodeSummary) {
     if (!storeEmail) {
       return (
         <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>
-          {isInStock ? "在库存未发出" : item.status === "waiting_fulfillment" ? "等待上游出货" : "还没提货"}
+          {isInStock ? "在库未发" : item.status === "waiting_fulfillment" ? "等待上游出货" : "还没提货"}
         </span>
       );
     }
     return (
       <div className="email-line">
         <span className="email-role-tag email-role-tag-store">{adminMeta.adminOrderTagLabel}</span>
-        <span
-          className="mono"
-          title={storeEmail}
-          style={{
-            maxWidth: 240,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            display: "inline-block",
-            verticalAlign: "bottom",
-          }}
-        >
-          {storeEmail}
-        </span>
+        <GlassTooltip content={storeEmail}>
+          <span
+            className="mono"
+            style={{
+              maxWidth: 240,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              display: "inline-block",
+              verticalAlign: "bottom",
+            }}
+          >
+            {storeEmail}
+          </span>
+        </GlassTooltip>
       </div>
     );
   }
@@ -365,7 +407,7 @@ function renderOrderEmails(item: AdminCodeSummary) {
   if (!buyerEmail) {
     return (
       <span className="muted" style={{ color: "var(--ink-3)", fontSize: 12.5 }}>
-        {isInStock ? "在库存未发出" : "还没提货"}
+        {isInStock ? "在库未发" : "还没提货"}
       </span>
     );
   }
@@ -443,6 +485,79 @@ function formatMobileOrderTime(
   return `未使用 · ${fallbackLabel} ${formatDateTime(item.updated_at)}`;
 }
 
+const ORDERS_COL_VIS_STORAGE_KEY = "plan2_admin_orders_col_vis_v1";
+
+const ORDER_STATUS_SORT_RANK: Record<string, number> = {
+  needs_manual_review: 1,
+  waiting_fulfillment: 2,
+  purchasing: 3,
+  delivered_pending_warranty: 4,
+  pending_warranty_ack: 5,
+  completed: 6,
+  unused: 7,
+  revoked: 8,
+};
+
+const ordersTableFeatures = tableFeatures({
+  rowSortingFeature,
+  columnVisibilityFeature,
+  sortedRowModel: createSortedRowModel(),
+  sortFns: {
+    alphanumeric: sortFn_alphanumeric,
+    basic: sortFn_basic,
+  },
+});
+
+const ordersColumnHelper = createColumnHelper<typeof ordersTableFeatures, AdminCodeSummary>();
+
+function loadOrderColumnVisibility(): ColumnVisibilityState {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(ORDERS_COL_VIS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const next: ColumnVisibilityState = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "boolean") {
+        next[key] = value;
+      }
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function saveOrderColumnVisibility(visibility: ColumnVisibilityState): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (Object.keys(visibility).length === 0) {
+      window.localStorage.removeItem(ORDERS_COL_VIS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(ORDERS_COL_VIS_STORAGE_KEY, JSON.stringify(visibility));
+    }
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+}
+
+function parseOrderTimeMs(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function getOrderSortTimestamp(
+  item: AdminCodeSummary,
+  statusFilter: AdminOrderStatusFilter | ""
+): number {
+  if (statusFilter === "in_stock") return parseOrderTimeMs(item.created_at);
+  if (statusFilter === "dispatched_unused") return parseOrderTimeMs(item.updated_at);
+  if (item.submitted_at) return parseOrderTimeMs(item.submitted_at);
+  return parseOrderTimeMs(item.updated_at);
+}
+
 export function AdminOrdersPage({
   token,
   counts,
@@ -469,11 +584,53 @@ export function AdminOrdersPage({
   const page = parsePageParam(searchParams.get("page"));
 
   const groupedSkuOptions = groupBySkuCategory(ALL_SKU_OPTIONS, (option) => option.value);
+  const isSecondarySkuFilter =
+    Boolean(skuFilter) && !FAMILY_OPTIONS.some((option) => option.value === skuFilter);
 
   const [searchDraft, setSearchDraft] = useState(searchQuery);
   const [errorCodeDraft, setErrorCodeDraft] = useState(errorCodeFilter);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(
+    () => Boolean(channelFilter || isSecondarySkuFilter || errorCodeFilter)
+  );
   const [excludeInactiveExport, setExcludeInactiveExport] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>(() =>
+    loadOrderColumnVisibility()
+  );
+  const [colVisOpen, setColVisOpen] = useState(false);
+
+  useEffect(() => {
+    saveOrderColumnVisibility(columnVisibility);
+  }, [columnVisibility]);
+
+  const {
+    refs: colVisRefs,
+    floatingStyles: colVisFloatingStyles,
+    context: colVisContext,
+  } = useFloating({
+    open: colVisOpen,
+    onOpenChange: setColVisOpen,
+    placement: "bottom-end",
+    whileElementsMounted: autoUpdate,
+    middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
+  });
+  const colVisClick = useClick(colVisContext);
+  const colVisDismiss = useDismiss(colVisContext);
+  const colVisRole = useRole(colVisContext, { role: "dialog" });
+  const {
+    getReferenceProps: getColVisReferenceProps,
+    getFloatingProps: getColVisFloatingProps,
+  } = useInteractions([colVisClick, colVisDismiss, colVisRole]);
+  const { isMounted: colVisMounted, styles: colVisTransitionStyles } = useTransitionStyles(
+    colVisContext,
+    {
+      duration: { open: 160, close: 110 },
+      initial: { opacity: 0, transform: "translateY(-6px) scale(0.97)" },
+      open: { opacity: 1, transform: "translateY(0px) scale(1)" },
+      close: { opacity: 0, transform: "translateY(-4px) scale(0.98)" },
+    }
+  );
 
   // Scope is the exact current page/filter set. A refresh creates a new request for that same scope.
   const listScope = useMemo(
@@ -649,6 +806,10 @@ export function AdminOrdersPage({
       endDateFilter ||
       searchQuery
   );
+  const secondaryFilterCount =
+    (channelFilter ? 1 : 0) +
+    (isSecondarySkuFilter ? 1 : 0) +
+    (errorCodeFilter ? 1 : 0);
 
   const handleResetFilters = () => {
     setSearchDraft("");
@@ -670,7 +831,6 @@ export function AdminOrdersPage({
 
   useEffect(() => {
     const visibleCodes = items.map((item) => item.code);
-    onVisibleCodesChange?.(visibleCodes);
     setSelection((prev) => {
       if (!prev || prev.scope !== listScope) return null;
       if (!data) return prev; // Same-scope refresh preserves only the tentative selection.
@@ -678,23 +838,240 @@ export function AdminOrdersPage({
       const keptCodes = prev.codes.filter((code) => visible.has(code));
       return keptCodes.length === prev.codes.length ? prev : { scope: listScope, codes: keptCodes };
     });
-  }, [data, items, listScope, onVisibleCodesChange]);
+  }, [data, items, listScope]);
 
   const selectedSet = useMemo(() => new Set(selectedCodes), [selectedCodes]);
   const allVisibleSelected = items.length > 0 && items.every((item) => selectedSet.has(item.code));
 
-  const toggleSelectCode = (code: string) => {
-    if (!batchEnabled || !items.some((item) => item.code === code)) return;
-    const next = selectedSet.has(code)
-      ? selectedCodes.filter((item) => item !== code)
-      : [...selectedCodes, code];
-    setSelection({ scope: listScope, codes: next });
-  };
+  const toggleSelectCode = useCallback(
+    (code: string) => {
+      if (!batchEnabled || !items.some((item) => item.code === code)) return;
+      const next = selectedSet.has(code)
+        ? selectedCodes.filter((item) => item !== code)
+        : [...selectedCodes, code];
+      setSelection({ scope: listScope, codes: next });
+    },
+    [batchEnabled, items, selectedSet, selectedCodes, listScope]
+  );
 
-  const toggleSelectAllVisible = () => {
+  const toggleSelectAllVisible = useCallback(() => {
     if (!batchEnabled) return;
-    setSelection(allVisibleSelected ? null : { scope: listScope, codes: items.map((item) => item.code) });
-  };
+    setSelection(
+      allVisibleSelected ? null : { scope: listScope, codes: items.map((item) => item.code) }
+    );
+  }, [batchEnabled, allVisibleSelected, listScope, items]);
+
+  const timeColumnLabel = getTimeColumnLabel(statusFilter);
+
+  const orderColumns = useMemo(
+    () =>
+      ordersColumnHelper.columns([
+      ordersColumnHelper.display({
+        id: "select",
+        enableSorting: false,
+        enableHiding: false,
+        header: () => (
+          <input
+            type="checkbox"
+            aria-label="全选当前页订单"
+            checked={allVisibleSelected}
+            disabled={!batchEnabled}
+            onChange={toggleSelectAllVisible}
+          />
+        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const isSelected = selectedSet.has(item.code);
+          return (
+            <input
+              type="checkbox"
+              aria-label={`勾选订单 ${item.code}`}
+              checked={isSelected}
+              disabled={!batchEnabled}
+              onKeyDown={(event) => event.stopPropagation()}
+              onChange={() => toggleSelectCode(item.code)}
+            />
+          );
+        },
+      }),
+      ordersColumnHelper.accessor((item) => item.code, {
+        id: "code",
+        header: "兑换码 / 外部单号",
+        enableHiding: false,
+        sortFn: "alphanumeric",
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="stack-sm" style={{ gap: 3 }}>
+              <strong className="mono" style={{ color: "var(--ink-1)", whiteSpace: "nowrap" }}>
+                {item.code}
+              </strong>
+              <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                {item.external_order_id ||
+                  item.remark ||
+                  (item.status === "unused" ? "在库待发（未绑定订单）" : "未绑定外部单号")}
+              </span>
+            </div>
+          );
+        },
+      }),
+      ordersColumnHelper.accessor(
+        (item) => `${getSkuShortLabel(item.sku_key)} ${getChannelLabel(item.channel)}`,
+        {
+          id: "sku_channel",
+          header: "规格与渠道",
+          enableHiding: true,
+          sortFn: "alphanumeric",
+          cell: ({ row }) => {
+            const item = row.original;
+            return (
+              <div className="stack-sm" style={{ gap: 4, alignItems: "flex-start" }}>
+                <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
+                  {renderSkuTag(item.sku_key)}
+                  {renderExclusiveTierBadges(item)}
+                </div>
+                <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                  {getChannelLabel(item.channel)}
+                  {item.goods_no ? ` · ${item.goods_no}` : ""}
+                </span>
+              </div>
+            );
+          },
+        }
+      ),
+      ordersColumnHelper.accessor((item) => ORDER_STATUS_SORT_RANK[item.status] ?? 99, {
+        id: "status",
+        header: "当前状态",
+        enableHiding: false,
+        sortFn: "basic",
+        cell: ({ row }) => {
+          const item = row.original;
+          const slaTone = getSlaBadgeTone(item);
+          return (
+            <div className="stack-sm" style={{ gap: 4, alignItems: "flex-start" }}>
+              <OrderDisplayStatusBadge
+                skuKey={item.sku_key}
+                productType={item.product_type}
+                fulfillmentFlow={item.fulfillment_flow}
+                status={item.status}
+                warrantyStatus={item.warranty_status}
+                externalOrderId={item.external_order_id}
+                isDispatched={item.is_dispatched}
+              />
+              {slaTone ? (
+                <span className={`sla-pill sla-pill--${slaTone} tabular`}>
+                  耗时 {formatElapsedMinutes(item.elapsed_minutes)}
+                </span>
+              ) : null}
+              {item.is_overdue_24h && (
+                <span className="badge badge-danger">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>超 24 小时</span>
+                </span>
+              )}
+              {isDotTimeoutOrder(item) && (
+                <GlassTooltip
+                  content={
+                    item.dot_timeout_alerted_at
+                      ? `回信超时告警：${formatDateTime(item.dot_timeout_alerted_at)}`
+                      : "Dot 回信已超时"
+                  }
+                >
+                  <span className="badge badge-danger">
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>Dot 回信超时</span>
+                  </span>
+                </GlassTooltip>
+              )}
+              {item.dot_stage && (
+                <span className={getDotStageBadgeClass(item.dot_stage)}>
+                  Dot: {getDotStageLabel(item.dot_stage)}
+                </span>
+              )}
+              <OrderErrorBadge item={item} />
+            </div>
+          );
+        },
+      }),
+      ordersColumnHelper.accessor(
+        (item) => item.buyer_email_masked || item.buyer_email || item.store_email || "",
+        {
+          id: "emails",
+          header: "买家 / 商店邮箱",
+          enableHiding: true,
+          sortFn: "alphanumeric",
+          cell: ({ row }) => renderOrderEmails(row.original),
+        }
+      ),
+      ordersColumnHelper.accessor((item) => item.cost_usd ?? -1, {
+        id: "upstream",
+        header: "上游单号与成本",
+        enableHiding: true,
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="stack-sm" style={{ gap: 3 }}>
+              <span className="mono" style={{ fontSize: 12.5 }}>
+                {item.upstream_order_code || "-"}
+              </span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                {formatUsd(item.cost_usd)}
+              </span>
+              {item.upstream_refund_usd !== null && item.upstream_refund_usd !== undefined && (
+                <span className="mono admin-refund-tag">
+                  实退 {formatUsd(item.upstream_refund_usd)}
+                </span>
+              )}
+            </div>
+          );
+        },
+      }),
+      ordersColumnHelper.accessor((item) => getOrderSortTimestamp(item, statusFilter), {
+        id: "time",
+        header: timeColumnLabel,
+        enableHiding: true,
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => renderOrderTimeCell(row.original, statusFilter),
+      }),
+    ]),
+    [
+      allVisibleSelected,
+      batchEnabled,
+      selectedSet,
+      statusFilter,
+      timeColumnLabel,
+      toggleSelectAllVisible,
+      toggleSelectCode,
+    ]
+  );
+
+  const ordersTable = useTable({
+    features: ordersTableFeatures,
+    data: items,
+    columns: orderColumns,
+    getRowId: (item) => item.code,
+    state: {
+      sorting,
+      columnVisibility,
+    },
+    onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
+  });
+
+  const tableRows = ordersTable.getRowModel().rows;
+  const sortedVisibleCodesKey = tableRows.map((row) => row.original.code).join("\n");
+
+  useEffect(() => {
+    onVisibleCodesChange?.(sortedVisibleCodesKey ? sortedVisibleCodesKey.split("\n") : []);
+  }, [sortedVisibleCodesKey, onVisibleCodesChange]);
+
+  const hideableColumns = ordersTable
+    .getAllLeafColumns()
+    .filter((column) => column.getCanHide());
+  const hiddenColumnCount = hideableColumns.filter((column) => !column.getIsVisible()).length;
 
   const captureBatchTarget = (): BatchTarget | null =>
     batchEnabled && data && selectedCodes.length > 0 ? { snapshot: data, codes: [...selectedCodes] } : null;
@@ -772,57 +1149,135 @@ export function AdminOrdersPage({
 
   return (
     <div className="stack-lg admin-orders-page">
-      <header className="admin-header">
-        <div>
+      <header className="admin-header ops-section-head">
+        <div className="admin-header-copy">
           <h1 className="admin-page-title">订单</h1>
           <p className="admin-page-sub">
-            打开订单核对履约进度。重试前先确认上游是否已下单。
+            点开订单看发货进度，重试前先确认上游没重复扣款。
           </p>
         </div>
-        <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <span className="badge badge-neutral" aria-live="polite">
+        <div className="orders-header-meta">
+          <span className="badge badge-neutral tabular" aria-live="polite">
             {loading ? "正在更新订单" : error ? "订单列表未确认" : `共 ${total} 条`}
           </span>
-          <label
-            className="admin-inline-check"
-            title="排除已作废以及上游状态为 cancelled/refunded 的订单"
-          >
-            <input
-              type="checkbox"
-              checked={excludeInactiveExport}
-              onChange={(event) => setExcludeInactiveExport(event.target.checked)}
-            />
-            <span>排除作废、取消和退款</span>
-          </label>
-          <button
-            type="button"
-            className={`btn btn-secondary btn-sm ${exportingCsv ? "is-loading" : ""}`}
-            disabled={exportingCsv || dateRangeInvalid}
-            aria-busy={exportingCsv}
-            aria-describedby={exportScopeId}
-            onClick={() => void handleExportCsv()}
-          >
-            <CastoriceIcon name={exportingCsv ? "refresh" : "download"} size={16} spin={exportingCsv} />
-            <span>{exportingCsv ? "导出中..." : "导出对账 CSV"}</span>
-          </button>
-          <button
-            type="button"
-            className={`btn btn-secondary btn-sm ${loading ? "is-loading" : ""}`}
-            disabled={loading}
-            aria-busy={loading}
-            onClick={refreshList}
-          >
-            <CastoriceIcon name="refresh" size={16} spin={loading} />
-            <span>刷新</span>
-          </button>
+          <GlassTooltip content="排除已作废以及上游状态为 cancelled/refunded 的订单">
+            <label className="admin-inline-check">
+              <input
+                type="checkbox"
+                checked={excludeInactiveExport}
+                onChange={(event) => setExcludeInactiveExport(event.target.checked)}
+              />
+              <span>排除作废、取消和退款</span>
+            </label>
+          </GlassTooltip>
+          <div className="orders-toolbar-actions">
+            <GlassTooltip content="仅按日期和渠道导出有上游单号的记录，忽略其他筛选和分页">
+              <button
+                type="button"
+                className={`btn btn-secondary btn-sm ${exportingCsv ? "is-loading" : ""}`}
+                disabled={exportingCsv || dateRangeInvalid}
+                aria-busy={exportingCsv}
+                aria-describedby={exportScopeId}
+                onClick={() => void handleExportCsv()}
+              >
+                {exportingCsv ? (
+                  <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
+                ) : (
+                  <Download size={14} aria-hidden="true" />
+                )}
+                <span>{exportingCsv ? "导出中..." : "导出 CSV"}</span>
+              </button>
+            </GlassTooltip>
+            <button
+              ref={colVisRefs.setReference}
+              type="button"
+              className={`btn btn-secondary btn-sm admin-col-vis-trigger ${
+                colVisOpen || hiddenColumnCount > 0 ? "is-active" : ""
+              }`}
+              aria-expanded={colVisOpen}
+              aria-haspopup="dialog"
+              aria-label="配置表格显示列"
+              {...getColVisReferenceProps()}
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              <span>列显示</span>
+              {hiddenColumnCount > 0 ? (
+                <span className="col-vis-trigger-badge tabular" aria-label={`已隐藏 ${hiddenColumnCount} 列`}>
+                  -{hiddenColumnCount}
+                </span>
+              ) : null}
+            </button>
+            {colVisMounted ? (
+              <FloatingPortal>
+                <FloatingFocusManager context={colVisContext} modal={false} initialFocus={-1}>
+                  <div
+                    ref={colVisRefs.setFloating}
+                    style={colVisFloatingStyles}
+                    className="glass-popover-positioner"
+                    {...getColVisFloatingProps()}
+                  >
+                    <div
+                      style={colVisTransitionStyles}
+                      className="glass-popover"
+                      aria-label="表格列显示设置"
+                    >
+                      <div className="glass-popover-heading">
+                        <span>显示列</span>
+                        <span className="tabular">
+                          {hideableColumns.length - hiddenColumnCount}/{hideableColumns.length}
+                        </span>
+                      </div>
+                      {hideableColumns.map((column) => {
+                        const label =
+                          typeof column.columnDef.header === "string"
+                            ? column.columnDef.header
+                            : column.id;
+                        return (
+                          <label key={column.id} className="col-vis-item">
+                            <input
+                              type="checkbox"
+                              checked={column.getIsVisible()}
+                              onChange={column.getToggleVisibilityHandler()}
+                            />
+                            <span>{label}</span>
+                          </label>
+                        );
+                      })}
+                      {hiddenColumnCount > 0 ? (
+                        <div className="col-vis-footer">
+                          <button
+                            type="button"
+                            className="col-vis-reset-btn"
+                            onClick={() => setColumnVisibility({})}
+                          >
+                            恢复默认
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </FloatingFocusManager>
+              </FloatingPortal>
+            ) : null}
+            <button
+              type="button"
+              className={`btn btn-secondary btn-sm ${loading ? "is-loading" : ""}`}
+              disabled={loading}
+              aria-busy={loading}
+              onClick={refreshList}
+            >
+              <RefreshCw size={14} className={loading ? "icon-spin" : undefined} aria-hidden="true" />
+              <span>刷新</span>
+            </button>
+          </div>
         </div>
       </header>
-      <p id={exportScopeId} className="card-subtitle">
+      <p id={exportScopeId} className="sr-only">
         对账 CSV 仅按日期和渠道导出有上游单号的记录，忽略其他筛选和分页，仅供对账。
       </p>
 
       {batchResults && (
-        <section className="card stack-sm" aria-label="批量操作结果">
+        <section className="ops-card stack-sm" aria-label="批量操作结果">
           <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
             <h2 className="card-title" tabIndex={-1} ref={batchResultHeading}>
               批量操作结果 · {BATCH_ACTION_LABELS[batchResults.action]}
@@ -859,220 +1314,245 @@ export function AdminOrdersPage({
         </section>
       )}
 
-      <section className="admin-toolbar-glass stack-sm" aria-label="订单筛选工具栏">
-        <div className="pill-scroller" role="tablist" aria-label="按订单状态筛选">
-          {STATUS_TABS.map((tab) => {
-            const tabCount = tab.countKey && counts && !skuFilter && !channelFilter && !batchIdFilter &&
-              !errorCodeFilter && !searchQuery && !startDateFilter && !endDateFilter
-              ? counts[tab.countKey] : undefined;
-            const isActiveTab = !quickFilter && statusFilter === tab.value;
-            return (
-              <button
-                key={tab.value || "all"}
-                type="button"
-                role="tab"
-                aria-selected={isActiveTab}
-                className={`filter-pill ${isActiveTab ? "is-active" : ""}`}
-                onClick={() => updateParams({ status: tab.value, quick_filter: "", quick: "" })}
-              >
-                <span>{tab.label}</span>
-                {tabCount !== undefined && tabCount > 0 && (
-                  <span
-                    className={`filter-pill-count ${
-                      tab.alertTone === "danger"
-                        ? "is-danger"
-                        : tab.alertTone === "warning"
-                          ? "is-warning"
-                          : ""
-                    }`}
-                  >
-                    {tabCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+      <section className="admin-toolbar-glass ops-card" aria-label="订单筛选工具栏">
+        <div className="orders-toolbar-row1">
+          <div className="pill-scroller orders-status-tabs" role="tablist" aria-label="按订单状态筛选">
+            {STATUS_TABS.map((tab) => {
+              const tabCount =
+                tab.countKey &&
+                counts &&
+                !statusFilter &&
+                !quickFilter &&
+                !skuFilter &&
+                !channelFilter &&
+                !batchIdFilter &&
+                !errorCodeFilter &&
+                !searchQuery &&
+                !startDateFilter &&
+                !endDateFilter
+                  ? counts[tab.countKey]
+                  : undefined;
+              const isActiveTab = !quickFilter && statusFilter === tab.value;
+              return (
+                <button
+                  key={tab.value || "all"}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActiveTab}
+                  className={`filter-pill ${isActiveTab ? "is-active" : ""}`}
+                  onClick={() => updateParams({ status: tab.value, quick_filter: "", quick: "" })}
+                >
+                  <span>{tab.label}</span>
+                  {tabCount !== undefined && tabCount > 0 && (
+                    <span
+                      className={`filter-pill-count tabular ${
+                        tab.alertTone === "danger"
+                          ? "is-danger"
+                          : tab.alertTone === "warning"
+                            ? "is-warning"
+                            : ""
+                      }`}
+                    >
+                      {tabCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="admin-quick-filters order-family" role="group" aria-label="家庭组规格">
-          <span className="admin-quick-filter-label">家庭组</span>
-          {FAMILY_OPTIONS.map(({ value, shortLabel }) => (
-            <button
-              key={value}
-              type="button"
-              className={`filter-pill ${skuFilter === value ? "is-active" : ""}`}
-              aria-pressed={skuFilter === value}
-              onClick={() => changeSkuFilter(skuFilter === value ? "" : value)}
-            >
-              {shortLabel}
-            </button>
-          ))}
-        </div>
-
-        <div className="admin-quick-filters" role="group" aria-label="异常快捷筛选">
-          <span className="admin-quick-filter-label">快筛</span>
-          {QUICK_FILTER_OPTIONS.map((option) => {
-            const isActiveQuick = quickFilter === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                title={option.title}
-                aria-pressed={isActiveQuick}
-                className={`filter-pill admin-quick-pill is-tone-${option.tone} ${
-                  isActiveQuick ? "is-active" : ""
-                }`}
-                onClick={() =>
-                  updateParams({
-                    quick_filter: isActiveQuick ? "" : option.value,
-                    quick: "",
-                    status: "",
-                    ...(option.value === "exclusive_vip" && !isActiveQuick
-                      ? { sku_key: "ultra_exclusive_admin" } : {}),
-                  })
-                }
-              >
-                <span>{option.label}</span>
-              </button>
-            );
-          })}
-          {batchIdFilter && (
-            <button
-              type="button"
-              className="filter-pill is-active"
-              style={{ minHeight: 30, padding: "0 10px", fontSize: 12 }}
-              title="点击清除批次筛选"
-              onClick={() => updateParams({ batch_id: "" })}
-            >
-              <span className="mono">批次：{batchIdFilter}</span>
-              <CastoriceIcon name="close" size={13} />
-            </button>
-          )}
-        </div>
-
-        <form className="stack-sm" onSubmit={handleSearchSubmit}>
-          <div className="filter-bar">
-            <div className="input-wrap">
+        <form className="orders-toolbar-form" onSubmit={handleSearchSubmit}>
+          <div className="orders-toolbar-row2">
+            <div className="orders-search-box">
+              <Search size={14} className="orders-search-icon" aria-hidden="true" />
               <input
                 type="search"
-                className="input"
-                placeholder="兑换码、单号、邮箱或备注"
+                className="input orders-search-input"
+                placeholder="搜兑换码、单号、邮箱或备注…"
                 aria-label="搜索订单关键词"
                 enterKeyHint="search"
                 value={searchDraft}
                 onChange={(event) => setSearchDraft(event.target.value)}
                 onKeyDown={handleSearchKeyDown}
               />
+              <button type="submit" className="btn btn-primary btn-sm orders-search-submit">
+                查询
+              </button>
             </div>
 
-            <select
-              className="select"
-              aria-label="按销售渠道筛选"
-              value={channelFilter}
-              onChange={(event) => updateParams({ channel: event.target.value })}
-            >
-              <option value="">全部渠道</option>
-              <option value="taobao">淘宝</option>
-              <option value="16688">16688</option>
-              <option value="ldxp">链动小铺</option>
-              <option value="agent">合作渠道（代理）</option>
-            </select>
+            <DateRangePicker
+              startDate={startDateFilter}
+              endDate={endDateFilter}
+              invalid={dateRangeInvalid}
+              onChange={({ startDate, endDate }) =>
+                updateParams({ start_date: startDate, end_date: endDate })
+              }
+            />
 
-            <select
-              className="select"
-              aria-label="按商品规格筛选"
-              value={skuFilter}
-              onChange={(event) => changeSkuFilter(event.target.value)}
-            >
-              <option value="">全部规格</option>
-              {groupedSkuOptions.map((group) => (
-                <optgroup key={group.category} label={group.label}>
-                  {group.items.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.shortLabel}
-                    </option>
-                  ))}
-                </optgroup>
+            <div className="admin-quick-filters order-family" role="group" aria-label="家庭组规格">
+              <span className="admin-quick-filter-label">家庭组</span>
+              {FAMILY_OPTIONS.map(({ value, shortLabel }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`filter-pill ${skuFilter === value ? "is-active" : ""}`}
+                  aria-pressed={skuFilter === value}
+                  onClick={() => changeSkuFilter(skuFilter === value ? "" : value)}
+                >
+                  {shortLabel}
+                </button>
               ))}
-            </select>
-
-            <button type="submit" className="btn btn-primary">
-              <CastoriceIcon name="admin-ledger" size={19} />
-              <span>筛选</span>
-            </button>
-          </div>
-
-          <div className="admin-filter-secondary">
-            <div className="input-wrap">
-              <input
-                type="text"
-                list="admin-error-code-options"
-                className="input mono"
-                placeholder="错误码（可选常见异常）"
-                aria-label="按错误码筛选"
-                value={errorCodeDraft}
-                onChange={(event) => setErrorCodeDraft(event.target.value)}
-                onKeyDown={handleSearchKeyDown}
-              />
-              <datalist id="admin-error-code-options">
-                {COMMON_ERROR_CODES.map((entry) => (
-                  <option key={entry.code} value={entry.code}>
-                    {entry.label}
-                  </option>
-                ))}
-              </datalist>
             </div>
 
-            <div className="admin-date-range">
-              <input
-                type="date"
-                className="input mono"
-                aria-label="开始日期"
-                value={startDateFilter}
-                onChange={(event) => updateParams({ start_date: event.target.value })}
-              />
-              <span className="admin-date-sep" aria-hidden="true">
-                至
-              </span>
-              <input
-                type="date"
-                className="input mono"
-                aria-label="结束日期"
-                value={endDateFilter}
-                onChange={(event) => updateParams({ end_date: event.target.value })}
-              />
+            <div className="admin-quick-filters" role="group" aria-label="异常快捷筛选">
+              <span className="admin-quick-filter-label">异常</span>
+              {QUICK_FILTER_OPTIONS.map((option) => {
+                const isActiveQuick = quickFilter === option.value;
+                return (
+                  <GlassTooltip key={option.value} content={option.title}>
+                    <button
+                      type="button"
+                      aria-pressed={isActiveQuick}
+                      className={`filter-pill admin-quick-pill is-tone-${option.tone} ${
+                        isActiveQuick ? "is-active" : ""
+                      }`}
+                      onClick={() =>
+                        updateParams({
+                          quick_filter: isActiveQuick ? "" : option.value,
+                          quick: "",
+                          status: "",
+                          ...(option.value === "exclusive_vip" && !isActiveQuick
+                            ? { sku_key: "ultra_exclusive_admin" } : {}),
+                        })
+                      }
+                    >
+                      <span>{option.label}</span>
+                    </button>
+                  </GlassTooltip>
+                );
+              })}
+              {batchIdFilter && (
+                <GlassTooltip content="点击清除批次筛选">
+                  <button
+                    type="button"
+                    className="filter-pill is-active"
+                    onClick={() => updateParams({ batch_id: "" })}
+                  >
+                    <span className="mono">批次：{batchIdFilter}</span>
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </GlassTooltip>
+              )}
             </div>
 
-            {hasActiveFilters && (
+            <div className="orders-row2-tail">
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={handleResetFilters}
+                className={`btn btn-secondary btn-sm orders-more-toggle ${
+                  moreFiltersOpen || secondaryFilterCount > 0 ? "is-active" : ""
+                }`}
+                aria-expanded={moreFiltersOpen}
+                onClick={() => setMoreFiltersOpen((open) => !open)}
               >
-                清空条件
+                <Filter size={14} aria-hidden="true" />
+                <span>更多筛选</span>
+                {secondaryFilterCount > 0 && (
+                  <span className="orders-more-badge tabular">{secondaryFilterCount}</span>
+                )}
               </button>
-            )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleResetFilters}
+                >
+                  清空条件
+                </button>
+              )}
+            </div>
           </div>
+
+          {moreFiltersOpen && (
+            <div className="orders-more-filters">
+              <select
+                className="select"
+                aria-label="按销售渠道筛选"
+                value={channelFilter}
+                onChange={(event) => updateParams({ channel: event.target.value })}
+              >
+                <option value="">全部渠道</option>
+                <option value="taobao">淘宝</option>
+                <option value="16688">16688</option>
+                <option value="ldxp">链动小铺</option>
+                <option value="agent">合作渠道（代理）</option>
+              </select>
+
+              <select
+                className="select"
+                aria-label="按商品规格筛选"
+                value={skuFilter}
+                onChange={(event) => changeSkuFilter(event.target.value)}
+              >
+                <option value="">全部规格</option>
+                {groupedSkuOptions.map((group) => (
+                  <optgroup key={group.category} label={group.label}>
+                    {group.items.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.shortLabel}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+
+              <div className="input-wrap">
+                <input
+                  type="text"
+                  list="admin-error-code-options"
+                  className="input mono"
+                  placeholder="错误码（可选常见异常）"
+                  aria-label="按错误码筛选"
+                  value={errorCodeDraft}
+                  onChange={(event) => setErrorCodeDraft(event.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                />
+                <datalist id="admin-error-code-options">
+                  {COMMON_ERROR_CODES.map((entry) => (
+                    <option key={entry.code} value={entry.code}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </datalist>
+              </div>
+
+              <button type="submit" className="btn btn-primary btn-sm">
+                应用筛选
+              </button>
+            </div>
+          )}
         </form>
       </section>
 
       {error && (
         <div className="callout callout-danger" role="alert">
-          <CastoriceIcon name="alert" size={20} className="callout-icon" />
+          <AlertCircle size={18} className="callout-icon" aria-hidden="true" />
           <div>{error}</div>
         </div>
       )}
 
       {error ? null : loading ? (
-        <div className="card stack" aria-busy="true" aria-label="正在加载订单">
+        <div className="ops-card stack" aria-busy="true" aria-label="正在加载订单">
           <div className="skeleton" style={{ height: 22, width: "42%" }} />
           <div className="skeleton" style={{ height: 48, width: "100%" }} />
           <div className="skeleton" style={{ height: 48, width: "100%" }} />
           <div className="skeleton" style={{ height: 48, width: "100%" }} />
         </div>
       ) : items.length === 0 ? (
-        <div className="card stack" style={{ alignItems: "center", textAlign: "center", padding: "36px 20px" }}>
-          <CastoriceIcon name="admin-wait" size={64} />
+        <div className="ops-card stack orders-empty-state">
+          <span className="orders-empty-icon" aria-hidden="true">
+            <Inbox size={26} />
+          </span>
           <h2 className="card-title" style={{ fontSize: 16 }}>
             当前条件下暂无订单记录
           </h2>
@@ -1084,13 +1564,13 @@ export function AdminOrdersPage({
                 : quickFilter === "overdue_24h"
                   ? "当前没有超过 24 小时未完成的订单。"
                   : quickFilter === "stuck_purchasing"
-                    ? "当前没有停留在下单中卡死的订单。"
+                    ? "目前没有卡在下单中的订单。"
                     : quickFilter === "needs_review"
-                      ? "当前没有待人工复核的异常订单。"
+                      ? "目前没有需人工处理的异常订单。"
                       : quickFilter === "exclusive_vip"
                         ? "当前筛选条件下没有独享整组专线订单。"
                 : statusFilter === ""
-              ? "「全部」不包含在库存码；可清空搜索词或切到「在库存」查看库存码。"
+              ? "「全部」里不含未发出的库存码；可清空搜索，或切到「在库待发」查看。"
               : "可尝试清空搜索词或切换上方状态标签页查看其他记录。"}
           </p>
           {page > 1 && (
@@ -1110,151 +1590,98 @@ export function AdminOrdersPage({
         </div>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="data-table">
+          <div className="ops-table-wrap table-wrap">
+            <table className="ops-table data-table">
               <thead>
-                <tr>
-                  <th className="admin-check-col">
-                    <input
-                      type="checkbox"
-                      aria-label="全选当前页订单"
-                      checked={allVisibleSelected}
-                      disabled={!batchEnabled}
-                      onChange={toggleSelectAllVisible}
-                    />
-                  </th>
-                  <th>兑换码 / 外部单号</th>
-                  <th>规格与渠道</th>
-                  <th>当前状态</th>
-                  <th>买家 / 商店邮箱</th>
-                  <th>上游单号与成本</th>
-                  <th>{getTimeColumnLabel(statusFilter)}</th>
-                </tr>
+                {ordersTable.getHeaderGroups().map((headerGroup) => (
+                  <tr key={headerGroup.id}>
+                    {headerGroup.headers.map((header) => {
+                      const isSelectCol = header.column.id === "select";
+                      const canSort = header.column.getCanSort();
+                      const sorted = header.column.getIsSorted();
+                      const ariaSort = !canSort
+                        ? undefined
+                        : sorted === "asc"
+                        ? "ascending"
+                        : sorted === "desc"
+                        ? "descending"
+                        : "none";
+                      return (
+                        <th
+                          key={header.id}
+                          className={isSelectCol ? "admin-check-col" : undefined}
+                          aria-sort={ariaSort}
+                        >
+                          {header.isPlaceholder ? null : canSort ? (
+                            <button
+                              type="button"
+                              className={`table-sort-btn ${sorted ? "is-sorted" : ""}`}
+                              onClick={header.column.getToggleSortingHandler()}
+                            >
+                              <span>
+                                <ordersTable.FlexRender header={header} />
+                              </span>
+                              {sorted === "asc" ? (
+                                <ArrowUp size={13} className="table-sort-icon" aria-hidden="true" />
+                              ) : sorted === "desc" ? (
+                                <ArrowDown size={13} className="table-sort-icon" aria-hidden="true" />
+                              ) : (
+                                <ArrowUpDown
+                                  size={13}
+                                  className="table-sort-icon"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          ) : (
+                            <ordersTable.FlexRender header={header} />
+                          )}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                ))}
               </thead>
               <tbody>
-                {items.map((item) => {
+                {tableRows.map((row) => {
+                  const item = row.original;
                   const isSelected = selectedSet.has(item.code);
-                  const slaTone = getSlaBadgeTone(item);
                   return (
-                  <tr
-                    key={item.code}
-                    tabIndex={0}
-                    className={isSelected ? "is-row-selected" : undefined}
-                    aria-label={`查看兑换码 ${item.code} 详情`}
-                    onClick={() => onSelectCode(item.code)}
-                    onKeyDown={(event) => {
-                      if (
-                        (event.target as HTMLElement | null)?.closest(
-                          "input, button, a, select, textarea, label"
-                        )
-                      ) {
-                        return;
-                      }
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onSelectCode(item.code);
-                      }
-                    }}
-                  >
-                    <td
-                      className="admin-check-col"
-                      onClick={(event) => event.stopPropagation()}
+                    <tr
+                      key={row.id}
+                      tabIndex={0}
+                      className={isSelected ? "is-row-selected" : undefined}
+                      aria-label={`查看兑换码 ${item.code} 详情`}
+                      onClick={() => onSelectCode(item.code)}
+                      onKeyDown={(event) => {
+                        if (
+                          (event.target as HTMLElement | null)?.closest(
+                            "input, button, a, select, textarea, label"
+                          )
+                        ) {
+                          return;
+                        }
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onSelectCode(item.code);
+                        }
+                      }}
                     >
-                      <input
-                        type="checkbox"
-                        aria-label={`勾选订单 ${item.code}`}
-                        checked={isSelected}
-                        disabled={!batchEnabled}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        onChange={() => toggleSelectCode(item.code)}
-                      />
-                    </td>
-                    <td>
-                      <div className="stack-sm" style={{ gap: 3 }}>
-                        <strong className="mono" style={{ color: "var(--ink-1)" }}>
-                          {item.code}
-                        </strong>
-                        <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
-                          {item.external_order_id ||
-                            item.remark ||
-                            (item.status === "unused" ? "在库存（未绑定订单）" : "未绑定外部单号")}
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <div className="stack-sm" style={{ gap: 4, alignItems: "flex-start" }}>
-                        <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
-                          {renderSkuTag(item.sku_key)}
-                          {renderExclusiveTierBadges(item)}
-                        </div>
-                        <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
-                          {getChannelLabel(item.channel)}
-                          {item.goods_no ? ` · ${item.goods_no}` : ""}
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <div className="stack-sm" style={{ gap: 4, alignItems: "flex-start" }}>
-                        <OrderDisplayStatusBadge
-                          skuKey={item.sku_key}
-                          productType={item.product_type}
-                          fulfillmentFlow={item.fulfillment_flow}
-                          status={item.status}
-                          warrantyStatus={item.warranty_status}
-                          externalOrderId={item.external_order_id}
-                          isDispatched={item.is_dispatched}
-                        />
-                        {slaTone ? (
-                          <span className={`sla-pill sla-pill--${slaTone} tabular`}>
-                            耗时 {formatElapsedMinutes(item.elapsed_minutes)}
-                          </span>
-                        ) : null}
-                        {item.is_overdue_24h && (
-                          <span className="badge badge-danger">
-                            <CastoriceIcon name="admin-alert" size={16} />
-                            <span>超 24 小时</span>
-                          </span>
-                        )}
-                        {isDotTimeoutOrder(item) && (
-                          <span
-                            className="badge badge-danger"
-                            title={
-                              item.dot_timeout_alerted_at
-                                ? `回信超时告警：${formatDateTime(item.dot_timeout_alerted_at)}`
-                                : "Dot 回信已超时"
+                      {row.getVisibleCells().map((cell) => {
+                        const isSelectCol = cell.column.id === "select";
+                        return (
+                          <td
+                            key={cell.id}
+                            className={isSelectCol ? "admin-check-col" : undefined}
+                            onClick={
+                              isSelectCol ? (event) => event.stopPropagation() : undefined
                             }
                           >
-                            <CastoriceIcon name="admin-alert" size={14} />
-                            <span>Dot 回信超时</span>
-                          </span>
-                        )}
-                        {item.dot_stage && (
-                          <span className={getDotStageBadgeClass(item.dot_stage)}>
-                            Dot: {getDotStageLabel(item.dot_stage)}
-                          </span>
-                        )}
-                        <OrderErrorBadge item={item} />
-                      </div>
-                    </td>
-                    <td>{renderOrderEmails(item)}</td>
-                    <td>
-                      <div className="stack-sm" style={{ gap: 3 }}>
-                        <span className="mono" style={{ fontSize: 12.5 }}>
-                          {item.upstream_order_code || "-"}
-                        </span>
-                        <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>
-                          {formatUsd(item.cost_usd)}
-                        </span>
-                        {item.upstream_refund_usd !== null &&
-                          item.upstream_refund_usd !== undefined && (
-                            <span className="mono admin-refund-tag">
-                              实退 {formatUsd(item.upstream_refund_usd)}
-                            </span>
-                          )}
-                      </div>
-                    </td>
-                    <td>{renderOrderTimeCell(item, statusFilter)}</td>
-                  </tr>
+                            <ordersTable.FlexRender cell={cell} />
+                          </td>
+                        );
+                      })}
+                    </tr>
                   );
                 })}
               </tbody>
@@ -1262,7 +1689,8 @@ export function AdminOrdersPage({
           </div>
 
           <div className="mobile-order-list">
-            {items.map((item) => {
+            {tableRows.map((row) => {
+              const item = row.original;
               const isSelected = selectedSet.has(item.code);
               const slaTone = getSlaBadgeTone(item);
               return (
@@ -1345,16 +1773,15 @@ export function AdminOrdersPage({
                     ) : null}
                     {item.is_overdue_24h && <span className="badge badge-danger">超 24 小时</span>}
                     {isDotTimeoutOrder(item) && (
-                      <span
-                        className="badge badge-danger"
-                        title={
+                      <GlassTooltip
+                        content={
                           item.dot_timeout_alerted_at
                             ? `回信超时告警：${formatDateTime(item.dot_timeout_alerted_at)}`
                             : "Dot 回信已超时"
                         }
                       >
-                        Dot 回信超时
-                      </span>
+                        <span className="badge badge-danger">Dot 回信超时</span>
+                      </GlassTooltip>
                     )}
                     {item.dot_stage && (
                       <span className={getDotStageBadgeClass(item.dot_stage)}>
@@ -1372,7 +1799,7 @@ export function AdminOrdersPage({
 
           {totalPages > 1 && (
             <div className="row-between admin-pagination-bar">
-              <span style={{ fontSize: 13, color: "var(--ink-3)" }}>
+              <span className="tabular" style={{ fontSize: 13, color: "var(--ink-3)" }}>
                 第 {currentPage} / {totalPages} 页 · 共 {total} 条
               </span>
               <div className="row">
@@ -1382,7 +1809,7 @@ export function AdminOrdersPage({
                   disabled={currentPage <= 1 || loading}
                   onClick={() => updateParams({ page: Math.max(1, currentPage - 1) }, false)}
                 >
-                  <CastoriceIcon name="arrow-left" size={16} />
+                  <ChevronLeft size={15} aria-hidden="true" />
                   <span>上一页</span>
                 </button>
                 <button
@@ -1392,7 +1819,7 @@ export function AdminOrdersPage({
                   onClick={() => updateParams({ page: Math.min(totalPages, currentPage + 1) }, false)}
                 >
                   <span>下一页</span>
-                  <CastoriceIcon name="arrow-right" size={16} />
+                  <ChevronRight size={15} aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -1401,7 +1828,7 @@ export function AdminOrdersPage({
       )}
 
       {selectedCodes.length > 0 && (
-        <div className="admin-batch-bar" role="region" aria-label="批量订单操作栏">
+        <div className="admin-batch-bar ops-sticky-bar" role="region" aria-label="批量订单操作栏">
           <div className="admin-batch-bar-meta">
             <strong>当前页已选 {selectedCodes.length} 单</strong>
             {draftFiltersChanged && <span role="status">筛选条件已修改，请先查询再操作。</span>}
@@ -1470,10 +1897,10 @@ export function AdminOrdersPage({
           <>
             <p style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
               {batchConfirm.action === "revoke"
-                ? "作废后买家无法继续使用这些兑换码；已完成履约的订单由后端保护。"
+                ? "作废后买家就不能再领这些码了；已经发货完成的订单会自动跳过保护。"
                 : batchConfirm.action === "switch_to_canboso"
-                  ? "切换至 Canboso 直连可能重新向上游采购并立即扣费。请先核对这些订单的上游付款状态。"
-                  : "重新触发履约可能立即向上游采购并扣费。请先核对这些订单的上游付款状态。"}
+                  ? "切换至 Canboso 直连可能会重新向上游下单扣款，操作前请先确认这些单上游还没扣过钱。"
+                  : "重新发起发货可能会立刻向上游下单扣款，操作前请先确认这些单上游还没扣过钱。"}
             </p>
             <ul aria-label="本次操作的兑换码" style={{ maxHeight: "9rem", overflowY: "auto", margin: 0, paddingInlineStart: 24 }}>
               {batchConfirm.target.codes.map((code) => <li key={code} className="mono">{code}</li>)}

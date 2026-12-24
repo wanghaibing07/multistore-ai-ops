@@ -1,0 +1,1 @@
+import{j as e}from"./vendor-react-BWdN82p7.js";function i({label:s,tone:a,pulse:d=!1,shimmer:n=!1,className:o}){const r=["badge",`badge-${a}`,n?"badge-shimmer":"",o??""].filter(Boolean).join(" ");return e.jsxs("span",{className:r,children:[e.jsx("span",{className:d?"badge-dot badge-dot-pulse":"badge-dot","aria-hidden":"true"}),e.jsx("span",{children:s})]})}export{i as T};

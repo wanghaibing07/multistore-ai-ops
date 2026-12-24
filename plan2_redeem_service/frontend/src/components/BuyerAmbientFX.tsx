@@ -263,12 +263,12 @@ function createSakuraSpriteMap(): Record<string, HTMLCanvasElement> {
 
       spriteCtx.save();
       if (layer === "near" && "filter" in spriteCtx) {
-        spriteCtx.filter = "blur(1.5px)";
+        spriteCtx.filter = "blur(1.1px)";
       }
       spriteCtx.translate(center, center);
 
-      spriteCtx.shadowColor = "rgba(235, 128, 186, 0.28)";
-      spriteCtx.shadowBlur = layer === "near" ? 6 : 3.5;
+      spriteCtx.shadowColor = "rgba(218, 146, 224, 0.24)";
+      spriteCtx.shadowBlur = layer === "near" ? 5 : 2.8;
 
       const fillGrad = spriteCtx.createLinearGradient(
         -SPRITE_UNIT_RADIUS * 0.4,
@@ -311,9 +311,9 @@ function createSakuraSpriteMap(): Record<string, HTMLCanvasElement> {
 
 function createParticles(width: number, height: number): PetalParticle[] {
   const isMobileViewport = width < 768;
-  const petalCount = isMobileViewport ? 14 : 28;
+  const petalCount = isMobileViewport ? 11 : 22;
   const moteCount = isMobileViewport ? 3 : 5;
-  const nearPetalTarget = isMobileViewport ? 5 : 11;
+  const nearPetalTarget = isMobileViewport ? 4 : 8;
   const particles: PetalParticle[] = [];
 
   for (let index = 0; index < petalCount; index += 1) {
@@ -322,20 +322,20 @@ function createParticles(width: number, height: number): PetalParticle[] {
     particles.push({
       x: Math.random() * width,
       y: Math.random() * height,
-      size: isNear ? 10.6 + Math.random() * 4.2 : 6.4 + Math.random() * 2.8,
-      speedY: isNear ? 23 + Math.random() * 12 : 13 + Math.random() * 8,
-      driftX: isNear ? 13 + Math.random() * 11 : 7 + Math.random() * 7,
-      swayAmp: isNear ? 20 + Math.random() * 14 : 11 + Math.random() * 9,
-      swayFreq: isNear ? 0.62 + Math.random() * 0.48 : 0.42 + Math.random() * 0.36,
+      size: isNear ? 9.2 + Math.random() * 3.8 : 5.6 + Math.random() * 2.6,
+      speedY: isNear ? 18 + Math.random() * 10 : 11 + Math.random() * 7,
+      driftX: isNear ? 10 + Math.random() * 9 : 6 + Math.random() * 6,
+      swayAmp: isNear ? 16 + Math.random() * 12 : 10 + Math.random() * 8,
+      swayFreq: isNear ? 0.54 + Math.random() * 0.42 : 0.38 + Math.random() * 0.32,
       phase: Math.random() * Math.PI * 2,
       rotation: Math.random() * Math.PI * 2,
-      rotSpeed: (Math.random() - 0.5) * (isNear ? 0.95 : 0.52),
+      rotSpeed: (Math.random() - 0.5) * (isNear ? 0.82 : 0.48),
       tumblePhase: Math.random() * Math.PI * 2,
-      tumbleSpeed: isNear ? 1.15 + Math.random() * 0.85 : 0.48 + Math.random() * 0.38,
-      alpha: isNear ? 0.74 + Math.random() * 0.18 : 0.64 + Math.random() * 0.18,
+      tumbleSpeed: isNear ? 0.96 + Math.random() * 0.72 : 0.44 + Math.random() * 0.34,
+      alpha: isNear ? 0.62 + Math.random() * 0.18 : 0.48 + Math.random() * 0.2,
       kind: "petal",
       layer,
-      depth: isNear ? 0.92 + Math.random() * 0.42 : 0.38 + Math.random() * 0.35,
+      depth: isNear ? 0.86 + Math.random() * 0.38 : 0.36 + Math.random() * 0.32,
       palette: PALETTE_KEYS[index % PALETTE_KEYS.length],
     });
   }
@@ -344,20 +344,20 @@ function createParticles(width: number, height: number): PetalParticle[] {
     particles.push({
       x: Math.random() * width,
       y: Math.random() * height,
-      size: 2.0 + Math.random() * 2.2,
-      speedY: 7 + Math.random() * 9,
-      driftX: 5 + Math.random() * 7,
-      swayAmp: 8 + Math.random() * 10,
-      swayFreq: 0.45 + Math.random() * 0.45,
+      size: 1.8 + Math.random() * 1.8,
+      speedY: 6 + Math.random() * 7,
+      driftX: 4 + Math.random() * 5.5,
+      swayAmp: 7 + Math.random() * 8,
+      swayFreq: 0.42 + Math.random() * 0.36,
       phase: Math.random() * Math.PI * 2,
       rotation: 0,
       rotSpeed: 0,
       tumblePhase: 0,
       tumbleSpeed: 0,
-      alpha: 0.36 + Math.random() * 0.28,
+      alpha: 0.3 + Math.random() * 0.24,
       kind: "mote",
       layer: "far",
-      depth: 0.48 + Math.random() * 0.45,
+      depth: 0.48 + Math.random() * 0.42,
       palette: PALETTE_KEYS[moteIndex % PALETTE_KEYS.length],
     });
   }

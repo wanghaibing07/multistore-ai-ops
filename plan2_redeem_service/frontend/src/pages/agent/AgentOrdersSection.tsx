@@ -8,6 +8,7 @@ import {
 import { CastoriceIcon } from "../../components/CastoriceIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
+import { GlassTooltip } from "../../components/GlassTooltip";
 import { ToneBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
 import type {
@@ -358,8 +359,8 @@ export function AgentOrdersSection({
           "实付总额(元)",
           "已退总额(元)",
           "状态",
-          "未核销数",
-          "已核销/处理中数",
+          "未使用数",
+          "已领/处理中数",
           "已作废数",
           "兑换码列表",
           "备注",
@@ -496,7 +497,7 @@ export function AgentOrdersSection({
       setRefundError(null);
       onBalanceChanged(res.balance_after_fen);
       pushToast(
-        `已作废 ${res.refunded_codes.length} 张未核销兑换码，退回 ${formatFen(
+        `已作废 ${res.refunded_codes.length} 张未使用兑换码，退回 ${formatFen(
           res.refunded_fen
         )} 至钱包`,
         "success"
@@ -520,95 +521,127 @@ export function AgentOrdersSection({
   const refundTargetEstFen = refundTarget
     ? refundTargetUnusedCount * refundTarget.unit_price_fen
     : 0;
+  const activeOrderFilterCount =
+    (ordersSearch.trim() ? 1 : 0) +
+    (ordersStatusFilter ? 1 : 0) +
+    (ordersSkuFilter ? 1 : 0);
+  const resetOrderFilters = () => {
+    setOrdersSearch("");
+    setOrdersStatusFilter("");
+    setOrdersSkuFilter("");
+    setOrdersPage(1);
+  };
 
   return (
     <div className="stack">
-      <div className="row-between">
+      <header className="admin-header admin-header--minimal ops-page-header">
         <div>
-          <h1 className="admin-page-title">订单与钱包账单</h1>
-          <p className="admin-page-sub">
-            实时跟踪每张兑换码核销状态、重复制发货话术、作废未核销码原路退回钱包，透明核对每一笔收支
+          <h1 className="admin-title">订单与钱包账单</h1>
+          <p className="admin-sub">
+            实时看每张兑换码有没有被领走、重复制发货话术、作废未用码原路退回钱包，每笔收支清清楚楚
           </p>
         </div>
-        <div className="agent-subtabs" role="tablist" aria-label="订单与账单切换">
+        <div className="ops-subtabs" role="tablist" aria-label="订单与账单切换">
           <button
             type="button"
             role="tab"
             aria-selected={subView === "orders"}
-            className={`filter-pill ${subView === "orders" ? "is-active" : ""}`}
+            className={`ops-subtab ${subView === "orders" ? "is-active" : ""}`}
             onClick={() => setSubView("orders")}
           >
-            我的提货订单 ({ordersTotal})
+            <span>我的提货订单</span>
+            <span className="ops-subtab-count">{ordersTotal}</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={subView === "ledger"}
-            className={`filter-pill ${subView === "ledger" ? "is-active" : ""}`}
+            className={`ops-subtab ${subView === "ledger" ? "is-active" : ""}`}
             onClick={() => setSubView("ledger")}
           >
-            钱包收支流水 ({ledgerTotal})
+            <span>钱包收支流水</span>
+            <span className="ops-subtab-count">{ledgerTotal}</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {subView === "orders" ? (
-        <section className="card stack-sm">
-          <div className="agent-toolbar">
-            <input
-              type="search"
-              className="input"
-              style={{ flex: "1 1 240px" }}
-              placeholder="搜订单号、外部单号或兑换码..."
-              value={ordersSearch}
-              onChange={(event) => setOrdersSearch(event.target.value)}
-            />
-            <select
-              className="select"
-              style={{ width: "auto", minWidth: 145 }}
-              value={ordersStatusFilter}
-              onChange={(event) => setOrdersStatusFilter(event.target.value)}
-            >
-              <option value="">全部状态</option>
-              <option value="fulfilled">已出码</option>
-              <option value="partial_refunded">部分退回</option>
-              <option value="refunded">已全额退回</option>
-            </select>
-            <select
-              className="select"
-              style={{ width: "auto", minWidth: 180 }}
-              value={ordersSkuFilter}
-              onChange={(event) => setOrdersSkuFilter(event.target.value)}
-            >
-              <option value="">全部商品</option>
-              {catalog.map((item) => (
-                <option key={item.sku_key} value={item.sku_key}>
-                  {item.sku_title || item.title || getSkuShortLabel(item.sku_key)}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={ordersLoading}
-              onClick={() => void loadOrders()}
-            >
-              <CastoriceIcon name="refresh" size={15} spin={ordersLoading} />
-              <span>刷新</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={exportingOrdersCsv || ordersTotal === 0}
-              onClick={() => void handleExportOrdersCsv()}
-            >
-              <CastoriceIcon name="download" size={15} />
-              <span>{exportingOrdersCsv ? "导出中..." : "导出 CSV"}</span>
-            </button>
+        <div className="stack-sm">
+          <div className="ops-orders-filter-bar">
+            <div className="ops-orders-filter-row ops-orders-filter-row--controls">
+              <input
+                type="search"
+                className="input ops-orders-search"
+                placeholder="搜索订单号、外部单号或兑换码..."
+                value={ordersSearch}
+                onChange={(event) => setOrdersSearch(event.target.value)}
+              />
+              <select
+                className="select"
+                aria-label="筛选订单状态"
+                value={ordersStatusFilter}
+                onChange={(event) => setOrdersStatusFilter(event.target.value)}
+              >
+                <option value="">全部状态</option>
+                <option value="fulfilled">已出码</option>
+                <option value="partial_refunded">部分退回</option>
+                <option value="refunded">已全额退回</option>
+              </select>
+              <select
+                className="select"
+                aria-label="筛选商品规格"
+                value={ordersSkuFilter}
+                onChange={(event) => setOrdersSkuFilter(event.target.value)}
+              >
+                <option value="">全部商品</option>
+                {catalog.map((item) => (
+                  <option key={item.sku_key} value={item.sku_key}>
+                    {item.sku_title || item.title || getSkuShortLabel(item.sku_key)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="ops-orders-filter-row ops-orders-filter-row--meta">
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <span className="ops-tabular">
+                  共 <strong>{ordersTotal}</strong> 笔提货订单
+                </span>
+                {activeOrderFilterCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={resetOrderFilters}
+                  >
+                    清除筛选 ({activeOrderFilterCount})
+                  </button>
+                )}
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={ordersLoading}
+                  onClick={() => void loadOrders()}
+                >
+                  <CastoriceIcon name="refresh" size={15} spin={ordersLoading} />
+                  <span>刷新</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={exportingOrdersCsv || ordersTotal === 0}
+                  onClick={() => void handleExportOrdersCsv()}
+                >
+                  <CastoriceIcon name="download" size={15} />
+                  <span>{exportingOrdersCsv ? "导出中..." : "导出 CSV"}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="automation-table-wrap">
-            <table className="data-table">
+          <section className="card ops-card stack-sm">
+          <div className="ops-table-wrap">
+            <table className="ops-table">
               <thead>
                 <tr>
                   <th>时间 / 订单号</th>
@@ -622,14 +655,33 @@ export function AgentOrdersSection({
               <tbody>
                 {ordersLoading && ordersList.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: "center", padding: "24px 12px" }}>
-                      正在加载提货订单...
+                    <td colSpan={6}>
+                      <div className="ops-empty-state">
+                        <CastoriceIcon name="refresh" size={20} spin />
+                        <span>正在加载提货订单...</span>
+                      </div>
                     </td>
                   </tr>
                 ) : ordersList.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: "center", padding: "24px 12px" }}>
-                      暂无符合条件的提货订单
+                    <td colSpan={6}>
+                      <div className="ops-empty-state">
+                        <p className="ops-empty-state-title">暂无符合条件的提货订单</p>
+                        <span>
+                          {activeOrderFilterCount > 0
+                            ? "尝试清空搜索词或调整筛选条件查看全部记录"
+                            : "前往「手动提货台」或通过 OpenAPI 下单后，订单会实时同步到此列表"}
+                        </span>
+                        {activeOrderFilterCount > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={resetOrderFilters}
+                          >
+                            重置筛选条件
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -642,15 +694,23 @@ export function AgentOrdersSection({
                     const canSelfRefund =
                       Boolean(agent.allow_self_refund_unused) && unusedCount > 0;
                     const extNo = order.out_trade_no || order.external_order_id;
-                    const noUnusedTitle = "当前订单已无未核销有效码";
+                    const noUnusedTitle = "当前订单已没有未使用的有效码";
                     return (
                       <Fragment key={order.agent_order_id}>
                         <tr>
                           <td>
                             <div className="stack-xs">
-                              <code className="mono" style={{ fontWeight: 700 }}>
-                                {order.order_no || order.agent_order_id}
-                              </code>
+                              <span className="ops-code-cell">
+                                <code className="ops-code-pill">
+                                  {order.order_no || order.agent_order_id}
+                                </code>
+                                <CopyButton
+                                  text={order.order_no || order.agent_order_id}
+                                  label="复制"
+                                  variant="ghost"
+                                  toastMessage={`已复制单号 ${order.order_no || order.agent_order_id}`}
+                                />
+                              </span>
                               <span className="field-hint">
                                 {formatDateTime(order.created_at)}
                               </span>
@@ -664,7 +724,7 @@ export function AgentOrdersSection({
                                 {qty} 张 · 单价 {formatFen(order.unit_price_fen)}
                               </span>
                               <span className="field-hint">
-                                未用 {unusedCount} · 已核销 {usedCount} · 已退 {revokedCount}
+                                未用 {unusedCount} · 已领 {usedCount} · 已退 {revokedCount}
                               </span>
                             </div>
                           </td>
@@ -697,26 +757,29 @@ export function AgentOrdersSection({
                               >
                                 <span>{isExpanded ? "收起明细" : "查看卡密"}</span>
                               </button>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                disabled={unusedCount === 0}
-                                title={
+                              <GlassTooltip
+                                content={
                                   unusedCount === 0
                                     ? noUnusedTitle
-                                    : `仅复制 ${unusedCount} 张未核销有效码话术`
-                                }
-                                onClick={() =>
-                                  void handleCopyText(
-                                    buildOrderDeliverySpeech(order, aftersaleTip),
-                                    `已复制 ${unusedCount} 张未核销有效码话术`
-                                  )
+                                    : `仅复制 ${unusedCount} 张未使用有效码话术`
                                 }
                               >
-                                <span>
-                                  {unusedCount > 0 ? `复制话术 (${unusedCount})` : "无未用码"}
-                                </span>
-                              </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  disabled={unusedCount === 0}
+                                  onClick={() =>
+                                    void handleCopyText(
+                                      buildOrderDeliverySpeech(order, aftersaleTip),
+                                      `已复制 ${unusedCount} 张未使用有效码话术`
+                                    )
+                                  }
+                                >
+                                  <span>
+                                    {unusedCount > 0 ? `复制话术 (${unusedCount})` : "无未用码"}
+                                  </span>
+                                </button>
+                              </GlassTooltip>
                               {canSelfRefund && (
                                 <button
                                   type="button"
@@ -741,93 +804,98 @@ export function AgentOrdersSection({
                                   <div className="stack-xs">
                                     <strong>
                                       本单兑换码实时状态（共 {codeItems.length} 张 · 未用{" "}
-                                      {unusedCount} · 已核销 {usedCount} · 已退 {revokedCount}）
+                                      {unusedCount} · 已领 {usedCount} · 已退 {revokedCount}）
                                     </strong>
                                     <span className="field-hint">
                                       {unusedCount === 0
-                                        ? "当前订单已无未核销有效码，批量复制与 TXT 导出已禁用（防止误发已用/已退卡密）。"
+                                        ? "当前订单已没有未使用的有效码，批量复制与 TXT 导出已禁用（防止误发已用/已退卡密）。"
                                         : unusedCount < codeItems.length
-                                        ? `所有批量复制与 TXT 导出默认仅包含 ${unusedCount} 张未核销有效码，已自动过滤已核销/已退卡密。`
-                                        : `批量复制与 TXT 导出将包含全部 ${unusedCount} 张未核销有效码。`}
+                                        ? `所有批量复制与 TXT 导出默认仅包含 ${unusedCount} 张未使用有效码，已自动过滤已领/已退卡密。`
+                                        : `批量复制与 TXT 导出将包含全部 ${unusedCount} 张未使用有效码。`}
                                     </span>
                                   </div>
                                   <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                                    <button
-                                      type="button"
-                                      className="btn btn-primary btn-sm"
-                                      disabled={unusedCount === 0}
-                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
-                                      onClick={() =>
-                                        void handleCopyText(
-                                          buildOrderDeliverySpeech(order, aftersaleTip),
-                                          `已复制 ${unusedCount} 张未核销有效码发货话术`
-                                        )
-                                      }
-                                    >
-                                      <span>复制发货话术 ({unusedCount})</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      disabled={unusedCount === 0}
-                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
-                                      onClick={() =>
-                                        void handleCopyText(
-                                          buildOrderExportWithUrl(order),
-                                          `已复制 ${unusedCount} 张未核销兑换码和提货链接`
-                                        )
-                                      }
-                                    >
-                                      <span>复制码+链接 ({unusedCount})</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      disabled={unusedCount === 0}
-                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
-                                      onClick={() =>
-                                        void handleCopyText(
-                                          buildOrderExportCodeOnly(order),
-                                          `已复制 ${unusedCount} 张未核销纯兑换码`
-                                        )
-                                      }
-                                    >
-                                      <span>仅复制兑换码 ({unusedCount})</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      disabled={unusedCount === 0}
-                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
-                                      onClick={() =>
-                                        void handleCopyText(
-                                          buildOrderExportLdxp(order),
-                                          `已复制 ${unusedCount} 张链动小铺直粘格式`
-                                        )
-                                      }
-                                    >
-                                      <span>复制链动小铺直粘 ({unusedCount})</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      disabled={unusedCount === 0}
-                                      title={unusedCount === 0 ? noUnusedTitle : undefined}
-                                      onClick={() => {
-                                        const orderNo = order.order_no || order.agent_order_id;
-                                        downloadTextFile(
-                                          `${order.sku_key}-${orderNo}-unused.txt`,
-                                          buildOrderDeliverySpeech(order, aftersaleTip)
-                                        );
-                                        pushToast(
-                                          `已下载 ${unusedCount} 张未核销有效码 TXT`,
-                                          "success"
-                                        );
-                                      }}
-                                    >
-                                      <CastoriceIcon name="download" size={14} />
-                                      <span>下载 TXT ({unusedCount})</span>
-                                    </button>
+                                    <GlassTooltip content={unusedCount === 0 ? noUnusedTitle : null}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        disabled={unusedCount === 0}
+                                        onClick={() =>
+                                          void handleCopyText(
+                                            buildOrderDeliverySpeech(order, aftersaleTip),
+                                            `已复制 ${unusedCount} 张未使用有效码发货话术`
+                                          )
+                                        }
+                                      >
+                                        <span>复制发货话术 ({unusedCount})</span>
+                                      </button>
+                                    </GlassTooltip>
+                                    <GlassTooltip content={unusedCount === 0 ? noUnusedTitle : null}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={unusedCount === 0}
+                                        onClick={() =>
+                                          void handleCopyText(
+                                            buildOrderExportWithUrl(order),
+                                            `已复制 ${unusedCount} 张未使用兑换码和提货链接`
+                                          )
+                                        }
+                                      >
+                                        <span>复制码+链接 ({unusedCount})</span>
+                                      </button>
+                                    </GlassTooltip>
+                                    <GlassTooltip content={unusedCount === 0 ? noUnusedTitle : null}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={unusedCount === 0}
+                                        onClick={() =>
+                                          void handleCopyText(
+                                            buildOrderExportCodeOnly(order),
+                                            `已复制 ${unusedCount} 张未使用纯兑换码`
+                                          )
+                                        }
+                                      >
+                                        <span>仅复制兑换码 ({unusedCount})</span>
+                                      </button>
+                                    </GlassTooltip>
+                                    <GlassTooltip content={unusedCount === 0 ? noUnusedTitle : null}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={unusedCount === 0}
+                                        onClick={() =>
+                                          void handleCopyText(
+                                            buildOrderExportLdxp(order),
+                                            `已复制 ${unusedCount} 张链动小铺直粘格式`
+                                          )
+                                        }
+                                      >
+                                        <span>复制链动小铺直粘 ({unusedCount})</span>
+                                      </button>
+                                    </GlassTooltip>
+                                    <GlassTooltip content={unusedCount === 0 ? noUnusedTitle : null}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={unusedCount === 0}
+                                        onClick={() => {
+                                          const orderNo = order.order_no || order.agent_order_id;
+                                          downloadTextFile(
+                                            `${order.sku_key}-${orderNo}-unused.txt`,
+                                            buildOrderDeliverySpeech(order, aftersaleTip)
+                                          );
+                                          pushToast(
+                                            `已下载 ${unusedCount} 张未使用有效码 TXT`,
+                                            "success"
+                                          );
+                                        }}
+                                      >
+                                        <CastoriceIcon name="download" size={14} />
+                                        <span>下载 TXT ({unusedCount})</span>
+                                      </button>
+                                    </GlassTooltip>
                                   </div>
                                 </div>
 
@@ -844,9 +912,15 @@ export function AgentOrdersSection({
                                         className="inset-panel agent-order-code-card"
                                       >
                                         <div className="row-between">
-                                          <code className="mono" style={{ fontWeight: 700 }}>
-                                            {codeItem.code}
-                                          </code>
+                                          <span className="ops-code-cell">
+                                            <code className="ops-code-pill">{codeItem.code}</code>
+                                            <CopyButton
+                                              text={codeItem.code}
+                                              label="复制码"
+                                              variant="ghost"
+                                              toastMessage={`已复制兑换码 ${codeItem.code}`}
+                                            />
+                                          </span>
                                           <ToneBadge
                                             tone={codeMeta.tone}
                                             label={codeMeta.label}
@@ -858,7 +932,7 @@ export function AgentOrdersSection({
                                               ? `买家：${codeItem.buyer_email_masked}`
                                               : codeItem.updated_at
                                               ? `更新：${formatDateTime(codeItem.updated_at)}`
-                                              : "等待买家自助核销"}
+                                              : "等买家自助提货"}
                                           </span>
                                           <CopyButton
                                             text={redeemUrl}
@@ -930,44 +1004,54 @@ export function AgentOrdersSection({
             </div>
           </div>
         </section>
+        </div>
       ) : (
-        <section className="card stack-sm">
-          <div className="agent-toolbar">
-            <select
-              className="select"
-              style={{ width: "auto", minWidth: 160 }}
-              value={ledgerTypeFilter}
-              onChange={(event) => setLedgerTypeFilter(event.target.value)}
-            >
-              <option value="">全部收支类型</option>
-              <option value="recharge">收款充值</option>
-              <option value="debit">提货扣款</option>
-              <option value="refund">未用退回</option>
-              <option value="adjust_credit">人工补差</option>
-              <option value="adjust_debit">人工扣减</option>
-            </select>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={ledgerLoading}
-              onClick={() => void loadLedger()}
-            >
-              <CastoriceIcon name="refresh" size={15} spin={ledgerLoading} />
-              <span>刷新流水</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={exportingLedgerCsv || ledgerTotal === 0}
-              onClick={() => void handleExportLedgerCsv()}
-            >
-              <CastoriceIcon name="download" size={15} />
-              <span>{exportingLedgerCsv ? "导出中..." : "导出流水 CSV"}</span>
-            </button>
+        <div className="stack-sm">
+          <div className="ops-orders-filter-bar">
+            <div className="ops-orders-filter-row ops-orders-filter-row--controls">
+              <select
+                className="select"
+                aria-label="筛选流水类型"
+                style={{ maxWidth: 200 }}
+                value={ledgerTypeFilter}
+                onChange={(event) => setLedgerTypeFilter(event.target.value)}
+              >
+                <option value="">全部收支类型</option>
+                <option value="recharge">收款充值</option>
+                <option value="debit">提货扣款</option>
+                <option value="refund">未用退回</option>
+                <option value="adjust_credit">人工补差</option>
+                <option value="adjust_debit">人工扣减</option>
+              </select>
+              <div className="row" style={{ gap: 8, marginLeft: "auto", flexWrap: "wrap" }}>
+                <span className="field-hint ops-tabular">
+                  共 <strong>{ledgerTotal}</strong> 条收支记录
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={ledgerLoading}
+                  onClick={() => void loadLedger()}
+                >
+                  <CastoriceIcon name="refresh" size={15} spin={ledgerLoading} />
+                  <span>刷新流水</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={exportingLedgerCsv || ledgerTotal === 0}
+                  onClick={() => void handleExportLedgerCsv()}
+                >
+                  <CastoriceIcon name="download" size={15} />
+                  <span>{exportingLedgerCsv ? "导出中..." : "导出流水 CSV"}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="automation-table-wrap">
-            <table className="data-table">
+          <section className="card ops-card stack-sm">
+          <div className="ops-table-wrap">
+            <table className="ops-table">
               <thead>
                 <tr>
                   <th>时间</th>
@@ -981,14 +1065,20 @@ export function AgentOrdersSection({
               <tbody>
                 {ledgerLoading && ledgerList.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: "center", padding: "24px 12px" }}>
-                      正在加载钱包收支流水...
+                    <td colSpan={6}>
+                      <div className="ops-empty-state">
+                        <CastoriceIcon name="refresh" size={20} spin />
+                        <span>正在加载钱包收支流水...</span>
+                      </div>
                     </td>
                   </tr>
                 ) : ledgerList.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: "center", padding: "24px 12px" }}>
-                      暂无钱包收支记录
+                    <td colSpan={6}>
+                      <div className="ops-empty-state">
+                        <p className="ops-empty-state-title">暂无钱包收支记录</p>
+                        <span>充值入账、下单扣款与未用码退回记录将实时展示在此处</span>
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -1069,11 +1159,12 @@ export function AgentOrdersSection({
             </div>
           </div>
         </section>
+        </div>
       )}
 
       <ConfirmDialog
         open={Boolean(refundTarget)}
-        title="确认作废未核销兑换码并退回余额？"
+        title="确认作废未使用兑换码并退回余额？"
         confirmLabel={`确认作废并退回 ${formatFen(refundTargetEstFen)}`}
         confirmVariant="danger"
         busy={refunding}
@@ -1097,8 +1188,8 @@ export function AgentOrdersSection({
               当前还有 <strong>{refundTargetUnusedCount} 张</strong> 未兑换（unused）卡密。
             </p>
             <p className="field-hint">
-              确认后这些未核销码将立刻作废不可再使用，按原单拿货价预计原路退回{" "}
-              <strong>{formatFen(refundTargetEstFen)}</strong> 至你的代理钱包（已兑换或履约中的码会自动跳过）。
+              确认后这些未用码将立刻作废不可再使用，按原单拿货价预计原路退回{" "}
+              <strong>{formatFen(refundTargetEstFen)}</strong> 至你的代理钱包（已经领走或发货中的码会自动跳过）。
             </p>
             <div className="field-group">
               <label className="field-label" htmlFor="agent-refund-note">

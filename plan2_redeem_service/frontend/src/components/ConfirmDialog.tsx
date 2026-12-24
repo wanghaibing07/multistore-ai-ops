@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
-import { CastoriceIcon } from "./CastoriceIcon";
+import { useId, type ReactNode } from "react";
+import { AlertCircle, AlertTriangle, Loader2, ShieldAlert, X } from "lucide-react";
+import { useNativeDialog } from "./useNativeDialog";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -28,96 +29,56 @@ export function ConfirmDialog({
   onClose,
   children,
 }: ConfirmDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    const handleCancel = (event: Event) => {
-      if (busy) {
-        event.preventDefault();
-        return;
-      }
-      onClose();
-    };
-
-    const handleClose = () => {
-      dialog.returnValue = "";
-      onClose();
-    };
-
-    dialog.addEventListener("cancel", handleCancel);
-    dialog.addEventListener("close", handleClose);
-    return () => {
-      dialog.removeEventListener("cancel", handleCancel);
-      dialog.removeEventListener("close", handleClose);
-    };
-  }, [busy, onClose]);
-
-  const handleBackdropClick = (event: React.MouseEvent<HTMLDialogElement>) => {
-    if (busy) return;
-    const dialog = dialogRef.current;
-    if (!dialog || event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const clickedOutside =
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom;
-    if (clickedOutside) {
-      dialog.close();
-    }
-  };
+  const { dialogRef, handlePointerDown, handleClick, requestClose } = useNativeDialog({
+    open,
+    busy,
+    onClose,
+  });
 
   return (
     <dialog
       ref={dialogRef}
       className="native-dialog"
       aria-labelledby={titleId}
-      onClick={handleBackdropClick}
+      onPointerDown={handlePointerDown}
+      onClick={handleClick}
     >
       <div className="dialog-body">
         <div className="dialog-header">
           <div className="dialog-title-row">
-            <CastoriceIcon
-              name={confirmVariant === "danger" ? "admin-alert" : "alert"}
-              size={confirmVariant === "danger" ? 26 : 22}
-              style={{ flex: "0 0 auto" }}
-            />
-            <h3 id={titleId} className="card-title" style={{ fontSize: 16.5 }}>
+            <span
+              className={`dialog-title-icon ${
+                confirmVariant === "danger" ? "is-danger" : "is-info"
+              }`}
+              aria-hidden="true"
+            >
+              {confirmVariant === "danger" ? (
+                <AlertTriangle size={16} strokeWidth={2.2} />
+              ) : (
+                <ShieldAlert size={16} strokeWidth={2.2} />
+              )}
+            </span>
+            <h3 id={titleId} className="dialog-title">
               {title}
             </h3>
           </div>
           <button
             type="button"
-            className="btn btn-ghost btn-icon"
+            className="btn btn-ghost btn-icon dialog-close-btn"
             aria-label="关闭弹窗"
             disabled={busy}
-            onClick={() => dialogRef.current?.close()}
+            onClick={requestClose}
           >
-            <CastoriceIcon name="close" size={19} />
+            <X size={17} />
           </button>
         </div>
 
-        <div className="stack-sm">{children}</div>
+        <div className="dialog-content stack-sm">{children}</div>
 
         {errorMessage && (
           <div className="dialog-inline-error" role="alert">
-            <CastoriceIcon name="alert" size={16} style={{ flex: "0 0 auto" }} />
+            <AlertCircle size={15} style={{ flex: "0 0 auto" }} />
             <span>{errorMessage}</span>
           </div>
         )}
@@ -128,7 +89,7 @@ export function ConfirmDialog({
             className="btn btn-secondary"
             autoFocus
             disabled={busy}
-            onClick={() => dialogRef.current?.close()}
+            onClick={requestClose}
           >
             {cancelLabel}
           </button>
@@ -143,7 +104,7 @@ export function ConfirmDialog({
           >
             {busy ? (
               <>
-                <CastoriceIcon name="refresh" size={16} spin />
+                <Loader2 size={15} className="spin" />
                 <span>处理中...</span>
               </>
             ) : (

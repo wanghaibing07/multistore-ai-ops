@@ -1,158 +1,623 @@
+/* =========================================================================
+   Porcelain Studio — Buyer Redeem Detail (/r/:code)
+   Apple Wallet / Stripe Checkout / 1Password inspired clarity
+   ========================================================================= */
+
 .buyer-page.redeem-page {
-  --accent: #6935ae;
-  --accent-hover: #502791;
-  --focus-ring: #6935ae;
-  --ink-1: #281d3b;
-  --ink-2: #493d5b;
-  --ink-3: #605472;
-  --r-sm: 10px;
-  --panel-2: #f6f3fa;
-  background: #f4f1f9;
+  background-color: var(--page, var(--surface-canvas, #f6f5fa));
   overflow-wrap: anywhere;
 }
 
-.redeem-branded::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background: url("/media/preview.jpg") center / cover;
-  opacity: .16;
-  pointer-events: none;
+.buyer-page.redeem-page.is-whitelabel {
+  background-color: var(--surface-canvas-whitelabel, #f6f7f8);
+}
+
+.buyer-page.redeem-page.redeem-branded {
+  background-color: transparent;
 }
 
 .redeem-page .buyer-container {
+  position: relative;
+  z-index: 2;
   max-width: 684px;
-  gap: 12px;
-}
-
-.redeem-page .buyer-topbar,
-.redeem-page .card {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 0;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 6px 28px -14px rgb(60 35 85 / 20%);
+  gap: 14px;
 }
 
 .redeem-page .buyer-topbar {
   background: transparent;
-  box-shadow: none;
-  padding: 0 4px;
-  min-height: 44px;
-}
-
-.redeem-page .buyer-topbar-actions { flex-shrink: 0; }
-.redeem-page .buyer-topbar .btn-ghost { background: #fffcff; }
-.redeem-page .btn { clip-path: none; border-radius: 10px; white-space: normal; line-height: 1.4; }
-.redeem-page .btn-primary:not(:disabled):not(.is-success):not(.is-error) {
-  background: var(--accent);
-  color: #fff;
   border: 0;
   box-shadow: none;
+  padding: 2px;
+  min-height: 44px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
+
+.redeem-page .buyer-topbar-actions {
+  flex-shrink: 0;
+}
+
+.redeem-page .buyer-topbar .btn-ghost {
+  background: var(--surface-card, #ffffff);
+  border: 1px solid var(--stroke-default, rgba(15, 23, 42, 0.09));
+  color: var(--text-secondary, #4b5563);
+  box-shadow: var(--elev-1);
+}
+
+.redeem-page .buyer-topbar .btn-ghost:hover {
+  background: var(--surface-hover, #f5f5fa);
+  border-color: var(--stroke-strong, rgba(15, 23, 42, 0.16));
+  color: var(--text-primary, #111827);
+}
+
+.redeem-page .card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--stroke-default, rgba(15, 23, 42, 0.09));
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface-card, #ffffff);
+  box-shadow: var(--elev-1);
+}
+
+.redeem-branded .card {
+  background: rgba(255, 254, 255, 0.87);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  border-radius: 16px;
+  backdrop-filter: blur(22px) saturate(148%);
+  -webkit-backdrop-filter: blur(22px) saturate(148%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 14px 34px -16px rgba(48, 30, 88, 0.14),
+    0 3px 10px -4px rgba(15, 23, 42, 0.06);
+}
+
+.redeem-branded .buyer-topbar .brand-lockup {
+  padding: 5px 14px 5px 7px;
+  border-radius: 999px;
+  background: rgba(255, 254, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(18px) saturate(148%);
+  -webkit-backdrop-filter: blur(18px) saturate(148%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 18px -10px rgba(48, 30, 88, 0.14);
+}
+
+.redeem-branded .buyer-topbar .btn-ghost {
+  background: rgba(255, 254, 255, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(18px) saturate(148%);
+  -webkit-backdrop-filter: blur(18px) saturate(148%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 16px -10px rgba(48, 30, 88, 0.14);
+}
+
+.redeem-branded .buyer-topbar .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(91, 53, 181, 0.24);
+}
+
+.redeem-branded .footer-links {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-self: center;
+  margin-top: 4px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 254, 255, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px) saturate(142%);
+  -webkit-backdrop-filter: blur(16px) saturate(142%);
+  box-shadow: 0 6px 18px -12px rgba(48, 30, 88, 0.14);
+  color: var(--text-secondary, #4b5563);
+}
+
+.redeem-page .btn {
+  clip-path: none;
+  border-radius: var(--radius-sm, 8px);
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.redeem-page .btn-primary:not(:disabled):not(.is-success):not(.is-error) {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
 .redeem-page .btn-primary:hover:not(:disabled):not(.is-success):not(.is-error) {
   background: var(--accent-hover);
 }
-.redeem-page .btn-primary:focus-visible { outline: 2px solid var(--accent); }
-.redeem-page .btn-secondary { color: var(--accent); box-shadow: none; }
-.redeem-page .card.voucher-summary-card {
-  gap: 4px;
-  padding: 18px 26px 10px;
-  margin-top: 0;
+
+.redeem-page .btn-primary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
+
+.redeem-page .btn-secondary {
+  background: var(--surface-card, #ffffff);
+  border: 1px solid var(--stroke-default, rgba(15, 23, 42, 0.09));
+  color: var(--text-primary, #111827);
+  box-shadow: var(--elev-1);
+}
+
+.redeem-page .btn-secondary:hover:not(:disabled) {
+  background: var(--surface-hover, #f5f5fa);
+  border-color: var(--stroke-strong, rgba(15, 23, 42, 0.16));
+}
+
+/* =========================================================================
+   Unified Voucher Header Card
+   ========================================================================= */
+.redeem-page .card.voucher-summary-card {
+  gap: 14px;
+  padding: 20px 24px 18px;
+  margin-top: 0;
+  border-radius: var(--radius-lg, 16px);
+  box-shadow: var(--elev-2);
+}
+
 .redeem-page .voucher-head {
-  flex-direction: row;
-  text-align: left;
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px 12px;
   align-items: center;
   justify-content: space-between;
+  text-align: left;
   padding: 0;
 }
+
 .redeem-page .voucher-head h1 {
   flex: 1 1 200px;
-  font-size: 18px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  color: var(--text-primary, #111827);
   text-wrap: pretty;
 }
-.redeem-page .voucher-meta-bar,
-.redeem-page .voucher-code-pill,
-.redeem-page .voucher-meta-bar > button {
+
+.redeem-page .voucher-meta-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-sunken, #f2f3f7);
+  border: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+  font-size: 13px;
+  color: var(--text-muted, #6b7280);
+}
+
+.redeem-page .voucher-code-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex: 1 1 180px;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
-  box-shadow: none;
-  font-size: 13px;
-  gap: 8px;
+  color: var(--text-muted, #6b7280);
 }
-.redeem-page .voucher-meta-bar { justify-content: space-between; }
-.redeem-page .voucher-code-pill { color: var(--ink-3); }
-.redeem-page .voucher-code-value {
-  font-size: 14px;
-  letter-spacing: 0;
-  white-space: normal;
-  color: inherit;
-}
-.redeem-page .voucher-meta-bar > button { padding-inline: 4px; flex-shrink: 0; }
-.redeem-page .voucher-code-label { flex-shrink: 0; }
-.redeem-page .voucher-code-pill { min-width: 0; }
-.redeem-page .redeem-stagger-block { animation: none; }
 
+.redeem-page .voucher-code-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted, #6b7280);
+}
+
+.redeem-page .voucher-code-value {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: var(--text-primary, #111827);
+  user-select: all;
+}
+
+.redeem-page .voucher-meta-bar > .btn {
+  flex-shrink: 0;
+}
+
+.redeem-page .stepper {
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.redeem-page .stepper-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-sunken, #f2f3f7);
+  border: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+  color: var(--text-muted, #6b7280);
+  font-size: 12.5px;
+}
+
+.redeem-page .stepper-item[aria-current="step"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.redeem-page .stepper-item.is-done {
+  background: var(--tone-success-bg, #ecfdf5);
+  border-color: var(--tone-success-border, rgba(5, 150, 105, 0.26));
+  color: var(--tone-success, #047857);
+}
+
+.redeem-page .redeem-stagger-block {
+  animation: none;
+}
+
+/* =========================================================================
+   Porcelain Vault — Direct Account 3-Step Guided Delivery & Slot Completion
+   ========================================================================= */
+.redeem-page .card.vault-card {
+  padding: 24px;
+  gap: 20px;
+  border-radius: var(--radius-lg, 16px);
+  box-shadow: var(--elev-2);
+}
+
+.vault-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+}
+
+.vault-header-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.vault-header-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm, 8px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: var(--tone-success-bg, #ecfdf5);
+  border: 1px solid var(--tone-success-border, rgba(5, 150, 105, 0.26));
+  color: var(--tone-success, #047857);
+}
+
+.vault-header-icon.is-chibi {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft, rgba(91, 53, 181, 0.075));
+  border-color: var(--accent-border, rgba(91, 53, 181, 0.22));
+}
+
+.callout-chibi,
+.totp-live-chibi {
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+.vault-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.vault-header-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary, #111827);
+}
+
+.vault-header-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted, #6b7280);
+}
+
+.vault-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.vault-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vault-step + .vault-step {
+  padding-top: 20px;
+  border-top: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+}
+
+.vault-step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.vault-step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.vault-step-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vault-step-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary, #111827);
+}
+
+.vault-step-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted, #6b7280);
+}
+
+.vault-cred-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vault-cred-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 13px 15px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-card, #ffffff);
+  border: 1px solid var(--stroke-default, rgba(15, 23, 42, 0.09));
+  box-shadow: var(--elev-1);
+}
+
+.vault-cred-row--secondary {
+  background: var(--surface-sunken, #f2f3f7);
+  border-color: var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+  box-shadow: none;
+}
+
+.vault-cred-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.vault-cred-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted, #6b7280);
+}
+
+.vault-cred-value {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-primary, #111827);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+
+.vault-cred-value.is-masked {
+  letter-spacing: 0.14em;
+  color: var(--text-secondary, #4b5563);
+  user-select: none;
+}
+
+.vault-cred-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted, #6b7280);
+  margin-top: 2px;
+}
+
+.vault-cred-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.vault-reveal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vault-totp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+
+.vault-totp-action {
+  flex-shrink: 0;
+}
+
+.vault-utility-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vault-support-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+  font-size: 13px;
+  color: var(--text-muted, #6b7280);
+}
+
+/* =========================================================================
+   Family / Exclusive / Slot Forms
+   ========================================================================= */
 .redeem-page .family-form {
-  padding: 24px 28px;
+  padding: 24px 26px;
   font-size: 15px;
   line-height: 1.65;
-  color: var(--ink-2);
+  color: var(--text-secondary, #4b5563);
 }
-.family-intro h2, .family-wait h2 { font-size: 22px; }
-.family-intro p, .family-wait p { margin-top: 8px; }
-.family-intro p, .family-next, .family-details, .buyer-status-check {
-  color: var(--ink-3);
+
+.family-intro h2,
+.family-wait h2 {
+  font-size: 21px;
+  color: var(--text-primary, #111827);
+}
+
+.family-intro p,
+.family-wait p {
+  margin-top: 8px;
+}
+
+.family-intro p,
+.family-next,
+.family-details,
+.buyer-status-check {
+  color: var(--text-muted, #6b7280);
   font-size: 14px;
 }
+
 .redeem-page .exclusive-step-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  padding: 20px 0;
+  padding: 18px 0;
   border: 0;
-  border-bottom: 1px solid #ebe6f1;
+  border-bottom: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
   border-radius: 0;
   box-shadow: none;
   background: transparent;
 }
+
 .exclusive-step-card h3 {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 17px;
+  font-size: 16.5px;
+  color: var(--text-primary, #111827);
 }
+
 .exclusive-step-card h3 span {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   color: var(--accent);
-  background: #f1eafb;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   border-radius: 50%;
-  font-size: 15px;
+  font-size: 13.5px;
+  font-weight: 700;
 }
-.exclusive-step-card:has(> h3:only-child) { padding-block: 14px; }
-.exclusive-step-card h3:only-child { color: var(--ink-3); }
-.redeem-page .input { background: #fcfbfe; border-color: #bab0c8; font-size: 16px; }
-.redeem-page .input::placeholder { color: #756780; }
-.redeem-page .field-helper, .redeem-page .field-hint { font-size: 14px; color: var(--ink-3); }
+
+.exclusive-step-card:has(> h3:only-child) {
+  padding-block: 14px;
+}
+
+.exclusive-step-card h3:only-child {
+  color: var(--text-muted, #6b7280);
+}
+
+.redeem-page .input {
+  background: var(--surface-card, #ffffff);
+  border-color: var(--stroke-strong, rgba(15, 23, 42, 0.16));
+  font-size: 15.5px;
+}
+
+.redeem-page .input::placeholder {
+  color: var(--text-subtle, #9ca3af);
+}
+
+.redeem-page .field-helper,
+.redeem-page .field-hint {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-muted, #6b7280);
+}
+
 .redeem-page .exclusive-step-card > .field-hint {
   padding: 10px 12px;
-  background: #fff6e7;
-  border-radius: 10px;
-  color: #75410c;
+  background: var(--tone-warn-bg, #fffbeb);
+  border: 1px solid var(--tone-warn-border, rgba(217, 119, 6, 0.28));
+  border-radius: var(--radius-sm, 8px);
+  color: var(--tone-warn, #b45309);
 }
-.redeem-page .payment-example-trigger { min-height: 44px; color: var(--accent); }
-.redeem-page summary { cursor: pointer; padding-block: 10px; color: var(--accent); font-weight: 600; }
+
+.redeem-page .payment-example-trigger {
+  min-height: 44px;
+  color: var(--accent);
+}
+
+.redeem-page summary {
+  cursor: pointer;
+  padding-block: 8px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .family-check {
   display: flex;
   align-items: flex-start;
@@ -160,8 +625,9 @@
   padding-block: 10px;
   cursor: pointer;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-primary, #111827);
 }
+
 .family-check input {
   width: 19px;
   height: 19px;
@@ -169,36 +635,128 @@
   accent-color: var(--accent);
   margin: 3px 0 0;
 }
-.family-check:has(:disabled) { color: var(--ink-3); cursor: default; }
-.family-check:has(:checked) { color: var(--up); }
+
+.family-check:has(:disabled) {
+  color: var(--text-muted, #6b7280);
+  cursor: default;
+}
+
+.family-check:has(:checked) {
+  color: var(--tone-success, #047857);
+}
+
 .family-recipient {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  background: #f5f0fb;
+  background: var(--surface-sunken-tint, #f4f2fa);
+  border: 1px solid var(--accent-border);
   padding: 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm, 8px);
 }
-.family-recipient div { flex: 1 1 240px; min-width: 0; }
-.family-recipient strong { display: block; user-select: all; color: var(--ink-1); }
-.family-recipient span { font-size: 14px; }
-.family-next { padding-top: 14px; }
-.family-form > button { margin-top: 10px; }
-.family-error { color: var(--down); }
-.buyer-status-check { padding-inline: 8px; }
-.buyer-status-check:empty { display: none; }
-.redeem-page .family-wait p { color: var(--ink-2); }
-.redeem-page .family-details { border-top: 1px solid var(--border); padding-top: 6px; }
-.redeem-page .payment-confirm-email-highlight { background: #f7f3fc; border: 0; }
+
+.family-recipient div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.family-recipient strong {
+  display: block;
+  user-select: all;
+  color: var(--text-primary, #111827);
+}
+
+.family-recipient span {
+  font-size: 13.5px;
+  color: var(--text-secondary, #4b5563);
+}
+
+.family-next {
+  padding-top: 14px;
+}
+
+.family-form > button {
+  margin-top: 10px;
+}
+
+.family-error {
+  color: var(--tone-danger, #be123c);
+}
+
+.buyer-status-check {
+  padding-inline: 4px;
+}
+
+.buyer-status-check:empty {
+  display: none;
+}
+
+.redeem-page .family-wait p {
+  color: var(--text-secondary, #4b5563);
+}
+
+.redeem-page .family-details {
+  border-top: 1px solid var(--stroke-subtle, rgba(15, 23, 42, 0.06));
+  padding-top: 8px;
+}
+
+.redeem-page .payment-confirm-email-highlight {
+  background: var(--surface-sunken-tint, #f4f2fa);
+  border: 1px solid var(--accent-border);
+}
 
 @media (max-width: 600px) {
-  .redeem-page .card.voucher-summary-card { padding: 14px 16px 6px; }
-  .redeem-page .family-form { padding: 18px 16px; }
-  .redeem-page .voucher-head h1 { font-size: 16px; flex-basis: 180px; }
-  .family-intro h2, .family-wait h2 { font-size: 20px; }
-  .family-recipient button { width: 100%; }
-  .redeem-page .row { gap: 8px; }
-  .redeem-page .btn { padding-inline: 12px; }
-  .redeem-page .exclusive-step-card { gap: 8px; padding-block: 16px; }
+  .redeem-page .card.voucher-summary-card {
+    padding: 16px;
+  }
+
+  .redeem-page .card.vault-card {
+    padding: 18px 16px;
+  }
+
+  .redeem-page .family-form {
+    padding: 18px 16px;
+  }
+
+  .redeem-page .voucher-head h1 {
+    font-size: 17px;
+    flex-basis: 180px;
+  }
+
+  .family-intro h2,
+  .family-wait h2 {
+    font-size: 19px;
+  }
+
+  .family-recipient button {
+    width: 100%;
+  }
+
+  .vault-cred-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .vault-totp-action {
+    width: 100%;
+  }
+
+  .vault-totp-action .btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .redeem-page .row {
+    gap: 8px;
+  }
+
+  .redeem-page .btn {
+    padding-inline: 12px;
+  }
+
+  .redeem-page .exclusive-step-card {
+    gap: 8px;
+    padding-block: 16px;
+  }
 }

@@ -23,9 +23,11 @@ import {
 } from "../../api/agentClient";
 import { CastoriceIcon, type CastoriceIconName } from "../../components/CastoriceIcon";
 import { CopyButton } from "../../components/CopyButton";
+import { GlassTooltip } from "../../components/GlassTooltip";
+import { RollingNumber, RollingNumberGroup } from "../../components/RollingNumber";
 import { ToneBadge } from "../../components/StatusBadge";
 import { useToast } from "../../components/ToastProvider";
-import { WallpaperMotionToggle } from "../../components/BuyerWallpaper";
+import type { Format } from "@number-flow/react";
 import type {
   AgentAccount,
   AgentCatalogItem,
@@ -48,14 +50,28 @@ import {
   getSkuShortLabel,
 } from "../../utils/format";
 import { isImeComposing } from "../../utils/ime";
+import { useDocumentFavicon } from "../../utils/favicon";
 import { SKU_PROFILES } from "../../utils/skuProfiles";
 import "../../styles/admin-glass.css";
+import "../../styles/admin-ui-primitives.css";
+import "../../styles/agent-portal.css";
 import { AdminWallpaperBackdrop } from "../admin/AdminWallpaperBackdrop";
 import { AgentApiHubSection } from "./AgentApiHubSection";
 import { AgentOrdersSection, type OrdersSubView } from "./AgentOrdersSection";
 
 type AgentTab = "overview" | "order" | "orders" | "api";
 type DeliveryPreviewFormat = "speech" | "with_url" | "code_only" | "ldxp";
+
+const YUAN_ROLL_FORMAT: Format = {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: false,
+};
+
+const COUNT_ROLL_FORMAT: Format = {
+  maximumFractionDigits: 0,
+  useGrouping: false,
+};
 
 const DELIVERY_FORMAT_LABELS: Record<DeliveryPreviewFormat, string> = {
   speech: "成品发货话术",
@@ -116,7 +132,7 @@ function getSkuReferenceSla(item: AgentCatalogItem): string {
   if (format === "api_relay") return "现货秒出 API Key · 1 分钟内";
   if (format === "voucher") return "现货秒出券码 · 1 分钟内";
   if (productType === "account") return "成品号现货秒发 · 1 分钟内";
-  return "自动排队履约 · 实时更新进度";
+  return "自动排队发货 · 实时更新进度";
 }
 
 const PUBLIC_SHOWCASE_BENEFITS: Array<{
@@ -132,12 +148,12 @@ const PUBLIC_SHOWCASE_BENEFITS: Array<{
   {
     icon: "refresh",
     title: "未用码原路退款",
-    desc: "买家取消订单或平台调价时，未核销的兑换码可一键作废，按原单拿货价即时退回钱包余额。",
+    desc: "买家取消订单或平台调价时，未使用的兑换码可一键作废，按原单拿货价即时退回钱包余额。",
   },
   {
     icon: "shield",
     title: "独立白标提货页",
-    desc: "代理订单全程展示中性白标自助核销页，支持自定义售后提示语，不透出主站品牌与私人引流。",
+    desc: "代理订单全程展示中性无品牌自助提货页，支持自定义售后提示语，不透出主站品牌与私人引流。",
   },
   {
     icon: "terminal",
@@ -245,6 +261,7 @@ function getOrderStatusMeta(status: string): {
 }
 
 export function AgentPortalPage() {
+  useDocumentFavicon("agent");
   const { pushToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -466,9 +483,9 @@ export function AgentPortalPage() {
         username: usernameTrimmed,
         password: loginPassword,
       });
+      const profile = await getAgentMe(loginRes.token);
       writeAgentToken(loginRes.token);
       setToken(loginRes.token);
-      const profile = await getAgentMe(loginRes.token);
       setMe(profile);
       setLoginPassword("");
       pushToast(`欢迎回来，${getAgentDisplayName(profile.agent)}`, "success");
@@ -625,7 +642,7 @@ export function AgentPortalPage() {
       );
       pushToast(
         res.idempotent_replay
-          ? "命中相同外部单号幂等回放，已展示原订单发货信息"
+          ? "同单号防重命中，已直接显示原订单发货信息（未重复扣款）"
           : `提货成功，共出码 ${res.order.codes.length} 张`,
         "success"
       );
@@ -648,10 +665,10 @@ export function AgentPortalPage() {
   if (!isAuthenticated || !token || !me) {
     return (
       <div className="admin-glass-stage agent-portal-stage">
-        <AdminWallpaperBackdrop variant="login" />
+        <AdminWallpaperBackdrop variant="agent-login" />
         {checkingSession ? (
           <div className="login-shell">
-            <div className="login-card card admin-login-panel stack">
+            <div className="login-card agent-login-porcelain stack">
               <div className="skeleton" style={{ height: 26, width: "55%" }} />
               <div className="skeleton" style={{ height: 18, width: "80%" }} />
               <div className="skeleton" style={{ height: 48, width: "100%" }} />
@@ -660,49 +677,65 @@ export function AgentPortalPage() {
         ) : (
           <div className="agent-public-shell">
             <div className="agent-public-topbar">
-              <div className="row-between">
-                <Link to="/" className="btn btn-ghost btn-sm">
-                  <CastoriceIcon name="arrow-left" size={17} />
+              <div className="agent-public-brand">
+                <span className="agent-public-brand-icon" aria-hidden="true">
+                  <CastoriceIcon name="admin-wallet" size={18} />
+                </span>
+                <div>
+                  <div className="agent-public-brand-name">AI 货源分销云台</div>
+                  <div className="agent-public-brand-tag">B2B 货源直供 · 自动化发卡门户</div>
+                </div>
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <span className="agent-portal-identity-badge">B2B 合作通道</span>
+                <Link to="/" className="btn btn-secondary btn-sm">
+                  <CastoriceIcon name="arrow-left" size={15} />
                   <span>返回自助提货首页</span>
                 </Link>
-                <div className="row" style={{ gap: 8 }}>
-                  <WallpaperMotionToggle surface="light" />
-                  <span className="agent-portal-identity-badge">分销合作门户</span>
-                </div>
               </div>
             </div>
 
             <div className="agent-public-grid">
-              <section className="card agent-showcase-panel stack" aria-label="分销合作优势与品类一览">
-                <div className="stack-xs">
-                  <h1 className="agent-showcase-title">全品类 AI 货源分销合作工作台</h1>
-                  <p className="card-subtitle">
-                    面向电商卖家、闲鱼/链动小铺商家与自动化发卡团队：预存按单秒出码、独立白标核销页，支持阿奇索与全套 OpenAPI。
+              <section className="agent-showcase-panel" aria-label="分销合作优势与品类一览">
+                <div className="agent-hero-card stack-sm">
+                  <span className="agent-hero-eyebrow">
+                    <CastoriceIcon name="zap" size={13} />
+                    <span>按需预存秒出码 · 独立无品牌提货页</span>
+                  </span>
+                  <h1 className="agent-hero-heading">全品类 AI 货源分销合作工作台</h1>
+                  <p className="agent-hero-desc">
+                    面向电商卖家、闲鱼/链动小铺商家与自动化发卡团队：预存按单秒出码、独立无品牌提货页，支持阿奇索与全套 OpenAPI。
                   </p>
-                </div>
 
-                <div className="agent-benefit-grid">
-                  {PUBLIC_SHOWCASE_BENEFITS.map((item) => (
-                    <div key={item.title} className="agent-benefit-item">
-                      <div className="agent-benefit-head">
-                        <span className="agent-benefit-icon" aria-hidden="true">
-                          <CastoriceIcon name={item.icon} size={18} />
-                        </span>
-                        <strong>{item.title}</strong>
+                  <div className="agent-hero-metrics">
+                    {PUBLIC_SHOWCASE_BENEFITS.map((item) => (
+                      <div key={item.title} className="agent-hero-metric">
+                        <div className="row" style={{ gap: 6, marginBottom: 4 }}>
+                          <CastoriceIcon name={item.icon} size={15} />
+                          <span className="agent-hero-metric-title">{item.title}</span>
+                        </div>
+                        <p className="agent-hero-metric-sub">{item.desc}</p>
                       </div>
-                      <p className="agent-benefit-desc">{item.desc}</p>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
 
-                <div className="stack-xs">
-                  <h2 className="agent-showcase-subhead">热门供货品类与参考交付时效</h2>
-                  <div className="agent-showcase-table-wrap">
-                    <table className="data-table agent-showcase-table">
+                <div className="ops-card stack-sm">
+                  <div className="ops-section-head">
+                    <div>
+                      <h2 className="ops-section-title">热门供货品类与参考交付时效</h2>
+                      <p className="ops-section-sub">
+                        登录后按代理等级查看实时拿货价、建议零售价与单笔上限
+                      </p>
+                    </div>
+                    <ToneBadge tone="success" label="全品类现货直供" />
+                  </div>
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
                       <thead>
                         <tr>
                           <th>主营品类</th>
-                          <th>履约模式</th>
+                          <th>发货方式</th>
                           <th>参考交付时效</th>
                         </tr>
                       </thead>
@@ -713,7 +746,7 @@ export function AgentPortalPage() {
                               <strong>{row.category}</strong>
                             </td>
                             <td>{row.mode}</td>
-                            <td>{row.sla}</td>
+                            <td className="ops-tabular">{row.sla}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -721,39 +754,45 @@ export function AgentPortalPage() {
                   </div>
                 </div>
 
-                <div className="stack-xs">
-                  <h2 className="agent-showcase-subhead">3 步开启自动化分销</h2>
-                  <ol className="agent-onboard-steps">
+                <div className="ops-card stack-sm">
+                  <div className="ops-section-head" style={{ marginBottom: 4 }}>
+                    <h2 className="ops-section-title">3 步开启自动化分销</h2>
+                  </div>
+                  <div className="agent-onboard-strip">
                     {PUBLIC_ONBOARD_STEPS.map((step) => (
-                      <li key={step.step} className="agent-onboard-step">
+                      <div key={step.step} className="agent-onboard-item">
                         <span className="agent-onboard-num" aria-hidden="true">
                           {step.step}
                         </span>
-                        <div>
-                          <strong>{step.title}</strong>
-                          <p className="field-hint">{step.desc}</p>
+                        <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 3 }}>
+                          {step.title}
                         </div>
-                      </li>
+                        <p className="field-hint" style={{ margin: 0 }}>
+                          {step.desc}
+                        </p>
+                      </div>
                     ))}
-                  </ol>
+                  </div>
                 </div>
               </section>
 
               <div className="agent-login-column">
                 <form
-                  className="card admin-login-panel stack"
+                  className="agent-login-porcelain stack"
                   onSubmit={handleLoginSubmit}
                   noValidate
                 >
-                  <div className="admin-login-head">
-                    <span className="admin-login-emblem agent-portal-emblem" aria-hidden="true">
-                      <CastoriceIcon name="admin-wallet" size={38} />
-                    </span>
-                    <div>
-                      <h2 className="card-title">登录代理分销工作台</h2>
-                      <p className="card-subtitle">
-                        输入专属代理账号，自助秒提货、对账与联调自动发货 API
-                      </p>
+                  <div className="agent-login-header">
+                    <div className="row" style={{ gap: 10 }}>
+                      <span className="agent-public-brand-icon" aria-hidden="true">
+                        <CastoriceIcon name="admin-wallet" size={18} />
+                      </span>
+                      <div>
+                        <h2 className="agent-login-title">登录代理分销工作台</h2>
+                        <p className="agent-login-sub">
+                          输入专属代理账号，自助秒提货、对账与联调自动发货 API
+                        </p>
+                      </div>
                     </div>
                   </div>
 
@@ -802,18 +841,22 @@ export function AgentPortalPage() {
                         }}
                         onKeyDown={handleLoginKeyDown}
                       />
-                      <button
-                        type="button"
-                        className="input-action-btn"
-                        aria-label={showLoginPassword ? "隐藏密码" : "显示密码"}
-                        title={showLoginPassword ? "隐藏密码" : "显示密码"}
-                        onClick={() => setShowLoginPassword((prev) => !prev)}
+                      <GlassTooltip
+                        content={showLoginPassword ? "隐藏密码" : "显示密码"}
+                        placement="top"
                       >
-                        <CastoriceIcon
-                          name={showLoginPassword ? "admin-happy" : "chibi-peek"}
-                          size={24}
-                        />
-                      </button>
+                        <button
+                          type="button"
+                          className="input-action-btn"
+                          aria-label={showLoginPassword ? "隐藏密码" : "显示密码"}
+                          onClick={() => setShowLoginPassword((prev) => !prev)}
+                        >
+                          <CastoriceIcon
+                            name={showLoginPassword ? "eye-off" : "eye"}
+                            size={17}
+                          />
+                        </button>
+                      </GlassTooltip>
                     </div>
                     {loginError && (
                       <p id={loginErrorId} className="field-error" role="alert">
@@ -887,7 +930,7 @@ export function AgentPortalPage() {
 
   return (
     <div className="admin-glass-stage agent-portal-stage">
-      <AdminWallpaperBackdrop variant="workspace" />
+      <AdminWallpaperBackdrop variant="agent-workspace" />
       <div className="admin-shell">
         <aside className="admin-rail" aria-label="代理工作台侧栏">
           <div className="admin-rail-top-mobile">
@@ -896,11 +939,11 @@ export function AgentPortalPage() {
               className="admin-rail-brand"
               onClick={() => setActiveTab("overview")}
             >
-              <span className="admin-rail-mark agent-portal-mark" aria-hidden="true">
-                <CastoriceIcon name="admin-wallet" size={30} />
+              <span className="agent-brand-mark" aria-hidden="true">
+                <CastoriceIcon name="admin-wallet" size={20} />
               </span>
               <div>
-                <div className="admin-rail-title">瑕蝶 AI 代理台</div>
+                <div className="admin-rail-title">AI 分销代理台</div>
                 <div className="admin-rail-sub">
                   {agentName} · {getAgentTierLabel(agent.tier)}
                 </div>
@@ -908,15 +951,26 @@ export function AgentPortalPage() {
             </Link>
 
             <div className="admin-mobile-actions">
-              <span className="agent-mobile-balance">{formatFen(agent.balance_fen)}</span>
+              <span className="agent-mobile-wallet-chip" aria-label="当前可用余额">
+                <RollingNumber value={agent.balance_fen / 100} prefix="¥" format={YUAN_ROLL_FORMAT} />
+              </span>
               <button
                 type="button"
-                className="rail-nav-btn"
-                style={{ minHeight: 36, padding: "0 10px" }}
+                className="btn btn-secondary btn-sm"
+                aria-label="刷新余额与库存"
+                title="刷新余额与库存"
+                onClick={handleRefreshAll}
+              >
+                <CastoriceIcon name="refresh" size={15} spin={catalogLoading} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
                 aria-label="退出代理工作台"
+                title="退出代理工作台"
                 onClick={() => clearSession("已退出代理工作台")}
               >
-                <CastoriceIcon name="admin-bye" size={20} />
+                <CastoriceIcon name="admin-bye" size={18} />
               </button>
             </div>
           </div>
@@ -926,7 +980,9 @@ export function AgentPortalPage() {
               <span className="agent-rail-wallet-label">可用余额</span>
               <span className="agent-portal-identity-badge">{getAgentTierLabel(agent.tier)}</span>
             </div>
-            <div className="agent-rail-wallet-amount">{formatFen(agent.balance_fen)}</div>
+            <div className="agent-rail-wallet-amount">
+              <RollingNumber value={agent.balance_fen / 100} prefix="¥" format={YUAN_ROLL_FORMAT} />
+            </div>
             <div className="agent-rail-wallet-meta">
               <span>账号：{agent.username}</span>
               <button type="button" className="issue-inline-action" onClick={handleRefreshAll}>
@@ -962,9 +1018,6 @@ export function AgentPortalPage() {
           </nav>
 
           <div className="admin-rail-footer">
-            <div className="admin-rail-motion-row">
-              <WallpaperMotionToggle surface="light" />
-            </div>
             <button type="button" className="rail-nav-btn" onClick={handleRefreshAll}>
               <span className="rail-nav-left">
                 <CastoriceIcon name="refresh" size={18} />
@@ -987,10 +1040,10 @@ export function AgentPortalPage() {
         <main className="admin-workspace">
           {activeTab === "overview" && (
             <div className="stack">
-              <div className="row-between">
+              <header className="admin-header admin-header--minimal ops-page-header">
                 <div>
-                  <h1 className="admin-page-title">工作台与钱包</h1>
-                  <p className="admin-page-sub">
+                  <h1 className="admin-title">工作台与钱包</h1>
+                  <p className="admin-sub">
                     {agentName}（<code className="mono">{agent.username}</code>）· 随时查看预存余额、支付宝充值与实时动态
                   </p>
                 </div>
@@ -1002,9 +1055,9 @@ export function AgentPortalPage() {
                   <CastoriceIcon name="refresh" size={15} />
                   <span>刷新数据</span>
                 </button>
-              </div>
+              </header>
 
-              <section className="card agent-portal-hero">
+              <section className="card ops-card agent-portal-hero">
                 <div className="agent-portal-hero-main">
                   <div className="row" style={{ gap: 8 }}>
                     <span className="agent-portal-identity-badge">
@@ -1019,7 +1072,9 @@ export function AgentPortalPage() {
                     )}
                   </div>
                   <div className="agent-hero-balance-label">可用预存余额</div>
-                  <div className="agent-hero-balance-value">{formatFen(agent.balance_fen)}</div>
+                  <div className="agent-hero-balance-value">
+                    <RollingNumber value={agent.balance_fen / 100} prefix="¥" format={YUAN_ROLL_FORMAT} />
+                  </div>
                   <div className="agent-hero-actions">
                     <button
                       type="button"
@@ -1040,42 +1095,70 @@ export function AgentPortalPage() {
                   </div>
                 </div>
 
-                <div className="agent-hero-stats">
-                  <div className="inset-panel stack-xs">
-                    <span className="agent-kpi-label">累计充值</span>
-                    <strong className="agent-kpi-value is-success">
-                      {formatFen(agent.total_recharged_fen)}
-                    </strong>
-                    <span className="agent-kpi-sub">支付宝/人工入账总额</span>
+                <RollingNumberGroup>
+                  <div className="agent-hero-stats">
+                    <div className="inset-panel stack-xs">
+                      <span className="agent-kpi-label">累计充值</span>
+                      <strong className="agent-kpi-value is-success">
+                        <RollingNumber
+                          value={agent.total_recharged_fen / 100}
+                          prefix="¥"
+                          format={YUAN_ROLL_FORMAT}
+                        />
+                      </strong>
+                      <span className="agent-kpi-sub">支付宝/人工入账总额</span>
+                    </div>
+                    <div className="inset-panel stack-xs">
+                      <span className="agent-kpi-label">累计提货</span>
+                      <strong className="agent-kpi-value">
+                        <RollingNumber
+                          value={agent.total_spent_fen / 100}
+                          prefix="¥"
+                          format={YUAN_ROLL_FORMAT}
+                        />
+                      </strong>
+                      <span className="agent-kpi-sub">
+                        历史总单数{" "}
+                        <RollingNumber
+                          value={agent.orders_count ?? recentOrders.length}
+                          format={COUNT_ROLL_FORMAT}
+                        />{" "}
+                        单
+                      </span>
+                    </div>
+                    <div className="inset-panel stack-xs">
+                      <span className="agent-kpi-label">今日消耗</span>
+                      <strong className="agent-kpi-value is-highlight">
+                        <RollingNumber
+                          value={me.today_spent_fen / 100}
+                          prefix="¥"
+                          format={YUAN_ROLL_FORMAT}
+                        />
+                      </strong>
+                      <span className="agent-kpi-sub">
+                        今日提货{" "}
+                        <RollingNumber value={me.today_orders_count} format={COUNT_ROLL_FORMAT} /> 单
+                      </span>
+                    </div>
+                    <div className="inset-panel stack-xs">
+                      <span className="agent-kpi-label">开放商品</span>
+                      <strong className="agent-kpi-value">
+                        <RollingNumber value={catalog.length} format={COUNT_ROLL_FORMAT} suffix=" 款" />
+                      </strong>
+                      <span className="agent-kpi-sub">
+                        实时现货{" "}
+                        <RollingNumber
+                          value={catalog.filter((item) => resolveCatalogStockMeta(item).orderable).length}
+                          format={COUNT_ROLL_FORMAT}
+                        />{" "}
+                        款
+                      </span>
+                    </div>
                   </div>
-                  <div className="inset-panel stack-xs">
-                    <span className="agent-kpi-label">累计提货</span>
-                    <strong className="agent-kpi-value">
-                      {formatFen(agent.total_spent_fen)}
-                    </strong>
-                    <span className="agent-kpi-sub">
-                      历史总单数 {agent.orders_count ?? recentOrders.length} 单
-                    </span>
-                  </div>
-                  <div className="inset-panel stack-xs">
-                    <span className="agent-kpi-label">今日消耗</span>
-                    <strong className="agent-kpi-value is-highlight">
-                      {formatFen(me.today_spent_fen)}
-                    </strong>
-                    <span className="agent-kpi-sub">今日提货 {me.today_orders_count} 单</span>
-                  </div>
-                  <div className="inset-panel stack-xs">
-                    <span className="agent-kpi-label">开放商品</span>
-                    <strong className="agent-kpi-value">{catalog.length} 款</strong>
-                    <span className="agent-kpi-sub">
-                      实时现货{" "}
-                      {catalog.filter((item) => resolveCatalogStockMeta(item).orderable).length} 款
-                    </span>
-                  </div>
-                </div>
+                </RollingNumberGroup>
               </section>
 
-              <section ref={rechargeCardRef} className="card agent-recharge-card stack-sm">
+              <section ref={rechargeCardRef} className="card ops-card agent-recharge-card stack-sm">
                 <div className="row-between">
                   <div>
                     <h2 className="card-title">支付宝人工充值入账指引</h2>
@@ -1116,7 +1199,7 @@ export function AgentPortalPage() {
               </section>
 
               <div className="agent-portal-two-col">
-                <section className="card stack-sm">
+                <section className="card ops-card stack-sm">
                   <div className="row-between">
                     <h2 className="card-title">最近 5 笔提货动态</h2>
                     <button
@@ -1162,7 +1245,7 @@ export function AgentPortalPage() {
                   )}
                 </section>
 
-                <section className="card stack-sm">
+                <section className="card ops-card stack-sm">
                   <div className="row-between">
                     <h2 className="card-title">最近 5 笔钱包账单</h2>
                     <button
@@ -1213,15 +1296,15 @@ export function AgentPortalPage() {
 
           {activeTab === "order" && (
             <div className="stack">
-              <div className="row-between">
+              <header className="admin-header admin-header--minimal ops-page-header">
                 <div>
-                  <h1 className="admin-page-title">手动提货台</h1>
-                  <p className="admin-page-sub">
+                  <h1 className="admin-title">手动提货台</h1>
+                  <p className="admin-sub">
                     按代理专属拿货价实时秒出兑换码与成品发货话术，支持链动小铺直粘格式与 TXT 批量导出
                   </p>
                 </div>
                 <div className="row">
-                  <span className="agent-balance-pill">
+                  <span className="agent-mobile-wallet-chip">
                     当前可用余额 <strong>{formatFen(agent.balance_fen)}</strong>
                   </span>
                   <button
@@ -1234,12 +1317,12 @@ export function AgentPortalPage() {
                     <span>刷新现货</span>
                   </button>
                 </div>
-              </div>
+              </header>
 
               {orderResult && (
                 <section
                   ref={deliveryResultRef}
-                  className="card agent-delivery-result stack-sm"
+                  className="card ops-card agent-delivery-result stack-sm"
                   aria-live="polite"
                 >
                   <div className="row-between">
@@ -1251,7 +1334,7 @@ export function AgentPortalPage() {
                         × {orderResult.order.codes.length} 张
                       </strong>
                       {orderResult.idempotent_replay && (
-                        <ToneBadge tone="warning" label="幂等回放 · 未重复扣款" />
+                        <ToneBadge tone="warning" label="同单号防重 · 未重复扣款" />
                       )}
                       <ToneBadge
                         tone="info"
@@ -1320,7 +1403,7 @@ export function AgentPortalPage() {
                     </button>
                   </div>
 
-                  <div className="agent-subtabs" role="tablist" aria-label="交付格式预览切换">
+                  <div className="ops-subtabs" role="tablist" aria-label="交付格式预览切换">
                     {(
                       [
                         ["speech", "成品发货话术"],
@@ -1334,7 +1417,7 @@ export function AgentPortalPage() {
                         type="button"
                         role="tab"
                         aria-selected={deliveryPreviewTab === key}
-                        className={`filter-pill ${deliveryPreviewTab === key ? "is-active" : ""}`}
+                        className={`ops-subtab ${deliveryPreviewTab === key ? "is-active" : ""}`}
                         onClick={() => setDeliveryPreviewTab(key)}
                       >
                         {label}
@@ -1347,7 +1430,7 @@ export function AgentPortalPage() {
               )}
 
               <div className="agent-order-layout">
-                <section className="card stack-sm">
+                <section className="card ops-card stack-sm">
                   <div className="row-between">
                     <h2 className="card-title">选择商品规格</h2>
                     <span className="issue-filter-count">
@@ -1461,7 +1544,7 @@ export function AgentPortalPage() {
                   )}
                 </section>
 
-                <aside className="card agent-checkout-card stack-sm">
+                <aside className="card ops-card agent-checkout-card stack-sm">
                   <div>
                     <h2 className="card-title">确认提货单</h2>
                     <p className="card-subtitle">
@@ -1541,7 +1624,7 @@ export function AgentPortalPage() {
 
                       <div className="field-group">
                         <label className="field-label" htmlFor="agent-ext-order">
-                          <span>外部订单号（可选，幂等防重）</span>
+                          <span>外部订单号（可选，防重复扣款）</span>
                           <button
                             type="button"
                             className="issue-inline-action"
@@ -1753,7 +1836,7 @@ export function AgentPortalPage() {
 
                       <p className="field-hint">
                         {agent.allow_self_refund_unused
-                          ? "本账户已开启未用码退回：买家若取消订单，未核销的兑换码可随时在「订单与账单」一键退回钱包余额。"
+                          ? "本账户已开启未用码退回：买家若取消订单，未使用的兑换码可随时在「订单与账单」一键退回钱包余额。"
                           : "提货后将直接生成专属自助提货码与完整买家话术。"}
                       </p>
                     </form>

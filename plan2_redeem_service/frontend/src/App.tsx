@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router-dom";
 import { CastoriceIcon } from "./components/CastoriceIcon";
 import { HomePage } from "./pages/HomePage";
 import { AGENT_WHITELABEL_NAME } from "./utils/brand";
+import { useDocumentFavicon } from "./utils/favicon";
 
 const RedeemPage = lazy(() =>
   import("./pages/RedeemPage").then((mod) => ({
@@ -36,6 +37,7 @@ function PorcelainRouteFallback({ label }: { label: string }) {
 }
 
 function NotFoundPage() {
+  useDocumentFavicon("whitelabel");
   useEffect(() => {
     document.title = AGENT_WHITELABEL_NAME;
   }, []);

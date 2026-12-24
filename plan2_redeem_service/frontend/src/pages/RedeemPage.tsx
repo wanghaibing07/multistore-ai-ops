@@ -9,7 +9,7 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
-import { CalendarPlus, Download, Image as ImageIcon, QrCode } from "lucide-react";
+import { CalendarPlus, Download, Eye, EyeOff, Image as ImageIcon, QrCode } from "lucide-react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import {
   ApiError,
@@ -20,6 +20,7 @@ import {
   submitPublicWarranty,
 } from "../api/publicClient";
 import "../styles/redeem.css";
+import { BuyerWallpaper, WallpaperMotionToggle } from "../components/BuyerWallpaper";
 import { CastoriceIcon } from "../components/CastoriceIcon";
 import {
   CastoriceWaitingStage,
@@ -30,9 +31,13 @@ import {
   DeveloperApiSnippets,
   isDeveloperApiSku,
 } from "../components/DeveloperApiSnippets";
+import { GlassTooltip } from "../components/GlassTooltip";
 import { GmailDoubleInput } from "../components/GmailDoubleInput";
+import { RollingNumber } from "../components/RollingNumber";
 import { ToneBadge } from "../components/StatusBadge";
 import { useToast } from "../components/ToastProvider";
+import { useNativeDialog } from "../components/useNativeDialog";
+import type { Format } from "@number-flow/react";
 import type {
   CodeStatus,
   PublicCodeResponse,
@@ -44,6 +49,7 @@ import {
   sanitizeBuyerSupportWechat,
 } from "../utils/brand";
 import { downloadRenewalIcs, inferSkuValidityDays } from "../utils/calendar";
+import { useDocumentFavicon } from "../utils/favicon";
 import {
   EXCLUSIVE_PROGRESS_REFRESH_FAILURE,
   EXCLUSIVE_QUEUE_ACCEPTED_MESSAGE,
@@ -73,6 +79,11 @@ import {
   normalizeRedeemCode,
   validateGmailInput,
 } from "../utils/validation";
+
+const TOTP_COUNTDOWN_FORMAT: Format = {
+  maximumFractionDigits: 0,
+  useGrouping: false,
+};
 import {
   extractTotpSecret,
   generateTotpSnapshot,
@@ -104,7 +115,7 @@ const FALLBACK_DIRECT_CONFIG: DirectAccountUiConfig = {
   noticeItems: [
     {
       lead: "自助提货说明：",
-      text: "确认提货后系统将自动获取对应交付凭据，请妥善保存页面展示的内容。",
+      text: "确认提货后系统将自动获取对应账号信息，请妥善保存页面展示的内容。",
     },
   ],
   checkboxText: "已阅读并确认以上提货与售后说明。",
@@ -116,14 +127,14 @@ const FALLBACK_DIRECT_CONFIG: DirectAccountUiConfig = {
   waitingFallbackEta: "完成后本页将自动展示最新内容，可收藏本页随时查看。",
   waitingNote: "可随时点击右侧按钮手动刷新状态。",
   completedBannerTitle: "交付内容已就绪，请妥善保存",
-  credentialsHeading: "交付凭据明细",
+  credentialsHeading: "账号与密钥信息",
   copyAllToast: "已复制全部交付内容",
   credentialHint: "提示：请直接点击每行右侧按钮复制或打开，避免手动输入出错。",
   primaryCtas: [],
   guideTitle: "使用与售后指引",
   guideSteps: [
     {
-      lead: "保存凭据：",
+      lead: "先存好信息：",
       text: "随时可使用原兑换码重新打开本页查看已交付内容；如有疑问请复制下方排查凭证联系客服。",
     },
   ],
@@ -168,6 +179,10 @@ function resolveExclusivePhase(elapsedMinutes: number): "golden" | "peak" | "ove
   if (elapsedMinutes >= 24 * 60) return "overdue";
   if (elapsedMinutes >= 7 * 60) return "peak";
   return "golden";
+}
+
+function isPasswordCredentialLabel(label: string): boolean {
+  return /密码|password|pass\b/i.test(label);
 }
 
 function readExclusiveDismissedFlag(code: string): boolean {
@@ -412,6 +427,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
   const [buyerEmailConfirm, setBuyerEmailConfirm] = useState("");
   const [redeemError, setRedeemError] = useState<string | null>(null);
   const [totpSnapshot, setTotpSnapshot] = useState<TotpSnapshot | null>(null);
+  const [revealedPasswordKeys, setRevealedPasswordKeys] = useState<Record<string, boolean>>({});
 
   const [lastSuccessfulStatusCheck, setLastSuccessfulStatusCheck] = useState<string | null>(() =>
     prefetchedForCode ? new Date().toISOString() : null
@@ -432,15 +448,11 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
     readExclusiveDismissedFlag(code)
   );
   const [paymentExampleOpen, setPaymentExampleOpen] = useState(false);
-  const paymentExampleDialogRef = useRef<HTMLDialogElement | null>(null);
   const [paymentConfirmOpen, setPaymentConfirmOpen] = useState(false);
-  const paymentConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const [genericSlotConfirmOpen, setGenericSlotConfirmOpen] = useState(false);
-  const genericSlotConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const [warrantyConfirmOpen, setWarrantyConfirmOpen] = useState(false);
   const [warrantyConfirmPaymentChecked, setWarrantyConfirmPaymentChecked] = useState(false);
   const [warrantyConfirmInviteChecked, setWarrantyConfirmInviteChecked] = useState(false);
-  const warrantyConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const previousStatusRef = useRef<CodeStatus | null>(prefetchedForCode?.status ?? null);
   const [requests] = useState(() =>
     createRedeemRequests(code, (data, kind) => {
@@ -496,31 +508,8 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
     setBuyerEmail("");
     setBuyerEmailConfirm("");
     setTotpSnapshot(null);
+    setRevealedPasswordKeys({});
   }, [code]);
-
-  useEffect(() => {
-    const dialog = paymentExampleDialogRef.current;
-    if (!dialog) return;
-    if (paymentExampleOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [paymentExampleOpen]);
-
-  useEffect(() => {
-    const dialog = paymentExampleDialogRef.current;
-    if (!dialog) return;
-    const handleClose = () => {
-      setPaymentExampleOpen(false);
-    };
-    dialog.addEventListener("close", handleClose);
-    return () => {
-      dialog.removeEventListener("close", handleClose);
-    };
-  }, []);
 
   const handleOpenPaymentExample = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -528,54 +517,30 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
     setPaymentExampleOpen(true);
   };
 
-  const handlePaymentDialogBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
-    const dialog = paymentExampleDialogRef.current;
-    if (!dialog || event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const clickedOutside =
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom;
-    if (clickedOutside) {
-      dialog.close();
-    }
-  };
-
   const paymentConfirmBusy = submittingRedeem;
   const warrantyConfirmBusy = submittingWarranty;
   const warrantyConfirmReady = warrantyConfirmPaymentChecked && warrantyConfirmInviteChecked;
 
-  useEffect(() => {
-    const dialog = paymentConfirmDialogRef.current;
-    if (!dialog) return;
-    if (paymentConfirmOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [paymentConfirmOpen]);
+  const {
+    dialogRef: paymentExampleDialogRef,
+    handlePointerDown: handlePaymentDialogPointerDown,
+    handleClick: handlePaymentDialogBackdropClick,
+    requestClose: handleClosePaymentExample,
+  } = useNativeDialog({
+    open: paymentExampleOpen,
+    onClose: () => setPaymentExampleOpen(false),
+  });
 
-  useEffect(() => {
-    const dialog = paymentConfirmDialogRef.current;
-    if (!dialog) return;
-    const handleCancel = (event: Event) => {
-      if (paymentConfirmBusy) {
-        event.preventDefault();
-      }
-    };
-    const handleClose = () => {
-      setPaymentConfirmOpen(false);
-    };
-    dialog.addEventListener("cancel", handleCancel);
-    dialog.addEventListener("close", handleClose);
-    return () => {
-      dialog.removeEventListener("cancel", handleCancel);
-      dialog.removeEventListener("close", handleClose);
-    };
-  }, [paymentConfirmBusy]);
+  const {
+    dialogRef: paymentConfirmDialogRef,
+    handlePointerDown: handlePaymentConfirmPointerDown,
+    handleClick: handlePaymentConfirmBackdropClick,
+    requestClose: handleClosePaymentConfirm,
+  } = useNativeDialog({
+    open: paymentConfirmOpen,
+    busy: paymentConfirmBusy,
+    onClose: () => setPaymentConfirmOpen(false),
+  });
 
   useEffect(() => {
     if (!paymentConfirmOpen || paymentConfirmBusy) return;
@@ -584,56 +549,16 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
     }
   }, [paymentConfirmBusy, paymentConfirmOpen, record?.status]);
 
-  const handleClosePaymentConfirm = () => {
-    if (paymentConfirmBusy) return;
-    paymentConfirmDialogRef.current?.close();
-  };
-
-  const handlePaymentConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
-    if (paymentConfirmBusy) return;
-    const dialog = paymentConfirmDialogRef.current;
-    if (!dialog || event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const clickedOutside =
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom;
-    if (clickedOutside) {
-      dialog.close();
-    }
-  };
-
-  useEffect(() => {
-    const dialog = genericSlotConfirmDialogRef.current;
-    if (!dialog) return;
-    if (genericSlotConfirmOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [genericSlotConfirmOpen]);
-
-  useEffect(() => {
-    const dialog = genericSlotConfirmDialogRef.current;
-    if (!dialog) return;
-    const handleCancel = (event: Event) => {
-      if (submittingRedeem) {
-        event.preventDefault();
-      }
-    };
-    const handleClose = () => {
-      setGenericSlotConfirmOpen(false);
-    };
-    dialog.addEventListener("cancel", handleCancel);
-    dialog.addEventListener("close", handleClose);
-    return () => {
-      dialog.removeEventListener("cancel", handleCancel);
-      dialog.removeEventListener("close", handleClose);
-    };
-  }, [submittingRedeem]);
+  const {
+    dialogRef: genericSlotConfirmDialogRef,
+    handlePointerDown: handleGenericSlotConfirmPointerDown,
+    handleClick: handleGenericSlotConfirmBackdropClick,
+    requestClose: handleCloseGenericSlotConfirm,
+  } = useNativeDialog({
+    open: genericSlotConfirmOpen,
+    busy: submittingRedeem,
+    onClose: () => setGenericSlotConfirmOpen(false),
+  });
 
   useEffect(() => {
     if (!genericSlotConfirmOpen || submittingRedeem) return;
@@ -642,58 +567,26 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
     }
   }, [genericSlotConfirmOpen, record?.status, submittingRedeem]);
 
-  const handleCloseGenericSlotConfirm = () => {
-    if (submittingRedeem) return;
-    genericSlotConfirmDialogRef.current?.close();
-  };
-
-  const handleGenericSlotConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
-    if (submittingRedeem) return;
-    const dialog = genericSlotConfirmDialogRef.current;
-    if (!dialog || event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const clickedOutside =
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom;
-    if (clickedOutside) {
-      dialog.close();
-    }
-  };
-
-  useEffect(() => {
-    const dialog = warrantyConfirmDialogRef.current;
-    if (!dialog) return;
-    if (warrantyConfirmOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [warrantyConfirmOpen]);
-
-  useEffect(() => {
-    const dialog = warrantyConfirmDialogRef.current;
-    if (!dialog) return;
-    const handleCancel = (event: Event) => {
-      if (warrantyConfirmBusy) {
-        event.preventDefault();
-      }
-    };
-    const handleClose = () => {
+  const {
+    dialogRef: warrantyConfirmDialogRef,
+    handlePointerDown: handleWarrantyConfirmPointerDown,
+    handleClick: handleWarrantyConfirmBackdropClick,
+    requestClose: handleCloseWarrantyConfirm,
+  } = useNativeDialog({
+    open: warrantyConfirmOpen,
+    busy: warrantyConfirmBusy,
+    onClose: () => {
       setWarrantyConfirmOpen(false);
       setWarrantyConfirmPaymentChecked(false);
       setWarrantyConfirmInviteChecked(false);
-    };
-    dialog.addEventListener("cancel", handleCancel);
-    dialog.addEventListener("close", handleClose);
-    return () => {
-      dialog.removeEventListener("cancel", handleCancel);
-      dialog.removeEventListener("close", handleClose);
-    };
-  }, [warrantyConfirmBusy]);
+    },
+  });
+
+  useEffect(() => {
+    if (warrantyConfirmOpen) return;
+    setWarrantyConfirmPaymentChecked(false);
+    setWarrantyConfirmInviteChecked(false);
+  }, [warrantyConfirmOpen]);
 
   useEffect(() => {
     if (!warrantyConfirmOpen || warrantyConfirmBusy) return;
@@ -704,26 +597,6 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       setWarrantyConfirmOpen(false);
     }
   }, [editingWarranty, record?.status, warrantyConfirmBusy, warrantyConfirmOpen]);
-
-  const handleCloseWarrantyConfirm = () => {
-    if (warrantyConfirmBusy) return;
-    warrantyConfirmDialogRef.current?.close();
-  };
-
-  const handleWarrantyConfirmBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
-    if (warrantyConfirmBusy) return;
-    const dialog = warrantyConfirmDialogRef.current;
-    if (!dialog || event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const clickedOutside =
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom;
-    if (clickedOutside) {
-      dialog.close();
-    }
-  };
 
   useEffect(() => {
     if (!prefetchedForCode) {
@@ -923,6 +796,8 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
   const buyerStatusMeta = record
     ? getBuyerStatusMeta(record, exclusiveAwaiting, exclusivePhase)
     : null;
+
+  useDocumentFavicon(isWhiteLabel ? "whitelabel" : "castorice");
 
   useEffect(() => {
     if (!record) {
@@ -1534,6 +1409,12 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         ? [{ label: "账号信息", value: record.delivery.account_text }]
         : []
       : [];
+  const directPrimaryCredentials = directCredentials.filter(
+    (cred) => !isTwoFactorCredentialLabel(cred.label)
+  );
+  const directSecondaryCredentials = directCredentials.filter((cred) =>
+    isTwoFactorCredentialLabel(cred.label)
+  );
   const directRawText =
     record && isDirectAccount && record.delivery
       ? record.delivery.raw_lines && record.delivery.raw_lines.length > 0
@@ -1576,7 +1457,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
   const handleDownloadCredentialBackup = () => {
     if (!record || !directRawText) return;
     const backupLines = [
-      `【${buyerBrand.brandName} · 提货凭据备份】`,
+      `【${buyerBrand.brandName} · 提货信息备份】`,
       `兑换码：${record.code}`,
       `商品：${record.sku_title}`,
       `出货时间：${formatDateTime(record.delivery?.delivered_at || record.updated_at)}`,
@@ -1587,7 +1468,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
       "安全提示：请妥善保管本文件，切勿发送给无关人员。",
     ].join("\n");
     downloadTextFile(`redeem-${record.code}-credentials.txt`, backupLines);
-    pushToast("已导出 .txt 凭据备份文件，请妥善保存", "success");
+    pushToast("已保存 .txt 备份文件，建议存好", "success");
   };
 
   const handleDownloadRenewalReminder = () => {
@@ -1689,7 +1570,8 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
   );
 
   return (
-    <div className={`buyer-page redeem-page ${isWhiteLabel ? "" : "redeem-branded"} ${hasMobileGmailDock ? "buyer-page--has-sticky-cta" : ""}`}>
+    <div className={`buyer-page redeem-page ${isWhiteLabel ? "is-whitelabel" : "redeem-branded"} ${hasMobileGmailDock ? "buyer-page--has-sticky-cta" : ""}`}>
+      {!isWhiteLabel ? <BuyerWallpaper variant="detail" /> : null}
       <div className="buyer-container">
         <header className="buyer-topbar">
           {isWhiteLabel ? (
@@ -1703,7 +1585,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
             <>
               <Link to="/" className="brand-lockup" onClick={handleBackHome}>
                 <span className="brand-mark" aria-hidden="true">
-                  <CastoriceIcon name="emblem" size={30} />
+                  <CastoriceIcon name="emblem" size={34} />
                 </span>
                 <span className="brand-lockup-title">{buyerBrand.brandName}</span>
               </Link>
@@ -1778,7 +1660,11 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
               >
                 <h1 className="card-title">{record.sku_title}</h1>
                 {buyerStatusMeta ? (
-                  <ToneBadge label={buyerStatusMeta.label} tone={buyerStatusMeta.tone} />
+                  <ToneBadge
+                    label={buyerStatusMeta.label}
+                    tone={buyerStatusMeta.tone}
+                    pulse={buyerStatusMeta.pulse}
+                  />
                 ) : null}
               </div>
 
@@ -1833,7 +1719,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                     <div>{EXCLUSIVE_PROGRESS_REFRESH_FAILURE}</div>
                   </div>
                 ) : null}
-                {lastSuccessfulStatusCheck ? (
+                {!isGenericSlot && lastSuccessfulStatusCheck ? (
                   <p className="card-subtitle" data-testid="exclusive-last-status-check">
                     上次成功查进度：<time dateTime={lastSuccessfulStatusCheck}>
                       {formatDateTime(lastSuccessfulStatusCheck)}
@@ -2156,7 +2042,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                       <div style={{ marginTop: 4 }}>
                         {record.buyer_notice ||
                           (supportWechat
-                            ? `订单提交遇到异常，需要人工处理。请加 QQ ${supportWechat}，发送兑换码让我帮你处理。`
+                            ? `订单提交卡住了，需要人工帮你看一下。请加 QQ ${supportWechat}，发送兑换码让我帮你处理。`
                             : "已通知客服跟进，收藏本页等自动更新。")}
                       </div>
                     </div>
@@ -2385,15 +2271,19 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
 
             {/* Shared Slot: Completed */}
             {isGoogleUltraSlot && record.status === "completed" ? (
-              <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
-                <div className="callout callout-success">
-                  <CastoriceIcon name="mail" size={20} className="callout-icon" />
-                  <div>
-                    <strong>邀请已发出，去邮箱查收</strong>
-                    <div style={{ marginTop: 4 }}>
-                      打开 {is16688 ? "提货时填写的邮箱" : (
-                        <span className="mono">{record.buyer_email_masked || "你填的邮箱"}</span>
-                      )}，找 Google 家庭组邀请邮件（没看到就翻垃圾箱或推广）。
+              <section className="card stack vault-card redeem-stagger-block" style={staggerStyle(3)}>
+                <div className="vault-header">
+                  <div className="vault-header-main">
+                    <span className="vault-header-icon" aria-hidden="true">
+                      <CastoriceIcon name="mail" size={20} />
+                    </span>
+                    <div className="vault-header-copy">
+                      <h2 className="vault-header-title">邀请已发出，去邮箱查收</h2>
+                      <p className="vault-header-meta">
+                        打开 {is16688 ? "提货时填写的邮箱" : (
+                          <span className="mono">{record.buyer_email_masked || "你填的邮箱"}</span>
+                        )}，找 Google 家庭组邀请邮件（没看到就翻垃圾箱或推广）。
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -2476,9 +2366,14 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                =============================================================== */}
             {isGenericSlot && genericSlotConfig && record.status === "unused" ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
-                <div>
-                  <h2 className="card-title">{genericSlotConfig.heading}</h2>
-                  <p className="card-subtitle">{genericSlotConfig.subtitle}</p>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  {!isWhiteLabel ? (
+                    <CastoriceIcon name="chibi-check" size={34} className="callout-chibi" />
+                  ) : null}
+                  <div>
+                    <h2 className="card-title">{genericSlotConfig.heading}</h2>
+                    <p className="card-subtitle">{genericSlotConfig.subtitle}</p>
+                  </div>
                 </div>
 
                 <div className="stack-sm">
@@ -2594,7 +2489,11 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
               record.status === "purchasing") ? (
               <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
                 <div className="callout callout-info">
-                  <CastoriceIcon name="refresh" size={18} className="callout-icon" />
+                  {!isWhiteLabel ? (
+                    <CastoriceIcon name="chibi-wait" size={44} className="callout-chibi" />
+                  ) : (
+                    <CastoriceIcon name="refresh" size={18} className="callout-icon" />
+                  )}
                   <div>
                     <strong>{genericSlotConfig.waitingTitle}</strong>
                     <div style={{ marginTop: 4 }}>
@@ -2671,13 +2570,15 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
             ) : null}
 
             {isGenericSlot && genericSlotConfig && record.status === "completed" ? (
-              <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
-                <div className="callout callout-success">
-                  <CastoriceIcon name="mail" size={20} className="callout-icon" />
-                  <div>
-                    <strong>{genericSlotConfig.completedBannerTitle}</strong>
-                    <div style={{ marginTop: 4 }}>
-                      {genericSlotConfig.completedSubtitle}
+              <section className="card stack vault-card redeem-stagger-block" style={staggerStyle(3)}>
+                <div className="vault-header">
+                  <div className="vault-header-main">
+                    <span className="vault-header-icon" aria-hidden="true">
+                      <CastoriceIcon name="mail" size={20} />
+                    </span>
+                    <div className="vault-header-copy">
+                      <h2 className="vault-header-title">{genericSlotConfig.completedBannerTitle}</h2>
+                      <p className="vault-header-meta">{genericSlotConfig.completedSubtitle}</p>
                     </div>
                   </div>
                 </div>
@@ -2719,7 +2620,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                         className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
                       >
                         <CastoriceIcon
-                          name={cta.variant === "primary" ? "check" : isWhiteLabel ? "shield" : "emblem"}
+                          name={cta.variant === "primary" ? "check" : "shield"}
                           size={16}
                         />
                         <span>{cta.label}</span>
@@ -2890,7 +2791,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
             {isExclusive && (record.status === "validating" || record.status === "purchasing" ||
               record.status === "waiting_fulfillment") ? (
               <section className="card stack">
-                <CastoriceWaitingStage record={record} />
+                <CastoriceWaitingStage record={record} isWhiteLabel={isWhiteLabel} />
                 <div className="row">
                   <button type="button" className="btn btn-primary" disabled={refreshDisabled}
                     aria-busy={refreshing} onClick={() => void handleManualRefresh()}>
@@ -2970,7 +2871,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                     rel="noreferrer"
                     className="btn btn-secondary"
                   >
-                    <CastoriceIcon name={isWhiteLabel ? "shield" : "emblem"} size={16} />
+                    <CastoriceIcon name="shield" size={16} />
                     <span>去 Gemini 看会员状态</span>
                     <CastoriceIcon name="external" size={14} />
                   </a>
@@ -3035,20 +2936,30 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
             {/* Exclusive: Confirmed Activated Card */}
             {isExclusive && exclusiveActivated ? (
               <section
-                className="card stack ewc-activated-card redeem-stagger-block"
+                className="card stack vault-card ewc-activated-card redeem-stagger-block"
                 style={staggerStyle(3)}
                 data-testid="exclusive-activated-card"
               >
-                <div className="callout callout-success">
-                  <CastoriceIcon name="check" size={20} className="callout-icon" />
-                  <div>
-                    <strong>独享家庭组已进组生效</strong>
-                    <div style={{ marginTop: 4 }}>
-                      店铺会员邮箱已加入你的家庭组（确认时间：
-                      <span className="tabular">
-                        {formatDateTime(exclusiveActivatedAt)}
-                      </span>
-                      ）。你现在可以直接使用会员，并还能再拉入最多 4 位家人共享。
+                <div className="vault-header">
+                  <div className="vault-header-main">
+                    <span
+                      className={`vault-header-icon${!isWhiteLabel ? " is-chibi" : ""}`}
+                      aria-hidden="true"
+                    >
+                      <CastoriceIcon
+                        name={!isWhiteLabel ? "chibi-celebrate" : "check"}
+                        size={!isWhiteLabel ? 36 : 20}
+                      />
+                    </span>
+                    <div className="vault-header-copy">
+                      <h2 className="vault-header-title">独享家庭组已进组生效</h2>
+                      <p className="vault-header-meta">
+                        店铺会员邮箱已加入你的家庭组（确认时间：
+                        <span className="tabular">
+                          {formatDateTime(exclusiveActivatedAt)}
+                        </span>
+                        ）。你现在可以直接使用会员，并还能再拉入最多 4 位家人共享。
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -3069,7 +2980,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                     rel="noreferrer"
                     className="btn btn-secondary"
                   >
-                    <CastoriceIcon name={isWhiteLabel ? "shield" : "emblem"} size={16} />
+                    <CastoriceIcon name="shield" size={16} />
                     <span>去打开 Gemini</span>
                     <CastoriceIcon name="external" size={14} />
                   </a>
@@ -3672,234 +3583,364 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
             ) : null}
 
             {isDirectAccount && directConfig && record.status === "completed" ? (
-              <section className="card stack redeem-stagger-block" style={staggerStyle(3)}>
-                <div className="callout callout-success">
-                  <CastoriceIcon name="check" size={19} className="callout-icon" />
-                  <div>
-                    <strong>{directConfig.completedBannerTitle}</strong>
-                    <div style={{ marginTop: 4 }}>
-                      {record.fulfillment.completed_at
-                        ? `出货时间：${formatDateTime(record.fulfillment.completed_at)}，随时可凭兑换码重新打开本页查看。`
-                        : "随时可凭兑换码重新打开本页查看。"}
+              <section className="card stack vault-card redeem-stagger-block" style={staggerStyle(3)}>
+                <div className="vault-header">
+                  <div className="vault-header-main">
+                    <span
+                      className={`vault-header-icon${!isWhiteLabel ? " is-chibi" : ""}`}
+                      aria-hidden="true"
+                    >
+                      <CastoriceIcon
+                        name={!isWhiteLabel ? "chibi-celebrate" : "check"}
+                        size={!isWhiteLabel ? 36 : 20}
+                      />
+                    </span>
+                    <div className="vault-header-copy">
+                      <h2 className="vault-header-title">{directConfig.completedBannerTitle}</h2>
+                      <p className="vault-header-meta">
+                        {record.fulfillment.completed_at
+                          ? `出货时间：${formatDateTime(record.fulfillment.completed_at)}，随时可凭兑换码重新打开本页查看。`
+                          : "随时可凭兑换码重新打开本页查看。"}
+                      </p>
                     </div>
                   </div>
+                  {directRawText ? (
+                    <CopyButton
+                      text={directRawText}
+                      label={directRawText.includes("\n") ? "复制全部信息" : "复制完整一行"}
+                      copiedLabel="✓ 已复制全部"
+                      toastMessage={directConfig.copyAllToast}
+                      variant="secondary"
+                      size="sm"
+                    />
+                  ) : null}
                 </div>
 
-                <div className="stack-sm">
-                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <strong style={{ fontSize: 14.5 }}>{directConfig.credentialsHeading}</strong>
-                    {directRawText ? (
-                      <CopyButton
-                        text={directRawText}
-                        label={directRawText.includes("\n") ? "复制全部信息" : "复制完整一行"}
-                        copiedLabel="✓ 已复制全部"
-                        toastMessage={directConfig.copyAllToast}
-                        variant="primary"
-                        size="sm"
-                      />
-                    ) : null}
-                  </div>
+                <div className="vault-steps">
+                  <div className="vault-step">
+                    <div className="vault-step-head">
+                      <span className="vault-step-num" aria-hidden="true">1</span>
+                      <div className="vault-step-heading">
+                        <h3 className="vault-step-title">
+                          {isDeveloperApiSku(record.sku_key)
+                            ? directConfig.credentialsHeading
+                            : "第 1 步 · 登录账号密码"}
+                        </h3>
+                        <p className="vault-step-sub">{directConfig.credentialHint}</p>
+                      </div>
+                    </div>
 
-                  <div className="credential-box stack-sm">
-                    {directCredentials.length > 0 ? (
-                      directCredentials.map((cred, idx) => (
-                        <div
-                          key={`${cred.label}-${idx}`}
-                          className="row-between"
-                          style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}
-                        >
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div className="credential-label">{cred.label}</div>
+                    <div className="vault-cred-list">
+                      {directCredentials.length > 0 ? (
+                        <>
+                          {directPrimaryCredentials.map((cred, idx) => {
+                            const credKey = `${cred.label}-${idx}`;
+                            const isSecretPassword =
+                              isPasswordCredentialLabel(cred.label) && !isHttpUrl(cred.value);
+                            const isRevealed = Boolean(revealedPasswordKeys[credKey]);
+                            return (
+                              <div key={credKey} className="vault-cred-row">
+                                <div className="vault-cred-main">
+                                  <div className="vault-cred-label">{cred.label}</div>
+                                  <div
+                                    className={`vault-cred-value mono ${
+                                      isSecretPassword && !isRevealed ? "is-masked" : ""
+                                    }`}
+                                  >
+                                    {isSecretPassword && !isRevealed
+                                      ? "••••••••••••"
+                                      : cred.value}
+                                  </div>
+                                </div>
+                                <div className="vault-cred-actions">
+                                  {isSecretPassword ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm vault-reveal-btn"
+                                      onClick={() =>
+                                        setRevealedPasswordKeys((prev) => ({
+                                          ...prev,
+                                          [credKey]: !prev[credKey],
+                                        }))
+                                      }
+                                      aria-label={
+                                        isRevealed
+                                          ? `隐藏${cred.label}`
+                                          : `显示${cred.label}`
+                                      }
+                                    >
+                                      {isRevealed ? (
+                                        <EyeOff size={15} aria-hidden="true" />
+                                      ) : (
+                                        <Eye size={15} aria-hidden="true" />
+                                      )}
+                                      <span>{isRevealed ? "隐藏" : "显示"}</span>
+                                    </button>
+                                  ) : null}
+                                  {isHttpUrl(cred.value) ? (
+                                    <a
+                                      href={cred.value.trim()}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn btn-secondary btn-sm"
+                                    >
+                                      <span>打开链接</span>
+                                      <CastoriceIcon name="external" size={14} />
+                                    </a>
+                                  ) : null}
+                                  <CopyButton
+                                    text={cred.value}
+                                    label="复制"
+                                    copiedLabel="✓ 已复制"
+                                    toastMessage={`已复制${cred.label}`}
+                                    variant="secondary"
+                                    size="sm"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {directSecondaryCredentials.map((cred, idx) => (
                             <div
-                              className="credential-value mono"
-                              style={{ fontSize: 14, wordBreak: "break-all" }}
+                              key={`2fa-${cred.label}-${idx}`}
+                              className="vault-cred-row vault-cred-row--secondary"
                             >
-                              {cred.value}
+                              <div className="vault-cred-main">
+                                <div className="vault-cred-label">{cred.label}</div>
+                                <div className="vault-cred-value mono">{cred.value}</div>
+                                {totpSnapshot ? (
+                                  <div className="vault-cred-note">
+                                    一般直接用下面 6 位动态验证码就行，不需要手动输入这串密钥。
+                                  </div>
+                                ) : null}
+                              </div>
+                              <div className="vault-cred-actions">
+                                <CopyButton
+                                  text={cred.value}
+                                  label="复制密钥"
+                                  copiedLabel="✓ 已复制"
+                                  toastMessage={`已复制${cred.label}`}
+                                  variant="ghost"
+                                  size="sm"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </>
+                      ) : (
+                        <div className="vault-cred-row">
+                          <div className="vault-cred-main">
+                            <div className="vault-cred-value mono">
+                              {directRawText || "已出货，如未显示明细请带兑换码联系客服核对"}
                             </div>
                           </div>
-                          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                            {isHttpUrl(cred.value) ? (
-                              <a
-                                href={cred.value.trim()}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="btn btn-secondary btn-sm"
-                              >
-                                <span>打开链接</span>
-                                <CastoriceIcon name="external" size={14} />
-                              </a>
-                            ) : null}
-                            <CopyButton
-                              text={cred.value}
-                              label="复制"
-                              copiedLabel="✓ 已复制"
-                              toastMessage={`已复制${cred.label}`}
-                              variant="secondary"
-                              size="sm"
-                            />
-                          </div>
                         </div>
-                      ))
-                    ) : (
-                      <div className="credential-value mono" style={{ wordBreak: "break-all" }}>
-                        {directRawText || "已出货，如未显示明细请带兑换码联系客服核对"}
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {totpSnapshot ? (
-                    <div className="totp-live-card" data-testid="totp-live-card">
-                      <div className="totp-live-header">
-                        <div className="totp-live-title-group">
-                          <span className="totp-live-eyebrow">实时 2FA 动态验证码</span>
+                    <div className="vault-step">
+                      <div className="vault-step-head">
+                        <span className="vault-step-num" aria-hidden="true">2</span>
+                        <div className="vault-step-heading">
+                          <h3 className="vault-step-title">第 2 步 · 复制 6 位登录验证码</h3>
+                          <p className="vault-step-sub">
+                            登录页面提示输入 2FA / 两步验证时，点下方复制直接粘贴即可。
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="totp-live-card" data-testid="totp-live-card">
+                        <div className="totp-live-header">
+                          <div className="totp-live-title-group">
+                            {!isWhiteLabel ? (
+                              <CastoriceIcon name="chibi-shield" size={26} className="totp-live-chibi" />
+                            ) : null}
+                            <span className="totp-live-eyebrow">实时 2FA 动态验证码</span>
+                          </div>
                           <span
                             className={`totp-live-countdown ${
                               totpSnapshot.remainingSeconds <= 5 ? "is-expiring" : ""
                             }`}
                           >
-                            剩余 {totpSnapshot.remainingSeconds} 秒
+                            剩余{" "}
+                            <RollingNumber
+                              value={totpSnapshot.remainingSeconds}
+                              format={TOTP_COUNTDOWN_FORMAT}
+                              trend={-1}
+                            />{" "}
+                            秒
                           </span>
                         </div>
-                        <CopyButton
-                          text={totpSnapshot.code}
-                          label={`一键复制 ${totpSnapshot.code.length} 位码`}
-                          copiedLabel={`✓ 已复制 ${totpSnapshot.code.length} 位码`}
-                          toastMessage={`已复制 ${totpSnapshot.code.length} 位验证码 ${totpSnapshot.code}`}
-                          variant="primary"
-                          size="sm"
-                        />
-                      </div>
-                      <div className="totp-progress-track" aria-hidden="true">
-                        <div
-                          className={`totp-progress-fill ${
-                            totpSnapshot.remainingSeconds <= 5 ? "is-expiring" : ""
-                          }`}
-                          style={{
-                            width: `${Math.max(
-                              4,
-                              Math.min(
-                                100,
-                                Math.round(
-                                  (totpSnapshot.remainingSeconds /
-                                    Math.max(1, totpSnapshot.periodSeconds)) *
-                                    100
-                                )
-                              )
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                      <div className="totp-live-body">
-                        <div className="stack-sm" style={{ flex: "1 1 200px", minWidth: 0 }}>
+
+                        <div className="vault-totp-row">
                           <div className="totp-live-code mono" aria-live="polite">
                             {totpSnapshot.code.length === 6
                               ? `${totpSnapshot.code.slice(0, 3)} ${totpSnapshot.code.slice(3)}`
                               : totpSnapshot.code}
                           </div>
-                          <div className="totp-live-note">
-                            纯浏览器本地计算，密钥不上传任何第三方；每 {totpSnapshot.periodSeconds} 秒自动刷新
-                            {totpQrData
-                              ? "，也可扫描右侧二维码导入 Google / Microsoft Authenticator。"
-                              : "。"}
+                          <div className="vault-totp-action">
+                            <CopyButton
+                              text={totpSnapshot.code}
+                              label={`复制 ${totpSnapshot.code.length} 位验证码`}
+                              copiedLabel={`✓ 已复制 ${totpSnapshot.code.length} 位码`}
+                              toastMessage={`已复制 ${totpSnapshot.code.length} 位验证码 ${totpSnapshot.code}`}
+                              variant="primary"
+                            />
                           </div>
                         </div>
+
+                        <div className="totp-progress-track" aria-hidden="true">
+                          <div
+                            className={`totp-progress-fill ${
+                              totpSnapshot.remainingSeconds <= 5 ? "is-expiring" : ""
+                            }`}
+                            style={{
+                              width: `${Math.max(
+                                4,
+                                Math.min(
+                                  100,
+                                  Math.round(
+                                    (totpSnapshot.remainingSeconds /
+                                      Math.max(1, totpSnapshot.periodSeconds)) *
+                                      100
+                                  )
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+
+                        <div className="totp-live-note">
+                          纯浏览器本地计算，密钥不上传任何第三方；每 {totpSnapshot.periodSeconds} 秒自动刷新，剩 5 秒内建议等下一组。
+                        </div>
+
                         {totpQrData ? (
-                          <div className="totp-qr-panel" title="使用身份验证器 App 扫描绑定">
-                            <svg
-                              width="116"
-                              height="116"
-                              viewBox={`0 0 ${totpQrData.viewBoxSize} ${totpQrData.viewBoxSize}`}
-                              shapeRendering="crispEdges"
-                              role="img"
-                              aria-label="2FA 身份验证器绑定二维码"
-                            >
-                              <rect
-                                width={totpQrData.viewBoxSize}
-                                height={totpQrData.viewBoxSize}
-                                fill="#FFFFFF"
-                              />
-                              <path d={totpQrData.pathData} fill="#1E182B" />
-                            </svg>
-                            <span className="totp-qr-caption">
-                              <QrCode
-                                size={12}
-                                aria-hidden="true"
-                                style={{ verticalAlign: "-2px", marginRight: 4 }}
-                              />
-                              扫码导入验证器
-                            </span>
-                          </div>
+                          <details className="totp-qr-disclosure">
+                            <summary className="totp-qr-summary">
+                              <QrCode size={14} aria-hidden="true" />
+                              <span>用手机验证器扫码（可选）</span>
+                            </summary>
+                            <div className="totp-qr-body">
+                              <GlassTooltip
+                                content="使用 Google / Microsoft Authenticator 扫描绑定"
+                                placement="top"
+                              >
+                                <div className="totp-qr-panel">
+                                  <svg
+                                    width="116"
+                                    height="116"
+                                    viewBox={`0 0 ${totpQrData.viewBoxSize} ${totpQrData.viewBoxSize}`}
+                                    shapeRendering="crispEdges"
+                                    role="img"
+                                    aria-label="2FA 身份验证器绑定二维码"
+                                  >
+                                    <rect
+                                      width={totpQrData.viewBoxSize}
+                                      height={totpQrData.viewBoxSize}
+                                      fill="#FFFFFF"
+                                    />
+                                    <path d={totpQrData.pathData} fill="#111827" />
+                                  </svg>
+                                  <span className="totp-qr-caption">
+                                    <QrCode
+                                      size={12}
+                                      aria-hidden="true"
+                                      style={{ verticalAlign: "-2px", marginRight: 4 }}
+                                    />
+                                    扫码导入验证器
+                                  </span>
+                                </div>
+                              </GlassTooltip>
+                            </div>
+                          </details>
                         ) : null}
                       </div>
                     </div>
                   ) : null}
 
-                  <div className="field-hint">{directConfig.credentialHint}</div>
+                  <div className="vault-step">
+                    <div className="vault-step-head">
+                      <span className="vault-step-num" aria-hidden="true">
+                        {totpSnapshot ? 3 : 2}
+                      </span>
+                      <div className="vault-step-heading">
+                        <h3 className="vault-step-title">
+                          {`第 ${totpSnapshot ? 3 : 2} 步 · 登录说明与备用保存`}
+                        </h3>
+                        <p className="vault-step-sub">
+                          按下面步骤登录最省心，也可以先导出备份文件防丢失。
+                        </p>
+                      </div>
+                    </div>
 
-                  <div className="buyer-selfserve-bar">
-                    {directRawText ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={handleDownloadCredentialBackup}
-                      >
-                        <Download size={15} aria-hidden="true" />
-                        <span>导出凭据备份 (.txt)</span>
-                      </button>
+                    {directConfig.primaryCtas.length > 0 ? (
+                      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                        {directConfig.primaryCtas.map((cta) => (
+                          <a
+                            key={cta.url}
+                            href={cta.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
+                          >
+                            {cta.variant === "primary" ? null : (
+                              <CastoriceIcon name="shield" size={16} />
+                            )}
+                            <span>{cta.label}</span>
+                            <CastoriceIcon name="external" size={14} />
+                          </a>
+                        ))}
+                      </div>
                     ) : null}
-                    {canDownloadRenewalIcs ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={handleDownloadRenewalReminder}
-                      >
-                        <CalendarPlus size={15} aria-hidden="true" />
-                        <span>下载续费提醒 (.ics)</span>
-                      </button>
+
+                    <div className="inset-panel stack-sm">
+                      <strong style={{ fontSize: 13.5 }}>{directConfig.guideTitle}</strong>
+                      <ol className="guide-steps">
+                        {directConfig.guideSteps.map((stepItem, idx) => (
+                          <li key={idx}>
+                            <RichTextLineView item={stepItem} />
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+
+                    {isDeveloperApiSku(record.sku_key) ? (
+                      <DeveloperApiSnippets
+                        skuKey={record.sku_key}
+                        rawCredentialText={directRawText}
+                      />
+                    ) : null}
+
+                    {directRawText || canDownloadRenewalIcs ? (
+                      <div className="vault-utility-strip">
+                        {directRawText ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={handleDownloadCredentialBackup}
+                          >
+                            <Download size={15} aria-hidden="true" />
+                            <span>保存备份文件 (.txt)</span>
+                          </button>
+                        ) : null}
+                        {canDownloadRenewalIcs ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={handleDownloadRenewalReminder}
+                          >
+                            <CalendarPlus size={15} aria-hidden="true" />
+                            <span>下载续费提醒 (.ics)</span>
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
-
-                  {isDeveloperApiSku(record.sku_key) ? (
-                    <DeveloperApiSnippets
-                      skuKey={record.sku_key}
-                      rawCredentialText={directRawText}
-                    />
-                  ) : null}
                 </div>
 
-                {directConfig.primaryCtas.length > 0 ? (
-                  <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
-                    {directConfig.primaryCtas.map((cta) => (
-                      <a
-                        key={cta.url}
-                        href={cta.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`btn ${cta.variant === "primary" ? "btn-primary" : "btn-secondary"}`}
-                      >
-                        <CastoriceIcon
-                          name={cta.variant === "primary" ? "check" : isWhiteLabel ? "shield" : "emblem"}
-                          size={16}
-                        />
-                        <span>{cta.label}</span>
-                        <CastoriceIcon name="external" size={14} />
-                      </a>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className="inset-panel stack-sm">
-                  <strong style={{ fontSize: 13.5 }}>{directConfig.guideTitle}</strong>
-                  <ol className="guide-steps">
-                    {directConfig.guideSteps.map((stepItem, idx) => (
-                      <li key={idx}>
-                        <RichTextLineView item={stepItem} />
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-
-                <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+                <div className="vault-support-footer">
                   <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{record.support_hint}</span>
                   <CopyButton
                     text={supportTicketText}
@@ -3923,6 +3964,8 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
               <Link to="/" onClick={handleBackHome}>
                 返回首页
               </Link>
+              <span aria-hidden="true">·</span>
+              <WallpaperMotionToggle variant="inline" />
             </>
           ) : null}
         </footer>
@@ -3947,6 +3990,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         ref={paymentExampleDialogRef}
         className="native-dialog payment-example-dialog"
         aria-labelledby="payment-example-dialog-title"
+        onPointerDown={handlePaymentDialogPointerDown}
         onClick={handlePaymentDialogBackdropClick}
       >
         <div className="dialog-body">
@@ -3960,7 +4004,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
               type="button"
               className="btn btn-ghost btn-icon"
               aria-label="关闭示例图"
-              onClick={() => paymentExampleDialogRef.current?.close()}
+              onClick={handleClosePaymentExample}
             >
               <CastoriceIcon name="close" size={19} />
             </button>
@@ -3997,7 +4041,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => paymentExampleDialogRef.current?.close()}
+              onClick={handleClosePaymentExample}
             >
               我知道了
             </button>
@@ -4010,6 +4054,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         className="native-dialog payment-confirm-dialog generic-slot-confirm-dialog"
         aria-labelledby="generic-slot-confirm-dialog-title"
         aria-describedby="generic-slot-confirm-dialog-desc"
+        onPointerDown={handleGenericSlotConfirmPointerDown}
         onClick={handleGenericSlotConfirmBackdropClick}
       >
         <div className="payment-confirm-accent-bar" aria-hidden="true" />
@@ -4087,6 +4132,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         className="native-dialog payment-confirm-dialog"
         aria-labelledby="payment-confirm-dialog-title"
         aria-describedby="payment-confirm-dialog-desc"
+        onPointerDown={handlePaymentConfirmPointerDown}
         onClick={handlePaymentConfirmBackdropClick}
       >
         <div className="payment-confirm-accent-bar" aria-hidden="true" />
@@ -4167,6 +4213,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
         className="native-dialog payment-confirm-dialog warranty-confirm-dialog"
         aria-labelledby="warranty-confirm-dialog-title"
         aria-describedby="warranty-confirm-dialog-desc"
+        onPointerDown={handleWarrantyConfirmPointerDown}
         onClick={handleWarrantyConfirmBackdropClick}
       >
         <div className="payment-confirm-accent-bar" aria-hidden="true" />

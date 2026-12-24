@@ -10,6 +10,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   LayoutDashboard,
   LogOut,
@@ -50,8 +52,14 @@ export type CastoriceIconName =
   | "refresh"
   | "retry"
   | "close"
+  | "eye"
+  | "eye-off"
   | "chibi-peek"
   | "chibi-mail"
+  | "chibi-shield"
+  | "chibi-celebrate"
+  | "chibi-check"
+  | "chibi-wait"
   | "admin-brand"
   | "admin-overview"
   | "admin-craft"
@@ -67,6 +75,10 @@ const STICKER_SRC_MAP: Partial<Record<CastoriceIconName, string>> = {
   emblem: "/assets/stickers/chibi-emblem.png",
   "chibi-peek": "/assets/stickers/chibi-peek.png",
   "chibi-mail": "/assets/stickers/chibi-mail.png",
+  "chibi-shield": "/assets/stickers/chibi-shield.png",
+  "chibi-celebrate": "/assets/stickers/chibi-celebrate.png",
+  "chibi-check": "/assets/stickers/chibi-check.png",
+  "chibi-wait": "/assets/stickers/chibi-wait.png",
   "admin-brand": "/assets/stickers/admin-brand.png",
 };
 
@@ -89,6 +101,8 @@ const VECTOR_ICON_MAP: Partial<Record<CastoriceIconName, LucideIcon>> = {
   refresh: RefreshCw,
   retry: RotateCcw,
   close: X,
+  eye: Eye,
+  "eye-off": EyeOff,
   "admin-overview": LayoutDashboard,
   "admin-craft": Sparkles,
   "admin-ledger": FileSpreadsheet,
