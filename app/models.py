@@ -202,11 +202,29 @@ class StoreSetting(Base):
     contact_email: Mapped[str] = mapped_column(String(200), default="")
     usd_cny_rate: Mapped[str] = mapped_column(String(20), default="7.30")
     vnd_cny_rate: Mapped[str] = mapped_column(String(20), default="0.00028")
+    default_tax_entity: Mapped[str] = mapped_column(String(30), default="personal")
+    channel_tax_entities: Mapped[str] = mapped_column(Text, default="{}")
+    tax_entity_name: Mapped[str] = mapped_column(String(200), default="")
     updated_at: Mapped[str] = mapped_column(String(40), default=now_iso)
     __table_args__ = (
         UniqueConstraint("store_id", name="uq_store_settings_store_id"),
         Index("ix_store_settings_store_id", "store_id", unique=True),
     )
+
+class TaxEntry(Base):
+    __tablename__ = "tax_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    quarter: Mapped[str] = mapped_column(String(10), index=True)
+    tax_entity: Mapped[str] = mapped_column(String(30), default="sole_proprietor", index=True)
+    channel: Mapped[str] = mapped_column(String(20), default="all")
+    kind: Mapped[str] = mapped_column(String(30), index=True)
+    category: Mapped[str] = mapped_column(String(60), default="")
+    amount_fen: Mapped[int] = mapped_column(Integer)
+    occurred_on: Mapped[str] = mapped_column(String(10), default="")
+    invoice_no: Mapped[str] = mapped_column(String(100), default="")
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[str] = mapped_column(String(40), default=now_iso)
 
 class AgentRun(Base):
     __tablename__ = "agent_runs"

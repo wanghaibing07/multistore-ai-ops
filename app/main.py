@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from . import agent, card_reconciliation, card_query_ai, cashflow, importer, payment_basis_review, qianniu_chats, qianniu_orders, refund_review, upstream_sync
+from . import agent, card_reconciliation, card_query_ai, cashflow, importer, payment_basis_review, qianniu_chats, qianniu_orders, refund_review, tax_helper, upstream_sync
 from .accounting import calculate
 from .auth import COOKIE, current_session, login, quick_login, list_quick_users, require_store
 from .db import get_db
@@ -157,6 +157,22 @@ class ChatQueryIn(BaseModel):
     start: str = ""
     end: str = ""
     use_ai: bool = True
+
+class TaxEntitiesIn(BaseModel):
+    default_tax_entity: str | None = Field(default=None, max_length=32)
+    channel_tax_entities: dict[str, str] | None = None
+    tax_entity_name: str | None = Field(default=None, max_length=200)
+
+class TaxEntryIn(BaseModel):
+    quarter: str = Field(min_length=4, max_length=10)
+    tax_entity: str = Field(default="sole_proprietor", max_length=32)
+    channel: str = Field(default="all", max_length=20)
+    kind: str = Field(min_length=1, max_length=30)
+    category: str = Field(default="", max_length=60)
+    amount: str = Field(min_length=1, max_length=32)
+    occurred_on: str = Field(default="", max_length=10)
+    invoice_no: str = Field(default="", max_length=100)
+    note: str = Field(default="", max_length=300)
 
 @app.get("/")
 def index(): return FileResponse(STATIC/"index.html",headers={"Cache-Control":"no-store"})
@@ -1070,3 +1086,95 @@ def skus(store_id:int=Depends(require_store),db:Session=Depends(get_db)):
         has_override=overrides.get(x.item_external_id,0)>marker
         row["missing_cost"]+=not has_override and (bool(marker) or x.cost_fen is None)
     return sorted(result.values(),key=lambda x:(-x["missing_cost"],x["sku"]))
+
+@app.get("/api/stores/{store_id}/tax-entities")
+def get_tax_entities(store_id:int=Depends(require_store),db:Session=Depends(get_db)):
+    return tax_helper.get_store_tax_entities(db, store_id)
+
+@app.put("/api/stores/{store_id}/tax-entities")
+def update_tax_entities(body:TaxEntitiesIn,store_id:int=Depends(require_store),db:Session=Depends(get_db)):
+    try:
+        return tax_helper.update_store_tax_entities(
+            db,
+            store_id,
+            default_tax_entity=body.default_tax_entity,
+            channel_tax_entities=body.channel_tax_entities,
+            tax_entity_name=body.tax_entity_name,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc)) from None
+
+@app.get("/api/stores/{store_id}/tax-helper/summary")
+def get_tax_helper_summary(
+    store_id:int=Depends(require_store),
+    quarter:str="",
+    entity:str="sole_proprietor",
+    channel:str="",
+    db:Session=Depends(get_db),
+):
+    try:
+        return tax_helper.public_quarterly_summary(
+            db,
+            store_id,
+            quarter=quarter,
+            entity=entity,
+            channel=channel or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+@app.post("/api/stores/{store_id}/tax-helper/entries")
+def add_tax_helper_entry(body:TaxEntryIn,store_id:int=Depends(require_store),db:Session=Depends(get_db)):
+    try:
+        return tax_helper.create_tax_entry(
+            db,
+            store_id,
+            quarter=body.quarter,
+            tax_entity=body.tax_entity,
+            kind=body.kind,
+            amount=body.amount,
+            category=body.category,
+            channel=body.channel,
+            occurred_on=body.occurred_on,
+            invoice_no=body.invoice_no,
+            note=body.note,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc)) from None
+
+@app.delete("/api/stores/{store_id}/tax-helper/entries/{entry_id}")
+def remove_tax_helper_entry(entry_id:int,store_id:int=Depends(require_store),db:Session=Depends(get_db)):
+    try:
+        return tax_helper.delete_tax_entry(db, store_id, entry_id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(404, str(exc)) from None
+
+@app.get("/api/stores/{store_id}/tax-helper/export")
+def export_tax_helper_bundle(
+    store_id:int=Depends(require_store),
+    quarter:str="",
+    entity:str="sole_proprietor",
+    channel:str="",
+    db:Session=Depends(get_db),
+):
+    try:
+        filename, payload = tax_helper.export_quarterly_bundle_zip(
+            db,
+            store_id,
+            quarter=quarter,
+            entity=entity,
+            channel=channel or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(
+        payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )

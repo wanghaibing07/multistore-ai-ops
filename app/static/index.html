@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark" id="color-scheme-meta">
   <title>店铺账本 · MultiStore AI Ops</title>
-  <link rel="stylesheet" href="/static/style.css?v=workbench-v11">
-  <script src="/static/app.js?v=workbench-v12" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=workbench-v13">
+  <script src="/static/app.js?v=workbench-v13" defer></script>
 </head>
 <body class="ui-v2">
 <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -59,17 +59,23 @@
       <a href="#orders" data-view="orders">
         <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M4 5.5h12M4 10h12M4 14.5h8" stroke-linecap="round"/></svg>
         <span>已入库订单</span>
-        <kbd class="nav-kbd" aria-hidden="true">4</kbd>
+        <kbd class="nav-kbd" aria-hidden="true">3</kbd>
       </a>
       <a href="#chats" data-view="chats">
         <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3.2 5.4A2.4 2.4 0 0 1 5.6 3h8.8a2.4 2.4 0 0 1 2.4 2.4v5.8a2.4 2.4 0 0 1-2.4 2.4H8.6l-3.8 2.8v-2.8H5.6a2.4 2.4 0 0 1-2.4-2.4V5.4Z" stroke-linejoin="round"/></svg>
         <span>千牛聊天</span>
         <span id="nav-chats-badge" class="nav-count-badge subtle" hidden>0</span>
-        <kbd class="nav-kbd" aria-hidden="true">5</kbd>
+        <kbd class="nav-kbd" aria-hidden="true">4</kbd>
       </a>
       <a href="#assistant" data-view="assistant">
         <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="9.2" cy="9.2" r="5.7"/><path d="m13.5 13.5 3.3 3.3" stroke-linecap="round"/></svg>
         <span>问账</span>
+        <kbd class="nav-kbd" aria-hidden="true">5</kbd>
+      </a>
+      <a href="#tax" data-view="tax">
+        <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="15" rx="2"/><path d="M6.5 6.5h7M6.5 10h3.5M6.5 13.5h5" stroke-linecap="round"/></svg>
+        <span>报税小助手</span>
+        <span id="nav-tax-badge" class="nav-count-badge subtle" hidden>0</span>
         <kbd class="nav-kbd" aria-hidden="true">6</kbd>
       </a>
     </nav>
@@ -652,6 +658,235 @@
     <div class="view" data-panel="assistant" hidden>
       <div class="page-heading"><div><h2>问账</h2></div></div>
       <section class="assistant-panel"><div class="assistant-intro"><span class="assistant-mark" aria-hidden="true">AI</span><div><h3>想了解什么？</h3></div></div><div class="suggestions"><button type="button" data-question="上周纯利润是多少？">上周纯利润</button><button type="button" data-question="哪些订单还缺成本？">缺少成本的订单</button><button type="button" data-question="最近的退款情况怎样？">退款情况</button></div><form id="ask-form"><label class="ask-scope">商品范围<select id="ask-sku"><option value="">全部商品</option></select></label><label class="sr-only" for="question">经营问题</label><textarea id="question" rows="3" maxlength="500" placeholder="例如：这周的纯利润是多少？" required></textarea><div class="ask-footer"><button class="button primary" type="submit">查询账本</button></div></form><div id="answer" class="answer" aria-live="polite" aria-busy="false"></div></section>
+    </div>
+
+    <div class="view tax-view" data-panel="tax" hidden>
+      <section class="workbench-heading tax-heading" aria-labelledby="tax-page-title">
+        <div>
+          <h2 id="tax-page-title">季度报税小助手</h2>
+          <p id="tax-window-note" class="helper-text">按季度自动汇总大白话抄数卡，照着填电子税务局 APP 就行。</p>
+        </div>
+        <div class="tax-toolbar-controls">
+          <label class="tax-quarter-select-wrap">
+            <span class="sr-only">选择季度</span>
+            <select id="tax-quarter-select" aria-label="选择报税季度">
+              <option value="2026Q4">2026Q4</option>
+              <option value="2027Q1">2027Q1</option>
+            </select>
+          </label>
+          <div class="tax-entity-pills" role="group" aria-label="按主体筛选">
+            <button type="button" class="tax-entity-pill active" data-tax-entity="sole_proprietor" aria-pressed="true">已绑个体户</button>
+            <button type="button" class="tax-entity-pill" data-tax-entity="personal" aria-pressed="false">归属个人</button>
+            <button type="button" class="tax-entity-pill" data-tax-entity="all" aria-pressed="false">全部合并</button>
+          </div>
+          <button id="tax-refresh-btn" type="button" class="button secondary">刷新抄数</button>
+          <button id="tax-export-btn" type="button" class="button primary">一键导出备查包</button>
+        </div>
+      </section>
+
+      <section id="tax-vat-banner" class="surface tax-vat-banner tax-vat-green" aria-live="polite">
+        <div class="tax-vat-head">
+          <div class="tax-vat-title-row">
+            <span id="tax-vat-dot" class="tax-traffic-dot green" aria-hidden="true"></span>
+            <strong id="tax-vat-badge">绿灯 · 30 万免税安全区</strong>
+          </div>
+          <span id="tax-vat-remaining" class="tax-vat-remaining">离 30 万免税线还剩 ¥300,000.00</span>
+        </div>
+        <div class="tax-vat-meter" aria-hidden="true">
+          <div id="tax-vat-bar" class="tax-vat-bar" style="width: 0%"></div>
+          <span class="tax-vat-mark mark-25">25万黄灯</span>
+          <span class="tax-vat-mark mark-28">28万红灯</span>
+        </div>
+        <p id="tax-vat-message" class="tax-vat-message">正在计算本季 30 万免税线进度…</p>
+        <p id="tax-vat-scope-extra" class="helper-text" hidden></p>
+      </section>
+
+      <section id="tax-missing-alert" class="surface tax-missing-alert" aria-live="polite" hidden>
+        <div class="tax-missing-head">
+          <div>
+            <strong id="tax-missing-title">发现未匹配进货成本的订单</strong>
+            <p id="tax-missing-message"></p>
+          </div>
+          <button id="tax-goto-orders-cost" type="button" class="button danger-outline">去补进货成本</button>
+        </div>
+        <details id="tax-missing-details" class="tax-missing-details">
+          <summary>查看缺成本订单清单</summary>
+          <div class="table-wrapper">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>渠道</th>
+                  <th>付款时间</th>
+                  <th>订单号</th>
+                  <th>商品</th>
+                  <th>本单净收入</th>
+                  <th>原因</th>
+                </tr>
+              </thead>
+              <tbody id="tax-missing-tbody"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section id="tax-review-warnings" class="surface tax-warning-strip" aria-live="polite" hidden></section>
+
+      <section class="tax-copy-grid" aria-label="大白话报税抄数卡">
+        <article class="kpi-card tax-kpi-card">
+          <span class="kpi-label">卖了多少钱</span>
+          <strong id="tax-gross-sales">—</strong>
+          <small id="tax-paid-count">0 笔有效订单</small>
+        </article>
+        <article class="kpi-card tax-kpi-card">
+          <span class="kpi-label">退了多少钱</span>
+          <strong id="tax-refunds">—</strong>
+          <small>本季订单累计退款回冲</small>
+        </article>
+        <article class="kpi-card tax-kpi-card tax-kpi-highlight">
+          <span class="kpi-label">实际净收入</span>
+          <strong id="tax-net-sales">—</strong>
+          <small id="tax-invoice-split">开了票 ¥0.00 · 没开票 ¥0.00</small>
+        </article>
+        <article class="kpi-card tax-kpi-card">
+          <span class="kpi-label">Plan 2 海外进货实耗成本</span>
+          <strong id="tax-overseas-cost">—</strong>
+          <small id="tax-overseas-fx-note">按已配对订单加权汇率折人民币</small>
+        </article>
+        <article class="kpi-card tax-kpi-card">
+          <span class="kpi-label">国内有票费用</span>
+          <strong id="tax-domestic-expense">—</strong>
+          <small id="tax-expense-note">平台服务费 / 服务器等</small>
+        </article>
+        <article class="kpi-card profit-kpi tax-kpi-card">
+          <span class="kpi-label">实际纯赚多少钱</span>
+          <strong id="tax-net-profit">—</strong>
+          <small id="tax-profit-note">实际净收入 − 进货成本 − 国内费用</small>
+        </article>
+      </section>
+
+      <section class="surface tax-guide-card" aria-labelledby="tax-guide-heading">
+        <div class="panel-title">
+          <div>
+            <span class="section-kicker">电子税务局 APP 填报提示</span>
+            <h3 id="tax-guide-heading">照着抄这 3 步</h3>
+          </div>
+          <button id="tax-copy-text-btn" type="button" class="button secondary">一键复制抄数单</button>
+        </div>
+        <p id="tax-guide-scope-note" class="tax-scope-callout" hidden></p>
+        <div id="tax-guide-steps" class="tax-guide-steps"></div>
+      </section>
+
+      <section class="surface tax-entity-switch-card" aria-labelledby="tax-entity-heading">
+        <div class="panel-title">
+          <div>
+            <span class="section-kicker">店铺与渠道主体开关</span>
+            <h3 id="tax-entity-heading">哪些渠道归个人、哪些已绑个体户？</h3>
+          </div>
+          <span id="tax-entity-save-status" class="helper-text" aria-live="polite">切换后自动保存并重算</span>
+        </div>
+        <div class="tax-entity-meta-row">
+          <label class="tax-meta-field">
+            <span>店铺默认归属（旧数据与新渠道默认）</span>
+            <select id="tax-default-entity-select">
+              <option value="personal">归属个人</option>
+              <option value="sole_proprietor">已绑个体户</option>
+            </select>
+          </label>
+          <label class="tax-meta-field tax-meta-name-field">
+            <span>个体户抬头名称（选填，仅用于抄数单提示）</span>
+            <div class="tax-inline-input">
+              <input id="tax-entity-name-input" type="text" maxlength="200" placeholder="例如：XX工作室（个体工商户）">
+              <button id="tax-entity-name-save" type="button" class="button secondary">保存名称</button>
+            </div>
+          </label>
+        </div>
+        <div id="tax-channel-switch-list" class="tax-channel-switch-list"></div>
+      </section>
+
+      <section class="two-column tax-entries-grid">
+        <article class="surface tax-entry-panel">
+          <div class="panel-title">
+            <div>
+              <span class="section-kicker">开票登记</span>
+              <h3>本季开了多少票？</h3>
+            </div>
+            <span id="tax-invoiced-total-badge" class="badge">¥0.00</span>
+          </div>
+          <p class="helper-text">在电子税务局 APP 给买家开过蓝字普票就记一笔，系统自动帮你算「没开票收入」。</p>
+          <form id="tax-invoiced-form" class="tax-entry-form">
+            <div class="tax-entry-row">
+              <label>金额（元）<input id="tax-inv-amount" type="text" inputmode="decimal" placeholder="例如 199.00" required></label>
+              <label>开票日期<input id="tax-inv-date" type="date"></label>
+            </div>
+            <div class="tax-entry-row">
+              <label>发票号/说明<input id="tax-inv-no" type="text" maxlength="100" placeholder="选填，方便留底"></label>
+              <label>备注<input id="tax-inv-note" type="text" maxlength="300" placeholder="例如：淘宝企业买家开票"></label>
+            </div>
+            <button type="submit" class="button primary">记一笔已开票</button>
+          </form>
+          <div id="tax-invoiced-list" class="tax-entry-list"><div class="empty">本季暂未登记开票记录（按全额未开票统计）。</div></div>
+        </article>
+
+        <article class="surface tax-entry-panel">
+          <div class="panel-title">
+            <div>
+              <span class="section-kicker">国内有票费用</span>
+              <h3>平台服务费 / 服务器等</h3>
+            </div>
+            <span id="tax-expense-total-badge" class="badge">¥0.00</span>
+          </div>
+          <p class="helper-text">国内拿到正规发票的支出（平台扣点、云服务器、域名、软件工具等），登记后会抵扣利润少交冤枉税。</p>
+          <form id="tax-expense-form" class="tax-entry-form">
+            <div class="tax-entry-row">
+              <label>费用分类
+                <select id="tax-exp-category">
+                  <option value="平台服务费">平台服务费</option>
+                  <option value="服务器与云资源">服务器与云资源</option>
+                  <option value="软件与域名">软件与域名</option>
+                  <option value="办公与快递">办公与快递</option>
+                  <option value="其他有票费用">其他有票费用</option>
+                </select>
+              </label>
+              <label>金额（元）<input id="tax-exp-amount" type="text" inputmode="decimal" placeholder="例如 128.00" required></label>
+            </div>
+            <div class="tax-entry-row">
+              <label>发生日期<input id="tax-exp-date" type="date"></label>
+              <label>发票号/备注<input id="tax-exp-note" type="text" maxlength="300" placeholder="例如：阿里云12月VPS发票"></label>
+            </div>
+            <button type="submit" class="button primary">记一笔国内费用</button>
+          </form>
+          <div id="tax-expense-list" class="tax-entry-list"><div class="empty">本季暂未登记国内有票费用。</div></div>
+        </article>
+      </section>
+
+      <section class="surface tax-channel-table-card" aria-labelledby="tax-channel-table-heading">
+        <div class="panel-title">
+          <div>
+            <span class="section-kicker">分渠道明细</span>
+            <h3 id="tax-channel-table-heading">本季各渠道对比（按主体归属）</h3>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>渠道</th>
+                <th>主体归属</th>
+                <th>计入当前抄数</th>
+                <th>订单数</th>
+                <th>卖了多少钱</th>
+                <th>退了多少钱</th>
+                <th>实际净收入</th>
+                <th>已配进货成本</th>
+                <th>缺成本单数</th>
+              </tr>
+            </thead>
+            <tbody id="tax-channel-tbody">
+              <tr><td colspan="9" class="table-empty">正在读取分渠道数据…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </main>
 </div>

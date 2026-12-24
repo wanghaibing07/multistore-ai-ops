@@ -3686,3 +3686,485 @@ body.ui-v2 .reconcile-acquire-surface .card-settings-form > button[type="submit"
     grid-template-columns: 1fr;
   }
 }
+
+/* ── 季度报税小助手 ── */
+.tax-view {
+  display: grid;
+  gap: 16px;
+}
+
+.tax-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.tax-toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tax-quarter-select-wrap select {
+  min-height: 38px;
+  width: auto;
+  min-width: 112px;
+  padding: 6px 10px;
+  font-weight: 700;
+}
+
+.tax-entity-pills {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  gap: 3px;
+}
+
+.tax-entity-pill {
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-2);
+  background: transparent;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.tax-entity-pill.active {
+  background: var(--surface);
+  color: var(--brand);
+  box-shadow: var(--shadow-sm);
+}
+
+.tax-vat-banner {
+  padding: 16px 18px;
+  border-left: 5px solid var(--success);
+  display: grid;
+  gap: 10px;
+}
+
+.tax-vat-banner.tax-vat-green {
+  border-left-color: var(--success);
+  background: color-mix(in srgb, var(--success-soft) 55%, var(--surface));
+}
+
+.tax-vat-banner.tax-vat-yellow {
+  border-left-color: var(--warning);
+  background: color-mix(in srgb, var(--warning-soft) 65%, var(--surface));
+}
+
+.tax-vat-banner.tax-vat-red {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 72%, var(--surface));
+}
+
+.tax-vat-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tax-vat-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+}
+
+.tax-traffic-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  display: inline-block;
+  flex: none;
+}
+
+.tax-traffic-dot.green { background: var(--success); box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 22%, transparent); }
+.tax-traffic-dot.yellow { background: var(--warning); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 24%, transparent); }
+.tax-traffic-dot.red { background: var(--danger); box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 24%, transparent); }
+
+.tax-vat-remaining {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tax-vat-meter {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line-strong) 75%, transparent);
+  overflow: visible;
+  margin: 4px 0 14px;
+}
+
+.tax-vat-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--success);
+  transition: width 260ms ease;
+}
+
+.tax-vat-yellow .tax-vat-bar { background: var(--warning); }
+.tax-vat-red .tax-vat-bar { background: var(--danger); }
+
+.tax-vat-mark {
+  position: absolute;
+  top: 15px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tax-vat-mark::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -17px;
+  width: 2px;
+  height: 16px;
+  background: var(--ink-2);
+  opacity: 0.35;
+}
+
+.tax-vat-mark.mark-25 { left: 83.3%; }
+.tax-vat-mark.mark-28 { left: 93.3%; }
+
+.tax-vat-message {
+  font-size: 13.5px;
+  color: var(--ink);
+  line-height: 1.55;
+}
+
+.tax-missing-alert {
+  padding: 15px 18px;
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
+  border-left: 5px solid var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 72%, var(--surface));
+  display: grid;
+  gap: 10px;
+}
+
+.tax-missing-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tax-missing-head strong {
+  color: var(--danger);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.tax-missing-details summary {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--danger);
+}
+
+.tax-missing-details .table-wrapper {
+  margin-top: 10px;
+}
+
+.button.danger-outline {
+  background: var(--surface);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  font-weight: 650;
+}
+
+.button.danger-outline:hover {
+  background: var(--danger-soft);
+}
+
+.tax-warning-strip {
+  padding: 12px 16px;
+  border-left: 4px solid var(--warning);
+  background: color-mix(in srgb, var(--warning-soft) 55%, var(--surface));
+  font-size: 13px;
+}
+
+.tax-warning-strip ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.tax-copy-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tax-kpi-card strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.tax-kpi-highlight {
+  border-color: var(--brand-line);
+  background: color-mix(in srgb, var(--brand-soft) 35%, var(--surface));
+}
+
+.tax-guide-card,
+.tax-entity-switch-card,
+.tax-entry-panel,
+.tax-channel-table-card {
+  padding: 16px 18px;
+  display: grid;
+  gap: 12px;
+}
+
+.tax-scope-callout {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tax-guide-steps {
+  display: grid;
+  gap: 10px;
+}
+
+.tax-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+
+.tax-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 750;
+  flex: none;
+  margin-top: 2px;
+}
+
+.tax-guide-step strong {
+  display: block;
+  margin-bottom: 3px;
+}
+
+.tax-guide-step p {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+
+.tax-entity-meta-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.tax-inline-input {
+  display: flex;
+  gap: 8px;
+}
+
+.tax-inline-input input {
+  flex: 1;
+}
+
+.tax-inline-input button {
+  flex: none;
+}
+
+.tax-channel-switch-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.tax-channel-switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+
+.tax-channel-switch-meta strong {
+  display: block;
+  font-size: 14px;
+}
+
+.tax-switch-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  gap: 2px;
+  flex: none;
+}
+
+.tax-switch-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  background: transparent;
+}
+
+.tax-switch-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.tax-switch-btn.active.is-sole {
+  background: var(--brand);
+  color: #fff;
+}
+
+.tax-entry-form {
+  display: grid;
+  gap: 10px;
+}
+
+.tax-entry-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tax-entry-list {
+  display: grid;
+  gap: 8px;
+}
+
+.tax-entry-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.tax-entry-main {
+  display: grid;
+  gap: 2px;
+}
+
+.tax-entry-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tax-cat-chip {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.tax-order-fee-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.tax-entity-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.tax-entity-tag.sole {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.tax-entity-tag.personal {
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.tax-tag-danger {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.tax-row-excluded {
+  opacity: 0.62;
+}
+
+.nav-count-badge.tax-badge-red {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.nav-count-badge.tax-badge-yellow {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+@media (max-width: 960px) {
+  .tax-copy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tax-entity-meta-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .tax-copy-grid,
+  .tax-entry-row {
+    grid-template-columns: 1fr;
+  }
+  .tax-vat-mark {
+    font-size: 10px;
+  }
+}

@@ -38,6 +38,10 @@ const state = {
   chatCategory: "all",
   chatTopic: "",
   chatOverview: null,
+  taxQuarter: "",
+  taxEntity: "sole_proprietor",
+  taxSummary: null,
+  taxSeq: 0,
   cmdIndex: 0,
   theme: localStorage.getItem("ms_theme") || (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
 };
@@ -324,6 +328,8 @@ function showLogin() {
   state.cardMatches = null;
   state.ledgerData = null;
   state.chatOverview = null;
+  state.taxSummary = null;
+  state.taxSeq++;
   state.confirmedItems = new Set();
   state.selectedOrderIds.clear();
   state.visibleOrderIds = [];
@@ -416,6 +422,7 @@ function route() {
     orders: "已入库订单",
     chats: "千牛聊天分析",
     assistant: "经营问答",
+    tax: "季度报税小助手",
   };
   $("#page-title").textContent = title[name] || "工作台";
   if (state.store) {
@@ -427,6 +434,7 @@ function route() {
     if (name === "orders") loadCosts();
     if (name === "chats") loadChatsOverview();
     if (name === "assistant") loadAskSkus();
+    if (name === "tax") loadTaxHelper();
   }
 }
 function showApp(data) {
@@ -447,6 +455,7 @@ function showApp(data) {
   loadCardLedgerBadgeQuietly();
   loadDateRange();
   loadChatsBadgeQuietly();
+  loadTaxBadgeQuietly();
 }
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -517,6 +526,7 @@ $("#store-select").addEventListener("change", () => {
   state.epoch++;
   state.store = Number($("#store-select").value);
   state.report = null;
+  state.taxSummary = null;
   state.refundReview = null;
   state.basisReview = null;
   state.adjustmentKey = null;
@@ -592,6 +602,7 @@ $("#store-select").addEventListener("change", () => {
   loadCardLedgerBadgeQuietly();
   loadDateRange();
   loadChatsBadgeQuietly();
+  loadTaxBadgeQuietly();
 });
 window.addEventListener("hashchange", route);
 document.addEventListener("click", (e) => {
@@ -3192,6 +3203,16 @@ function buildPaletteCommands() {
     { label: "前往：已入库订单", sub: "按类目搜索订单并核对成本", kbd: "Alt+3", run: () => goto("orders") },
     { label: "前往：千牛聊天分析", sub: "对话脱敏归档、高频痛点与标准话术库", kbd: "Alt+4", run: () => goto("chats") },
     { label: "前往：问账", sub: "按时间范围提问利润与退款数据", kbd: "Alt+5", run: () => goto("assistant") },
+    { label: "前往：季度报税小助手", sub: "大白话抄数卡、30万红绿灯与备查包导出", kbd: "Alt+6", run: () => goto("tax") },
+    {
+      label: "动作：一键导出季度报税备查包",
+      sub: "下载当前季度抄数汇总与对账 CSV 压缩包",
+      kbd: "导出 ZIP",
+      run: () => {
+        goto("tax");
+        exportTaxBundle($("#tax-export-btn"));
+      },
+    },
     {
       label: "动作：一键确认全部高匹配成本",
       sub: "批量确认高置信度成本匹配",
@@ -3330,10 +3351,10 @@ document.addEventListener("keydown", (e) => {
     $("#theme-toggle")?.click();
     return;
   }
-  const viewMap = { "1": "overview", "2": "import", "3": "orders", "4": "chats", "5": "assistant" };
-  if (e.altKey && viewMap[e.key]) {
+  const viewMapAll = { "1": "overview", "2": "import", "3": "orders", "4": "chats", "5": "assistant", "6": "tax" };
+  if (e.altKey && viewMapAll[e.key]) {
     e.preventDefault();
-    goto(viewMap[e.key]);
+    goto(viewMapAll[e.key]);
     return;
   }
   if (document.querySelector("dialog[open]")) return;
@@ -3390,6 +3411,598 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
+
+function updateTaxNavBadge(data) {
+  const badge = $("#nav-tax-badge");
+  if (!badge) return;
+  if (!data) {
+    badge.hidden = true;
+    return;
+  }
+  const vat = data.sole_proprietor_vat_threshold || data.vat_threshold || {};
+  const missingCount = Number(data.missing_cost_alert?.count || 0);
+  badge.classList.remove("tax-badge-red", "tax-badge-yellow");
+  if (vat.level === "red") {
+    badge.textContent = vat.exceeded ? "超30万" : "近30万";
+    badge.classList.add("tax-badge-red");
+    badge.hidden = false;
+  } else if (vat.level === "yellow") {
+    badge.textContent = "过25万";
+    badge.classList.add("tax-badge-yellow");
+    badge.hidden = false;
+  } else if (missingCount > 0) {
+    badge.textContent = `缺${missingCount}`;
+    badge.classList.add("tax-badge-red");
+    badge.hidden = false;
+  } else {
+    badge.hidden = true;
+  }
+}
+
+async function loadTaxBadgeQuietly() {
+  if (!state.store) return;
+  const context = scope();
+  try {
+    const qs = new URLSearchParams({ entity: "sole_proprietor" });
+    if (state.taxQuarter) qs.set("quarter", state.taxQuarter);
+    const data = await api(`/api/stores/${state.store}/tax-helper/summary?${qs.toString()}`);
+    if (!current(context)) return;
+    updateTaxNavBadge(data);
+  } catch {}
+}
+
+function buildTaxCopyPlainText(data) {
+  if (!data) return "";
+  const card = data.copy_card || {};
+  const vat = data.vat_threshold || {};
+  const guide = data.etax_guide || {};
+  const qinfo = data.quarter_info || {};
+  const fxLines = (data.overseas_fx?.consumed_by_currency || []).map(
+    (fx) => `  · ${fx.currency} 实耗 ${fx.original_amount}，加权汇率 ${fx.weighted_rate || "-"}，折 ¥${fx.cny_yuan}`,
+  );
+  const lines = [
+    `【${data.quarter} ${data.entity_label} 报税抄数卡】`,
+    data.entities?.tax_entity_name ? `主体名称：${data.entities.tax_entity_name}` : "",
+    `申报窗口：${qinfo.filing_window || ""}`,
+    `卖了多少钱：¥${card.gross_sales_yuan || "0.00"}（${data.counts?.paid_items || 0} 笔有效单）`,
+    `退了多少钱：¥${card.refund_yuan || "0.00"}`,
+    `实际净收入：¥${card.net_sales_yuan || "0.00"}（开了票 ¥${card.invoiced_sales_yuan || "0.00"} / 没开票 ¥${card.uninvoiced_sales_yuan || "0.00"}）`,
+    `Plan 2 海外进货实耗成本：¥${card.overseas_cost_yuan || "0.00"}`,
+    ...fxLines,
+    Number(card.other_cost_fen || 0) > 0 ? `其他已确认进货成本：¥${card.other_cost_yuan}` : "",
+    `国内有票费用：¥${card.domestic_expense_yuan || "0.00"}`,
+    `实际纯赚多少钱：¥${card.net_profit_yuan || "0.00"}${card.profit_is_upper_bound ? "（还有缺成本单，偏高）" : ""}`,
+    `30 万免税线：${vat.badge_label || ""} — ${vat.plain_message || ""}`,
+    "",
+    `【电子税务局 APP 填报 3 步】`,
+    ...(guide.steps || []).map((step) => `${step.title}：${step.detail}`),
+  ];
+  return lines.filter((line, idx, arr) => line !== "" || (idx > 0 && arr[idx - 1] !== "")).join("\n");
+}
+
+function renderTaxHelper(data) {
+  state.taxSummary = data;
+  state.taxQuarter = data.quarter || state.taxQuarter;
+  state.taxEntity = data.entity || state.taxEntity;
+  updateTaxNavBadge(data);
+
+  const qinfo = data.quarter_info || {};
+  const card = data.copy_card || {};
+  const counts = data.counts || {};
+  const vat = data.vat_threshold || {};
+  const spVat = data.sole_proprietor_vat_threshold || vat;
+  const missing = data.missing_cost_alert || {};
+  const entities = data.entities || {};
+  const guide = data.etax_guide || {};
+
+  const windowNote = $("#tax-window-note");
+  if (windowNote) {
+    const who = entities.tax_entity_name ? ` · ${entities.tax_entity_name}` : "";
+    windowNote.textContent = `${qinfo.label || data.quarter}（${qinfo.start || ""} 至 ${qinfo.end || ""}）· 申报期：${qinfo.filing_window || ""}${who}`;
+  }
+
+  const qSelect = $("#tax-quarter-select");
+  if (qSelect && Array.isArray(data.available_quarters) && data.available_quarters.length) {
+    qSelect.innerHTML = data.available_quarters
+      .map((q) => `<option value="${esc(q)}"${q === data.quarter ? " selected" : ""}>${esc(q)}</option>`)
+      .join("");
+    qSelect.value = data.quarter;
+  }
+
+  $$(".tax-entity-pill").forEach((btn) => {
+    const active = btn.dataset.taxEntity === data.entity;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
+  const vatBanner = $("#tax-vat-banner");
+  if (vatBanner) {
+    vatBanner.classList.remove("tax-vat-green", "tax-vat-yellow", "tax-vat-red");
+    vatBanner.classList.add(`tax-vat-${vat.level || "green"}`);
+  }
+  const vatDot = $("#tax-vat-dot");
+  if (vatDot) {
+    vatDot.className = `tax-traffic-dot ${vat.level || "green"}`;
+  }
+  setText("tax-vat-badge", vat.badge_label || "绿灯 · 30 万免税安全区");
+  setText(
+    "tax-vat-remaining",
+    vat.exceeded
+      ? `已超 ¥${vat.over_limit_yuan} · 预计全额交 1% 增值税约 ¥${vat.estimated_vat_yuan}`
+      : `离 30 万免税线还剩 ¥${vat.remaining_yuan || "300000.00"}`,
+  );
+  const vatBar = $("#tax-vat-bar");
+  if (vatBar) {
+    vatBar.style.width = `${Math.max(0, Math.min(100, Number(vat.progress_pct || 0)))}%`;
+  }
+  setText("tax-vat-message", vat.plain_message || "");
+  const vatScopeExtra = $("#tax-vat-scope-extra");
+  if (vatScopeExtra) {
+    if (data.entity !== "sole_proprietor") {
+      vatScopeExtra.hidden = false;
+      vatScopeExtra.textContent = `当前看的是「${data.entity_label}」；个体户报税口径（仅已绑个体户渠道）本季净收入 ¥${spVat.net_sales_yuan || "0.00"}，状态：${spVat.badge_label || ""}。`;
+    } else {
+      vatScopeExtra.hidden = true;
+      vatScopeExtra.textContent = "";
+    }
+  }
+
+  const missingBox = $("#tax-missing-alert");
+  if (missingBox) {
+    if (Number(missing.count || 0) > 0) {
+      missingBox.hidden = false;
+      setText("tax-missing-title", `标红提醒：${missing.count} 笔订单还没配进货成本（涉及净收入 ¥${missing.affected_sales_yuan || "0.00"}）`);
+      setText("tax-missing-message", missing.plain_message || "");
+      const tbody = $("#tax-missing-tbody");
+      if (tbody) {
+        tbody.innerHTML = (missing.items || [])
+          .map(
+            (row) => `
+            <tr>
+              <td>${esc(row.channel_label || row.channel)}</td>
+              <td>${esc(row.paid_at || "—")}</td>
+              <td><code>${esc(row.order_id)}</code></td>
+              <td>${esc(row.title || row.sku || "—")}</td>
+              <td class="num-col">${money(row.net_sales_fen)}</td>
+              <td><span class="tax-tag-danger">${esc(row.reason || "未匹配进货成本")}</span></td>
+            </tr>`,
+          )
+          .join("");
+      }
+    } else {
+      missingBox.hidden = true;
+    }
+  }
+
+  const warnBox = $("#tax-review-warnings");
+  if (warnBox) {
+    const warnings = Array.isArray(data.review_warnings) ? data.review_warnings : [];
+    if (warnings.length) {
+      warnBox.hidden = false;
+      warnBox.innerHTML = `<strong>报税前顺手核一眼：</strong><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+    } else {
+      warnBox.hidden = true;
+      warnBox.innerHTML = "";
+    }
+  }
+
+  setText("tax-gross-sales", money(card.gross_sales_fen));
+  setText(
+    "tax-paid-count",
+    counts.unpaid_skipped > 0
+      ? `${counts.paid_items || 0} 笔有效单（已自动跳过 ${counts.unpaid_skipped} 笔未付款）`
+      : `${counts.paid_items || 0} 笔有效付款订单`,
+  );
+  setText("tax-refunds", money(card.refund_fen));
+  setText("tax-net-sales", money(card.net_sales_fen));
+  setText("tax-invoice-split", `开了票 ¥${card.invoiced_sales_yuan || "0.00"} · 没开票 ¥${card.uninvoiced_sales_yuan || "0.00"}`);
+
+  setText("tax-overseas-cost", money(card.overseas_cost_fen));
+  const consumedFx = data.overseas_fx?.consumed_by_currency || [];
+  const fxParts = consumedFx.map(
+    (fx) => `${fx.currency} ${fx.original_amount}（加权汇率 ${fx.weighted_rate || "-"}）`,
+  );
+  if (Number(card.other_cost_fen || 0) > 0) {
+    fxParts.push(`另含其他成本 ¥${card.other_cost_yuan}`);
+  }
+  setText(
+    "tax-overseas-fx-note",
+    fxParts.length
+      ? fxParts.join(" · ")
+      : `暂未匹配海外实耗单（当前参考汇率 USD=${data.overseas_fx?.configured_usd_cny_rate || "-"}）`,
+  );
+
+  setText("tax-domestic-expense", money(card.domestic_expense_fen));
+  setText(
+    "tax-expense-note",
+    Number(card.order_fee_fen || 0) > 0
+      ? `手动登记 ¥${card.manual_domestic_expense_yuan || "0.00"} + 逐单费用 ¥${card.order_fee_yuan}`
+      : "平台服务费 / 服务器 / 域名等正规发票支出",
+  );
+
+  setText("tax-net-profit", money(card.net_profit_fen));
+  setText(
+    "tax-profit-note",
+    card.profit_is_upper_bound
+      ? "注意：有缺成本订单，当前纯赚偏高，先补成本再报个税"
+      : Number(card.other_cost_fen || 0) > 0
+        ? `净收入 − 进货总成本 ¥${card.total_cost_yuan} − 国内费用`
+        : "实际净收入 − 进货成本 − 国内费用",
+  );
+
+  setText("tax-guide-heading", guide.headline || "照着抄这 3 步");
+  const guideScope = $("#tax-guide-scope-note");
+  if (guideScope) {
+    if (guide.scope_note) {
+      guideScope.hidden = false;
+      guideScope.textContent = guide.scope_note;
+    } else {
+      guideScope.hidden = true;
+      guideScope.textContent = "";
+    }
+  }
+  const stepsBox = $("#tax-guide-steps");
+  if (stepsBox) {
+    stepsBox.innerHTML = (guide.steps || [])
+      .map(
+        (step, idx) => `
+        <div class="tax-guide-step">
+          <span class="tax-step-num">${idx + 1}</span>
+          <div>
+            <strong>${esc(step.title)}</strong>
+            <p>${esc(step.detail)}</p>
+          </div>
+        </div>`,
+      )
+      .join("");
+  }
+
+  const defaultSel = $("#tax-default-entity-select");
+  if (defaultSel && entities.default_tax_entity) {
+    defaultSel.value = entities.default_tax_entity;
+  }
+  const nameInput = $("#tax-entity-name-input");
+  if (nameInput && document.activeElement !== nameInput) {
+    nameInput.value = entities.tax_entity_name || "";
+  }
+  const chList = $("#tax-channel-switch-list");
+  if (chList) {
+    chList.innerHTML = (entities.channels || [])
+      .map(
+        (ch) => `
+        <div class="tax-channel-switch-item">
+          <div class="tax-channel-switch-meta">
+            <strong>${esc(ch.label || ch.channel)}</strong>
+            <small>${ch.is_override ? "已单独指定" : "跟随店铺默认"}</small>
+          </div>
+          <div class="tax-switch-seg" role="group" aria-label="${esc(ch.label || ch.channel)}主体归属">
+            <button type="button" class="tax-switch-btn${ch.tax_entity === "personal" ? " active" : ""}" data-channel-entity-btn="${esc(ch.channel)}" data-target-entity="personal" aria-pressed="${ch.tax_entity === "personal"}">归属个人</button>
+            <button type="button" class="tax-switch-btn${ch.tax_entity === "sole_proprietor" ? " active is-sole" : ""}" data-channel-entity-btn="${esc(ch.channel)}" data-target-entity="sole_proprietor" aria-pressed="${ch.tax_entity === "sole_proprietor"}">已绑个体户</button>
+          </div>
+        </div>`,
+      )
+      .join("");
+  }
+
+  setText("tax-invoiced-total-badge", `¥${card.invoiced_sales_yuan || "0.00"}`);
+  const invList = $("#tax-invoiced-list");
+  const invEntries = data.entries?.invoiced_revenue || [];
+  if (invList) {
+    invList.innerHTML = invEntries.length
+      ? invEntries
+          .map(
+            (entry) => `
+            <div class="tax-entry-item">
+              <div class="tax-entry-main">
+                <strong>¥${esc(entry.amount_yuan)}</strong>
+                <span class="tax-entry-meta">${esc(entry.tax_entity_label)} · ${esc(entry.occurred_on || "未填日期")}${entry.invoice_no ? ` · 票号 ${esc(entry.invoice_no)}` : ""}</span>
+                ${entry.note ? `<small>${esc(entry.note)}</small>` : ""}
+              </div>
+              <button type="button" class="link-button danger" data-tax-del-entry="${entry.id}">删除</button>
+            </div>`,
+          )
+          .join("")
+      : `<div class="empty">本季暂未登记开票记录（按全额未开票统计）。</div>`;
+  }
+
+  setText("tax-expense-total-badge", `¥${card.domestic_expense_yuan || "0.00"}`);
+  const expList = $("#tax-expense-list");
+  const expEntries = data.entries?.domestic_expense || [];
+  const orderExp = data.entries?.order_expenses || [];
+  if (expList) {
+    const chunks = expEntries.map(
+      (entry) => `
+      <div class="tax-entry-item">
+        <div class="tax-entry-main">
+          <strong>¥${esc(entry.amount_yuan)} <span class="tax-cat-chip">${esc(entry.category || "有票费用")}</span></strong>
+          <span class="tax-entry-meta">${esc(entry.tax_entity_label)} · ${esc(entry.occurred_on || "未填日期")}</span>
+          ${entry.note ? `<small>${esc(entry.note)}</small>` : ""}
+        </div>
+        <button type="button" class="link-button danger" data-tax-del-entry="${entry.id}">删除</button>
+      </div>`,
+    );
+    if (orderExp.length) {
+      chunks.push(
+        `<div class="tax-order-fee-note">另自动汇总了 ${orderExp.length} 笔逐单费用（合计 ¥${esc(card.order_fee_yuan || "0.00")}），可在「已入库订单」调整。</div>`,
+      );
+    }
+    expList.innerHTML = chunks.length
+      ? chunks.join("")
+      : `<div class="empty">本季暂未登记国内有票费用。</div>`;
+  }
+
+  const chTbody = $("#tax-channel-tbody");
+  const breakdown = data.channel_breakdown || [];
+  if (chTbody) {
+    chTbody.innerHTML = breakdown.length
+      ? breakdown
+          .map(
+            (row) => `
+            <tr class="${row.included ? "" : "tax-row-excluded"}">
+              <td><strong>${esc(row.label || row.channel)}</strong></td>
+              <td><span class="tax-entity-tag ${row.tax_entity === "sole_proprietor" ? "sole" : "personal"}">${esc(row.tax_entity_label)}</span></td>
+              <td>${row.included ? "计入" : "未计入当前筛选"}</td>
+              <td class="num-col">${row.order_count}</td>
+              <td class="num-col">${money(row.gross_sales_fen)}</td>
+              <td class="num-col">${money(row.refund_fen)}</td>
+              <td class="num-col"><strong>${money(row.net_sales_fen)}</strong></td>
+              <td class="num-col">${money(row.cost_fen)}</td>
+              <td class="num-col">${row.missing_cost_count > 0 ? `<span class="tax-tag-danger">${row.missing_cost_count} 单</span>` : "0"}</td>
+            </tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="9" class="table-empty">本季暂无渠道订单数据。</td></tr>`;
+  }
+}
+
+async function loadTaxHelper(button = null) {
+  if (!state.store) return;
+  const context = scope();
+  const seq = ++state.taxSeq;
+  if (button) setBusy(button, true, "计算中…");
+  try {
+    const qs = new URLSearchParams({ entity: state.taxEntity || "sole_proprietor" });
+    if (state.taxQuarter) qs.set("quarter", state.taxQuarter);
+    const data = await api(`/api/stores/${state.store}/tax-helper/summary?${qs.toString()}`);
+    if (!current(context) || seq !== state.taxSeq) return;
+    renderTaxHelper(data);
+  } catch (err) {
+    if (!current(context)) return;
+    toast(err.message || "加载报税小助手失败", "error");
+  } finally {
+    if (button) setBusy(button, false);
+  }
+}
+
+async function saveTaxEntities(payload, statusLabel = "已保存并重算") {
+  if (!state.store) return;
+  const context = scope();
+  setText("tax-entity-save-status", "正在保存主体设置…");
+  try {
+    await api(`/api/stores/${state.store}/tax-entities`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    if (!current(context)) return;
+    setText("tax-entity-save-status", statusLabel);
+    toast(statusLabel, "success");
+    await loadTaxHelper();
+  } catch (err) {
+    if (!current(context)) return;
+    setText("tax-entity-save-status", "保存失败，请重试");
+    toast(err.message || "保存主体设置失败", "error");
+  }
+}
+
+async function exportTaxBundle(button = null) {
+  if (!state.store) {
+    toast("请先选择店铺", "error");
+    return;
+  }
+  const quarter = state.taxQuarter || $("#tax-quarter-select")?.value || "";
+  const entity = state.taxEntity || "sole_proprietor";
+  if (button) setBusy(button, true, "打包中…");
+  try {
+    const qs = new URLSearchParams({ entity });
+    if (quarter) qs.set("quarter", quarter);
+    const resp = await fetch(`/api/stores/${state.store}/tax-helper/export?${qs.toString()}`, {
+      credentials: "same-origin",
+    });
+    if (!resp.ok) {
+      let detail = "导出失败";
+      try {
+        const errJson = await resp.json();
+        if (errJson?.detail) detail = errJson.detail;
+      } catch {}
+      throw new Error(detail);
+    }
+    const blob = await resp.blob();
+    const disp = resp.headers.get("Content-Disposition") || "";
+    const match = disp.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
+    const filename = match ? decodeURIComponent(match[1].replace(/"/g, "")) : `tax-bundle-${quarter || "quarter"}-${entity}.zip`;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast(`已导出季度备查包：${filename}`, "success");
+  } catch (err) {
+    toast(err.message || "导出备查包失败", "error");
+  } finally {
+    if (button) setBusy(button, false);
+  }
+}
+
+async function copyTaxSummaryText() {
+  const text = buildTaxCopyPlainText(state.taxSummary);
+  if (!text) {
+    toast("请先加载本季抄数数据", "error");
+    return;
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    toast("已复制大白话抄数单，去电子税务局 APP 照抄就行", "success");
+  } catch {
+    toast("复制失败，请手动复制或导出备查包", "error");
+  }
+}
+
+$("#tax-quarter-select")?.addEventListener("change", (e) => {
+  state.taxQuarter = e.target.value;
+  loadTaxHelper();
+});
+
+$$(".tax-entity-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const next = btn.dataset.taxEntity;
+    if (!next || next === state.taxEntity) return;
+    state.taxEntity = next;
+    loadTaxHelper();
+  });
+});
+
+$("#tax-refresh-btn")?.addEventListener("click", (e) => {
+  loadTaxHelper(e.currentTarget);
+});
+
+$("#tax-export-btn")?.addEventListener("click", (e) => {
+  exportTaxBundle(e.currentTarget);
+});
+
+$("#tax-copy-text-btn")?.addEventListener("click", () => {
+  copyTaxSummaryText();
+});
+
+$("#tax-goto-orders-cost")?.addEventListener("click", () => {
+  const reviewOnly = $("#review-only");
+  if (reviewOnly) reviewOnly.checked = true;
+  goto("orders");
+});
+
+$("#tax-default-entity-select")?.addEventListener("change", (e) => {
+  const val = e.target.value;
+  if (!val) return;
+  saveTaxEntities({ default_tax_entity: val }, "店铺默认归属已保存并重算");
+});
+
+$("#tax-entity-name-save")?.addEventListener("click", () => {
+  const val = $("#tax-entity-name-input")?.value ?? "";
+  saveTaxEntities({ tax_entity_name: val }, "个体户抬头名称已保存");
+});
+
+$("#tax-channel-switch-list")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-channel-entity-btn]");
+  if (!btn) return;
+  const channel = btn.dataset.channelEntityBtn;
+  const targetEntity = btn.dataset.targetEntity;
+  if (!channel || !targetEntity || btn.classList.contains("active")) return;
+  saveTaxEntities(
+    { channel_tax_entities: { [channel]: targetEntity } },
+    `已切换为「${targetEntity === "sole_proprietor" ? "已绑个体户" : "归属个人"}」并重算`,
+  );
+});
+
+$("#tax-invoiced-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.store) return;
+  const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+  const amount = ($("#tax-inv-amount")?.value || "").trim();
+  if (!amount) return;
+  const targetEntity = state.taxEntity === "personal" ? "personal" : "sole_proprietor";
+  const targetLabel = targetEntity === "personal" ? "归属个人" : "已绑个体户";
+  const quarter = state.taxQuarter || $("#tax-quarter-select")?.value || "";
+  if (submitBtn) setBusy(submitBtn, true, "保存中…");
+  try {
+    await api(`/api/stores/${state.store}/tax-helper/entries`, {
+      method: "POST",
+      body: JSON.stringify({
+        quarter,
+        tax_entity: targetEntity,
+        channel: "all",
+        kind: "invoiced_revenue",
+        category: "蓝字普票",
+        amount,
+        occurred_on: $("#tax-inv-date")?.value || "",
+        invoice_no: ($("#tax-inv-no")?.value || "").trim(),
+        note: ($("#tax-inv-note")?.value || "").trim(),
+      }),
+    });
+    e.currentTarget.reset();
+    toast(`已记入「${targetLabel}」开票收入，没开票收入已自动重算`, "success");
+    await loadTaxHelper();
+  } catch (err) {
+    toast(err.message || "保存开票记录失败", "error");
+  } finally {
+    if (submitBtn) setBusy(submitBtn, false);
+  }
+});
+
+$("#tax-expense-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.store) return;
+  const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+  const amount = ($("#tax-exp-amount")?.value || "").trim();
+  if (!amount) return;
+  const targetEntity = state.taxEntity === "personal" ? "personal" : "sole_proprietor";
+  const targetLabel = targetEntity === "personal" ? "归属个人" : "已绑个体户";
+  const quarter = state.taxQuarter || $("#tax-quarter-select")?.value || "";
+  if (submitBtn) setBusy(submitBtn, true, "保存中…");
+  try {
+    await api(`/api/stores/${state.store}/tax-helper/entries`, {
+      method: "POST",
+      body: JSON.stringify({
+        quarter,
+        tax_entity: targetEntity,
+        channel: "all",
+        kind: "domestic_expense",
+        category: $("#tax-exp-category")?.value || "其他有票费用",
+        amount,
+        occurred_on: $("#tax-exp-date")?.value || "",
+        invoice_no: "",
+        note: ($("#tax-exp-note")?.value || "").trim(),
+      }),
+    });
+    e.currentTarget.reset();
+    toast(`已记入「${targetLabel}」国内有票费用，纯赚已自动重算`, "success");
+    await loadTaxHelper();
+  } catch (err) {
+    toast(err.message || "保存国内费用失败", "error");
+  } finally {
+    if (submitBtn) setBusy(submitBtn, false);
+  }
+});
+
+for (const listId of ["#tax-invoiced-list", "#tax-expense-list"]) {
+  $(listId)?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-tax-del-entry]");
+    if (!btn || !state.store) return;
+    const entryId = Number(btn.dataset.taxDelEntry);
+    if (!entryId) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/stores/${state.store}/tax-helper/entries/${entryId}`, { method: "DELETE" });
+      toast("已删除该笔记录", "success");
+      await loadTaxHelper();
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message || "删除失败", "error");
+    }
+  });
+}
 
 (async () => {
   try {
