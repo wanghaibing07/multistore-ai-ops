@@ -17,7 +17,7 @@
 | `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `google_ultra_slot` | `slot_invite` | `slot` | `6b1103e116018071fe89a263` | 后台配置 | `$49.38` | `$55.00` | 一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `exclusive_admin` | `store_email` | `account` | `6b1698e604feb2c14e743f59` | `G80111131` | `$68.60` | `$74.00` | VIP 优先通道直连：按 4 步关闭付款资料（不删卡）、建家庭组并邀请店铺会员邮箱后，提交管理员 Gmail 直连进组；30 天套餐全保，一般 3-7 小时内交付、最晚 24 小时 |
 | `ultra_admin_mother` | `U20M` | Google AI Ultra 20X 独享成品母号（管理员主号·无月保） | `direct_account` | `email_pass` | `account` | `6b250ca5a4cec1f5ebde4ba6` | 后台配置 | `$34.19` | `$40.00` | 上游人工现配交付，一般 24 小时内发出管理员邮箱、密码与 2FA 密钥；交付后 30 分钟内仅核验 Ultra 20X 订阅状态，剩余时长与额度不保 |
-| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.75` | `$7.00` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码） |
+| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | `G92514493` | `$7.69` | `$9.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（首登后请立即将登录邮箱改绑为个人邮箱，勿改密码与 2FA；支持本页实时取 6 位验证码） |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `direct_account` | `email_pass` | `account` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码） |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `direct_account` | `email_pass` | `account` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密 |
 | `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保） | `direct_account` | `email_pass` | `account` | `6af5b74797bebbcda854bbac` | `G31635133` | `$87.39` | `$98.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 24 小时套餐订阅与首登保障，不含违规封号），请收藏本页查收账密与内置 2FA |
@@ -49,7 +49,7 @@
 | `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `direct_account` | `invite_link` | `account` | `6ae99887ed6738dee1616ef4` | 后台配置 | `$2.85` | `$3.80` | 现货秒发一次性开通链接，须自备银行卡或 MOMO，仅限下单后 6 小时内售后支持 |
 | `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b26ca054abacf639f929a9e` | 后台配置 | `$2.28` | `$2.90` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
 | `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b29edb2f69ee1a7b37ee72f` | 后台配置 | `$2.66` | `$3.40` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
-| `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（Apple Pay版·30天全保） | `direct_account` | `email_pass` | `account` | `6b29f05af69ee1a7b3805e25` | 后台配置 | `$9.44` | `$11.00` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，30 天全保） |
+| `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（VIP PRO通道·30天全保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | 后台配置 | `$7.69` | `$9.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（首登后请立即将登录邮箱改绑为个人邮箱，勿改密码与 2FA，30 天全保） |
 | `capcut_pro_1m_new` | `CC1M` | CapCut Pro 个人成品号（1个月全保·新版） | `direct_account` | `email_pass` | `account` | `6b09c6c75141b688825cf975` | 后台配置 | `$1.34` | `$1.90` | 现货秒发，一般数秒内显示账密（限 1 台手机 + 1 台电脑登录，30 天全保） |
 | `capcut_pro_6_7m` | `CC6M` | CapCut Pro 个人成品号（6-7个月全保） | `direct_account` | `email_pass` | `account` | `6b2827164abacf639ff12c0d` | 后台配置 | `$9.60` | `$11.50` | 现货秒发，一般数秒内显示账密（建议固定单设备与网络，6-7 个月全保） |
 | `deepseek_api_30` | `DS30` | DeepSeek API $30 额度（Vibi兑换·1个月全保） | `direct_account` | `voucher` | `account` | `6b22b7a4c8b23bd3888cf486` | 后台配置 | `$3.38` | `$4.30` | 现货秒发，一般数秒内显示 Vibi 平台兑换码（非 DeepSeek 官网直充，1 个月全保） |
@@ -59,6 +59,7 @@
 | `meitu_vip_plus_30d` | `MTVP` | Meitu Vip+ 美图成品号（30天全保·单设备） | `direct_account` | `email_pass` | `account` | `6b26d0c54abacf639f94791c` | 后台配置 | `$3.00` | `$3.90` | 现货秒发，一般数秒内显示手机号与密码（严格单台固定设备登录一次，30 天全保） |
 | `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `direct_account` | `email_pass` | `account` | `6b1bae7f160111bfb6028d22` | 后台配置 | `$5.69` | `$6.80` | 现货秒发，一般数秒内显示邮箱与密码（仅享 24 小时首登质保） |
 | `perplexity_pro_1m` | `PPLX` | Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活） | `direct_account` | `voucher` | `account` | `6b26d24b4abacf639f94e0e3` | 后台配置 | `$14.40` | `$16.50` | 现货秒发 CDK，仅限欧洲 VPN 注册 Gmail 的新 Perplexity 账号激活（仅保套餐激活） |
+| `gpt_plus_24h` | `GP24` | ChatGPT Plus 独享成品号（24h首登保·支持Codex） | `direct_account` | `email_pass` | `account` | `6b0828113eee0b05f329a979` | 后台配置 | `$3.66` | `$4.60` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（首登后请立即改绑个人邮箱，仅享 24 小时首登质保） |
 
 ### 四类履约链路与多格式交付边界
 

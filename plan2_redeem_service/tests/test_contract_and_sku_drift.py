@@ -26,7 +26,7 @@ PLAN2_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_31_sku_alignment_and_updated_product_ids() -> None:
-    assert len(SKUS) == 47
+    assert len(SKUS) == 48
     assert "gpt_pro_200" in SKUS
     assert "gpt_pro_500" in SKUS
     assert "ultra_exclusive_admin_2m" not in SKUS
@@ -48,7 +48,7 @@ def test_31_sku_alignment_and_updated_product_ids() -> None:
         assert pid in dry_products, f"DryRunCanboso missing product_id {pid} for {sku_key}"
 
     agent_sku_keys = set(DEFAULT_AGENT_CATALOG.keys())
-    assert len(DEFAULT_AGENT_CATALOG) == 47
+    assert len(DEFAULT_AGENT_CATALOG) == 48
     assert agent_sku_keys == set(SKUS.keys())
 
     sku_spec_doc = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")
@@ -240,6 +240,7 @@ def test_31_sku_zero_drift_across_service_spec_and_api_contract() -> None:
 
 
 def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
+    from backend.agiso import resolve_agiso_guide_key
     from backend.service import _TWO_FACTOR_ACCOUNT_SKUS
 
     app = create_app(
@@ -285,3 +286,26 @@ def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
         sku_key="deepseek_api_30",
     )
     assert any("VIBI-DS30-DRYRUN-01" in c["value"] for c in ds_parsed["credentials"])
+
+    assert SKUS["gpt_plus_apple"]["reference_price_usd"] == 7.69
+    assert SKUS["gpt_plus_apple"]["max_cost_usd"] == 9.50
+    assert SKUS["gpt_plus_apple_new"]["product_id"] == "6ac74ac2247ad165e50456de"
+    assert SKUS["gpt_plus_apple_new"]["reference_price_usd"] == 7.69
+    assert SKUS["gpt_plus_apple_new"]["max_cost_usd"] == 9.50
+    assert SKUS["gpt_plus_24h"]["code_prefix"] == "GP24"
+    assert SKUS["gpt_plus_24h"]["product_id"] == "6b0828113eee0b05f329a979"
+    assert SKUS["gpt_plus_24h"]["reference_price_usd"] == 3.66
+    assert SKUS["gpt_plus_24h"]["max_cost_usd"] == 4.60
+    assert DEFAULT_AGENT_CATALOG["gpt_plus_24h"]["agent_enabled"] == 0
+
+    gp24_parsed = svc._safe_delivery(
+        {"accounts": ["u@example.com|Pass!24|JBSWY3DPEHPK3PXP|rec@example.com"]},
+        sku_key="gpt_plus_24h",
+    )
+    creds = {c["label"]: c["value"] for c in gp24_parsed["credentials"]}
+    assert creds["2FA 密钥"] == "JBSWY3DPEHPK3PXP"
+    assert creds["辅助邮箱"] == "rec@example.com"
+
+    assert resolve_agiso_guide_key("gpt_plus_24h") == "gpt_plus_24h_direct"
+    assert "24 小时首登质保" in AGISO_GUIDE_TEMPLATES["gpt_plus_24h_direct"]["guide"]
+    assert "不符合免费试用条件" in AGISO_GUIDE_TEMPLATES["gemini_plus_link"]["guide"]

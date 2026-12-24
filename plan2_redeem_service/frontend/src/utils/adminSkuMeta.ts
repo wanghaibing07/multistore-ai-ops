@@ -293,9 +293,9 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminCompletedStatusLabel: "已出号完成",
   },
   gpt_plus_apple_new: {
-    adminDeliveryModeTitle: "成品号秒发（Apple Pay版·30天全保）",
+    adminDeliveryModeTitle: "成品号秒发（VIP PRO通道·30天全保）",
     adminIssueHint:
-      "ChatGPT Plus 独享成品号（Apple Pay版，30 天全保），买家点确认后秒发账密与 2FA 密钥。",
+      "ChatGPT Plus 独享成品号（VIP PRO通道，30 天全保；首登需改绑个人登录邮箱，勿改密码与 2FA），买家点确认后秒发账密与 2FA 密钥。",
     adminDeliveryLabel: "交付账号",
     adminOrderTagLabel: "成品",
     adminWaitingStatusLabel: "等待配号出货",
@@ -381,6 +381,15 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminOrderTagLabel: "CDK",
     adminWaitingStatusLabel: "等待发放 CDK",
     adminCompletedStatusLabel: "已发 CDK",
+  },
+  gpt_plus_24h: {
+    adminDeliveryModeTitle: "成品号秒发（24h首登保·支持Codex）",
+    adminIssueHint:
+      "ChatGPT Plus 独享成品号（特惠短保款，仅享 24 小时首登质保；首登后须立即改绑个人登录邮箱），买家点确认后秒发账密与 2FA 密钥。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
   },
 };
 

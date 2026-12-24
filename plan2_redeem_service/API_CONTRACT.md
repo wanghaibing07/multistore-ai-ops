@@ -23,7 +23,7 @@
 | `ultra_exclusive_slot` | `U20F` | Google Ultra x20 全额独享席位（Antigravity专用·30天保） | `slot` | `google_ultra_slot` | `slot_invite` | `6b1103e116018071fe89a263` | — | `$49.38` | `$55.00` | `false` |
 | `ultra_exclusive_admin` | `U20E` | Google Ultra x20 独享整组（管理员版） | `account` | `exclusive_admin` | `store_email` | `6b1698e604feb2c14e743f59` | `G80111131` | `$68.60` | `$74.00` | `false` |
 | `ultra_admin_mother` | `U20M` | Google AI Ultra 20X 独享成品母号（管理员主号·无月保） | `account` | `direct_account` | `email_pass` | `6b250ca5a4cec1f5ebde4ba6` | — | `$34.19` | `$40.00` | `false` |
-| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$5.75` | `$7.00` | `false` |
+| `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$7.69` | `$9.50` | `false` |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | `false` |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | `false` |
 | `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保） | `account` | `direct_account` | `email_pass` | `6af5b74797bebbcda854bbac` | `G31635133` | `$87.39` | `$98.00` | `false` |
@@ -55,7 +55,7 @@
 | `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `account` | `direct_account` | `invite_link` | `6ae99887ed6738dee1616ef4` | — | `$2.85` | `$3.80` | `false` |
 | `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b26ca054abacf639f929a9e` | — | `$2.28` | `$2.90` | `false` |
 | `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b29edb2f69ee1a7b37ee72f` | — | `$2.66` | `$3.40` | `false` |
-| `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（Apple Pay版·30天全保） | `account` | `direct_account` | `email_pass` | `6b29f05af69ee1a7b3805e25` | — | `$9.44` | `$11.00` | `false` |
+| `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（VIP PRO通道·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | — | `$7.69` | `$9.50` | `false` |
 | `capcut_pro_1m_new` | `CC1M` | CapCut Pro 个人成品号（1个月全保·新版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | — | `$1.34` | `$1.90` | `false` |
 | `capcut_pro_6_7m` | `CC6M` | CapCut Pro 个人成品号（6-7个月全保） | `account` | `direct_account` | `email_pass` | `6b2827164abacf639ff12c0d` | — | `$9.60` | `$11.50` | `false` |
 | `deepseek_api_30` | `DS30` | DeepSeek API $30 额度（Vibi兑换·1个月全保） | `account` | `direct_account` | `voucher` | `6b22b7a4c8b23bd3888cf486` | — | `$3.38` | `$4.30` | `false` |
@@ -65,6 +65,7 @@
 | `meitu_vip_plus_30d` | `MTVP` | Meitu Vip+ 美图成品号（30天全保·单设备） | `account` | `direct_account` | `email_pass` | `6b26d0c54abacf639f94791c` | — | `$3.00` | `$3.90` | `false` |
 | `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `account` | `direct_account` | `email_pass` | `6b1bae7f160111bfb6028d22` | — | `$5.69` | `$6.80` | `false` |
 | `perplexity_pro_1m` | `PPLX` | Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活） | `account` | `direct_account` | `voucher` | `6b26d24b4abacf639f94e0e3` | — | `$14.40` | `$16.50` | `false` |
+| `gpt_plus_24h` | `GP24` | ChatGPT Plus 独享成品号（24h首登保·支持Codex） | `account` | `direct_account` | `email_pass` | `6b0828113eee0b05f329a979` | — | `$3.66` | `$4.60` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。

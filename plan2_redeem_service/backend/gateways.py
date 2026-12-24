@@ -717,7 +717,7 @@ class DryRunCanboso:
             "6b250ca5a4cec1f5ebde4ba6": {"productId": "6b250ca5a4cec1f5ebde4ba6", "name": "ADMIN ULTRA FULL FAM VEO 3 x20 - 1 个月，无保修", "productType": "account", "price": {"amount": 34.19, "currency": "USD"}, "availability": {"available": 371}, "purchaseRequirements": {}},
             "6b1b706772c369a98dd224b9": {"productId": "6b1b706772c369a98dd224b9", "name": "VIP ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 80.04, "currency": "USD"}, "availability": {"available": 120}, "purchaseRequirements": {}},
             "6b1d4081160111bfb675e511": {"productId": "6b1d4081160111bfb675e511", "name": "VIP PRO ADMIN ULTRA FULL FAM VEO 3 x20 - 25K 信用 1 个月全保", "productType": "account", "price": {"amount": 95.28, "currency": "USD"}, "availability": {"available": 45}, "purchaseRequirements": {}},
-            "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus VIP PRO 30d", "productType": "account", "price": {"amount": 5.75, "currency": "USD"}, "availability": {"available": 10}},
+            "6ac74ac2247ad165e50456de": {"productId": "6ac74ac2247ad165e50456de", "name": "ChatGPT Plus VIP PRO 30d", "productType": "account", "price": {"amount": 7.69, "currency": "USD"}, "availability": {"available": 19}},
             "6ae0c5f5c0080f9e151d5c21": {"productId": "6ae0c5f5c0080f9e151d5c21", "name": "ChatGPT Plus VIP Standard 30d", "productType": "account", "price": {"amount": 5.32, "currency": "USD"}, "availability": {"available": 10}},
             "6ae9c726ed6738dee170886e": {"productId": "6ae9c726ed6738dee170886e", "name": "ChatGPT Pro 100 10x 24h", "productType": "account", "price": {"amount": 65.11, "currency": "USD"}, "availability": {"available": 10}},
             "6af5b74797bebbcda854bbac": {"productId": "6af5b74797bebbcda854bbac", "name": "ChatGPT Pro 200 20x 24h", "productType": "account", "price": {"amount": 87.39, "currency": "USD"}, "availability": {"available": 10}},
@@ -758,6 +758,7 @@ class DryRunCanboso:
             "6b26d0f24abacf639f948522": {"productId": "6b26d0f24abacf639f948522", "name": "Office 365 100GB 5 devices 2y", "productType": "account", "price": {"amount": 3.79, "currency": "USD"}, "availability": {"available": 456}},
             "6b26d0c54abacf639f94791c": {"productId": "6b26d0c54abacf639f94791c", "name": "Meitu Vip+ 30d", "productType": "account", "price": {"amount": 3.00, "currency": "USD"}, "availability": {"available": 11}},
             "6b1bae7f160111bfb6028d22": {"productId": "6b1bae7f160111bfb6028d22", "name": "Suno Pro 1m", "productType": "account", "price": {"amount": 5.69, "currency": "USD"}, "availability": {"available": 22}},
+            "6b0828113eee0b05f329a979": {"productId": "6b0828113eee0b05f329a979", "name": "ChatGPT Plus 1m 24h Warranty", "productType": "account", "price": {"amount": 3.66, "currency": "USD"}, "availability": {"available": 16}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -811,6 +812,8 @@ class DryRunCanboso:
                 delivery = {"accounts": [{"user": "store-ultra@example.com", "password": "redacted", "verifyEmail": "redacted"}]}
             elif product_id in {"6ac74ac2247ad165e50456de", "6ae0c5f5c0080f9e151d5c21", "6b29f05af69ee1a7b3805e25"}:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
+            elif product_id == "6b0828113eee0b05f329a979":
+                delivery = {"accounts": ["gpt-plus-24h-demo@example.com|DryRunPassword!24h|JBSWY3DPEHPK3PXP|gpt-plus-24h-mail@example.com"]}
             elif product_id in {"6b26ca054abacf639f929a9e", "6b29edb2f69ee1a7b37ee72f"}:
                 delivery = {"accounts": [{"user": "gmail-vip-demo@gmail.com", "password": "DryRunGmailVip!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
             elif product_id == "6ae99887ed6738dee1616ef4":

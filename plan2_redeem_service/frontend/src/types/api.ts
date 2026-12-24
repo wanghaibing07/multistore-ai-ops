@@ -45,7 +45,8 @@ export type SkuKey =
   | "office_365_2y"
   | "meitu_vip_plus_30d"
   | "suno_pro_1m"
-  | "perplexity_pro_1m";
+  | "perplexity_pro_1m"
+  | "gpt_plus_24h";
 export type ProductType = "slot" | "account";
 export type FulfillmentFlow =
   | "google_ultra_slot"

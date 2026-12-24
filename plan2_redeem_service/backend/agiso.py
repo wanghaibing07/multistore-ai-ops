@@ -64,6 +64,8 @@ ACTIVE_CODE_PREFIXES = frozenset(
         "O365",
         "MTVP",
         "SUNO",
+        "PPLX",
+        "GP24",
     }
 )
 
@@ -192,8 +194,19 @@ GPT_PLUS_DIRECT_DELIVERY_GUIDE = (
     "【提货与使用说明】\n"
     "1. 点开提货链接，确认页面须知后点“立即提货”，数秒内自动显示账号邮箱、密码与 2FA 密钥。\n"
     "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置 2FA 6 位动态验证码，点复制即可填入（也提供原始密钥与 2fa.live 备用）。\n"
-    "3. 如遇 Device Limit Reached，切换设备重新登录即可，请勿点击取消订阅（Cancel Subscription）。\n"
-    "4. 账号为独享自用，不含原邮箱收信权限，请勿修改密码或 2FA、勿多人共享、勿接入第三方中转或自动化工具；如使用 Codex 触发短信验证，可自行解决或联系客服包过（5元）；非个人原因异常凭兑换码享 30 天全保。"
+    "3. 【重要】首登成功后，请立即前往官网设置将登录邮箱改绑为你自己的个人常用邮箱（防止后续新设备或 Codex 触发邮箱验证码收不到）；但请勿修改密码与 2FA 密钥（2FA 用于核验保修归属，修改密码或 2FA 将自动失去 30 天全保）。\n"
+    "4. 如遇 Device Limit Reached，切换设备或浏览器重新登录即可，切勿点击取消订阅（Cancel Subscription）；账号为单人独享，勿多人共享或接入第三方中转/自动化工具；如使用 Codex 触发短信验证，可自行解决或联系客服包过（5元）；非个人原因异常凭兑换码享 30 天全保。"
+)
+
+GPT_PLUS_24H_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可自助提取 ChatGPT Plus 独享成品号（现货秒发·24小时首登保·支持Codex）。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，数秒内自动显示账号邮箱、密码与 2FA 密钥。\n"
+    "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置 2FA 6 位动态验证码，点复制即可填入。\n"
+    "3. 【务必立即改邮】首登成功后请第一时间在官网将登录邮箱改绑为你自己的个人邮箱，避免后续登录或 Codex 触发邮箱 OTP 收不到；如遇 Codex 短信验证请自行完成。\n"
+    "4. 【售后边界】本款为特惠短保款，仅享提货后 24 小时首登质保；超过 24 小时后的邮箱收码/OTP 异常、掉订阅或封号均不在售后范围。如遇 Device Limit Reached 请换浏览器重登，切勿点 Cancel Subscription。"
 )
 
 GPT_PRO_DIRECT_DELIVERY_GUIDE = (
@@ -367,9 +380,9 @@ GEMINI_PLUS_LINK_DELIVERY_GUIDE = (
     "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可秒领 Gemini Plus 12个月一次性开通链接。\n"
     "\n"
     "【重要前置条件与售后边界】\n"
-    "1. 使用前无需更换 IP，先前往 payments.google.com/gp/w/home/settings 关闭付款资料（不用删卡）。\n"
-    "2. 打开领取到的一次性链接，须自备银行卡或 MOMO 完成订阅绑定；链接仅能使用一次，切勿在多个账号尝试。\n"
-    "3. 本商品仅在下单后 6 小时内提供售后支持，超时或已使用/操作失误不予更换。"
+    "1. 打开链接前务必先前往 payments.google.com/gp/w/home/settings 关闭现有付款资料（不用删卡，无需换 IP），并确认目标账号从未领取过同类试用资格。\n"
+    "2. 打开领取到的一次性链接，须自备海外外币卡或 MOMO 完成订阅绑定；若页面提示「您不符合免费试用条件」或直接显示原价，请立刻停手切勿继续点击订阅（一旦点击即绑定并消耗链接）。\n"
+    "3. 仅在下单后 6 小时内保障链接本身有效性；已点击使用、账号自身不符合试用资格、未先关闭付款资料、多号尝试或超过 6 小时均不支持退换。"
 )
 
 CAPCUT_LONG_DIRECT_DELIVERY_GUIDE = (
@@ -481,6 +494,11 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "link_label": "点链接自助提取账号信息：",
         "section_title": "【ChatGPT Plus 独享成品号·自助提货与使用须知】",
         "guide": GPT_PLUS_DIRECT_DELIVERY_GUIDE,
+    },
+    "gpt_plus_24h_direct": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【ChatGPT Plus 独享成品号（24h首登保）·提货与使用须知】",
+        "guide": GPT_PLUS_24H_DIRECT_DELIVERY_GUIDE,
     },
     "gpt_pro_direct": {
         "link_label": "点链接自助提交配号与查收账密：",
@@ -662,6 +680,7 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "meitu_vip_plus_30d": "meitu_direct",
     "suno_pro_1m": "suno_direct",
     "perplexity_pro_1m": "perplexity_cdk",
+    "gpt_plus_24h": "gpt_plus_24h_direct",
 }
 _REGISTERED_SKU_GUIDES: dict[str, str] = dict(_DEFAULT_SKU_GUIDES)
 

@@ -86,8 +86,8 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "min_upstream_reserve": 2,
     },
     "gpt_plus_apple": {
-        "default_price_fen": 5390,
-        "suggested_retail_fen": 6290,
+        "default_price_fen": 6299,
+        "suggested_retail_fen": 6999,
         "agent_enabled": 1,
         "max_qty_per_order": 20,
         "min_upstream_reserve": 2,
@@ -303,11 +303,11 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "min_upstream_reserve": 5,
     },
     "gpt_plus_apple_new": {
-        "default_price_fen": 7399,
-        "suggested_retail_fen": 7999,
-        "agent_enabled": 1,
+        "default_price_fen": 6299,
+        "suggested_retail_fen": 6999,
+        "agent_enabled": 0,
         "max_qty_per_order": 10,
-        "min_upstream_reserve": 5,
+        "min_upstream_reserve": 3,
     },
     "capcut_pro_1m_new": {
         "default_price_fen": 1499,
@@ -371,6 +371,13 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "agent_enabled": 0,
         "max_qty_per_order": 2,
         "min_upstream_reserve": 1,
+    },
+    "gpt_plus_24h": {
+        "default_price_fen": 3199,
+        "suggested_retail_fen": 3899,
+        "agent_enabled": 0,
+        "max_qty_per_order": 5,
+        "min_upstream_reserve": 2,
     },
 }
 
