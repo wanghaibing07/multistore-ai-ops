@@ -1,20 +1,28 @@
 # Plan 2 自助提货与履约服务 — 前后端接口契约 (v1)
 
-> 共享约定文件。前端 (`plan2_redeem_service/frontend/`) 与后端 (`plan2_redeem_service/backend/`) 严格以此契约对接。
+> 共享约定文件。前端 (`plan2_redeem_service/frontend/`) 与后端 (`plan2_redeem_service/backend/`) 严格以此契约对接 · [文档总索引](../docs/index.md)
+
+## 快速导航
+
+- [1. 目录与部署约定](#1-目录与部署约定) · [2. 业务常量与枚举（51 SKU / 状态机）](#2-业务常量与枚举) · [3. 通用约定](#3-通用约定)
+- [4. 买家公开接口 (`/api/v1/public/*`)](#4-买家公开接口-apiv1public) · [5. 商家后台接口 (`/api/v1/admin/*`)](#5-商家后台接口-apiv1admin)
+- [6. 阿奇索（Agiso）自动发货接口](#6-阿奇索agiso自动发货接口) · [7. 健康检查](#7-健康检查) · [8. 老客续费与升级运营接口](#8-老客续费与升级运营接口-apiv1adminretention需管理员鉴权)
+- [9. 独享整组 Dot 自动化履约与运行期配置](#9-独享整组-dot-自动化履约与运行期配置) · [10. 10x 架构升级接口](#10-10x-架构升级接口梯队直连上游自检批量操作与安全护栏)
+- [11. 代理管理接口 (`/api/v1/admin/agents/*`)](#11-代理管理接口-apiv1adminagents管理员鉴权) · [12. 代理工作台与 Partner API](#12-代理工作台-apiv1agent-与开放合作方接口-apiv1partner)
 
 ## 1. 目录与部署约定
 
-- 根目录：`D:\Codex-Projects\ai-commerce-sourcing-ledger\plan2_redeem_service\`
+- 模块目录：`plan2_redeem_service/`（相对仓库根目录）
 - 前端目录：`plan2_redeem_service/frontend/`（React + TypeScript + Vite，构建产物输出到 `frontend/dist/`）
 - 后端目录：`plan2_redeem_service/backend/`（Python 3.12 + FastAPI + Uvicorn + SQLite WAL + httpx + SMTP）
 - 测试目录：`plan2_redeem_service/tests/`（后端单元测试与集成测试）
 - 同源部署：
   - 开发期：Vite dev server 将 `/api` 代理到 `http://127.0.0.1:8000`。
-  - 生产期：FastAPI 挂载 `/api/v1/*`，并在 `frontend/dist/` 存在时托管静态资源与 SPA fallback（`/`, `/r/{code}`, `/admin`, `/admin/*` 返回 `frontend/dist/index.html`）。
+  - 生产期：FastAPI 挂载 `/api/v1/*`，并在 `frontend/dist/` 存在时托管静态资源与 SPA fallback（`/`, `/r/{code}`, `/admin`, `/admin/*`, `/agent`, `/agent/*` 返回 `frontend/dist/index.html`）。
 
 ## 2. 业务常量与枚举
 
-### 2.1 SKU 定义 (`sku_key`，共 46 个)
+### 2.1 SKU 定义 (`sku_key`，共 51 个)
 
 | `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
 |---|---|---|---|---|---|---|---:|---:|---:|---|
@@ -72,9 +80,9 @@
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
-  2. `generic_slot`（`gpt_business_slot_1m` / `gpt_business_slot_renewable` / `adobe_cc_slot_1m`）：非 Google 的通用邮箱邀请席位链路，接受任意合法域名邮箱（不限 `@gmail.com`），提交后若即时完成直落 `completed`，否则进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
+  2. `generic_slot`（共 5 款：`gpt_business_slot_1m` / `gpt_business_slot_renewable` / `adobe_cc_slot_1m` / `gemini_pro_1m_slot_5tb` / `gemini_pro_3m_slot`）：通用邮箱邀请席位链路（其中 3 款非 Google 席位接受任意合法域名邮箱，2 款 Gemini Pro 席位引导填写自用 Gmail），提交后若即时完成直落 `completed`，否则进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
   3. `exclusive_admin`（`ultra_exclusive_admin`，前缀 `U20E`）：Google Ultra 独享整组管理员版。新机制采用“前置建组 + 前置邀请店铺邮箱 + 提货页直连提交管理员 Gmail”（4 步：关闭付款资料且不要删卡 -> 创建家庭组 -> 邀请店铺会员邮箱 -> 提交管理员 Gmail）：公开查询返回 `exclusive_invite_email`（来自 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email`，`delivery_on_hold` 时为 `null`）；核销要求传入 `buyer_email` 并校验不等于店铺邀请邮箱（否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）；下单默认直接传 `customer_email`（即使 Canboso `/products` 仍返回 `productType: "account"` 与空 `purchaseRequirements`），仅在实时商品显式声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`；直传受理进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独 `delivery`/`warranty` 且无需再手工登记保修）；若直传下单 0 秒即时返回 `completed` 且带店铺凭据，自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直落 `completed`（无合法邮箱则落 `delivered_pending_warranty`）；若直传下单 0 秒即时返回 `completed` 且无凭据，则落 `needs_manual_review`（`UPSTREAM_EMPTY_DELIVERY`）并告警，人工轮询在仍无凭据时保持 `needs_manual_review`。存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记）与存量 `delivered_pending_warranty` 旧单保持兼容。
-  4. `direct_account`（其余 24 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步现配成品号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 先进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude / Codex API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
+  4. `direct_account`（其余 42 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步现配成品号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 先进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude / Codex API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
 
 ### 2.2 渠道 (`channel`)
 - `taobao`：淘宝订单（支持手动单笔发码、批量制码导出，以及阿奇索 Webhook 自动发码、退款作废/恢复与低水位补库）
@@ -829,8 +837,8 @@
 - `GET /api/v1/admin/agents` / `POST /api/v1/admin/agents`：列出/新建代理账号并返回初始凭证。
 - `PATCH /api/v1/admin/agents/{agent_id}`：修改代理状态、等级、费率、签名要求、售后提示或内部备注。
 - `POST /api/v1/admin/agents/{agent_id}/reset-credentials`：重置代理后台密码或轮换 API 密钥。
-- `POST /api/v1/admin/agents/{agent_id}/wallet-adjust`：人工充值、扣款或调账（幂等 `reference_no`）。
-- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 46 SKU 默认代理价目与等级折扣。
+- `POST /api/v1/admin/agents/{agent_id}/wallet-adjust`：人工充值、扣款或调账（幂等 `ref_no`）。
+- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 51 SKU 默认代理价目与等级折扣。
 - `GET /api/v1/admin/agents/{agent_id}/prices` / `PUT /api/v1/admin/agents/{agent_id}/prices`：读取/设置单个代理的专属改价（受防倒挂成本护栏保护，上游价格缺失时 fail-closed 返回 `503 UPSTREAM_PRICE_UNAVAILABLE`）。
 - `GET /api/v1/admin/agents/orders` / `POST /api/v1/admin/agents/orders/{agent_order_id}/refund-unused`：查询代理订单并对未核销兑换码执行退回退款。
 - `GET /api/v1/admin/agents/ledger`：查询代理钱包资金流水。
@@ -839,9 +847,9 @@
 ## 12. 代理工作台 (`/api/v1/agent/*`) 与开放合作方接口 (`/api/v1/partner/*`)
 - 代理工作台（`Authorization: Bearer <agent_jwt>`）：
   - `POST /api/v1/agent/auth/login`：代理账号密码登录签发访问令牌。
-  - `GET /api/v1/agent/me` / `PATCH /api/v1/agent/me/settings`：查看当前代理档案、余额与配置，修改联系方式/回调/售后提示。
+  - `GET /api/v1/agent/me` / `PATCH /api/v1/agent/me/settings`：查看当前代理档案、余额与配置，修改登录密码、API 签名开关、IP 白名单、联系方式与自定义售后提示。
   - `POST /api/v1/agent/me/rotate-api-keys`：轮换合作方 `X-Api-Key` / `api_secret`。
-  - `GET /api/v1/agent/catalog`：获取该代理可售 46 SKU 目录、实时库存与有效拿货价。
+  - `GET /api/v1/agent/catalog`：获取该代理可售 51 SKU 目录、实时库存与有效拿货价。
   - `GET /api/v1/agent/orders` / `POST /api/v1/agent/orders`：查询/下单批量提取兑换码（幂等 `external_order_id`）。
   - `POST /api/v1/agent/orders/{agent_order_id}/refund-unused`：退回未使用兑换码并按原价退款至代理钱包。
   - `GET /api/v1/agent/ledger`：查看本人资金变动流水。

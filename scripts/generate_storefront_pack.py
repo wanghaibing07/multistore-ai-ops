@@ -22,7 +22,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUT_DIR = REPO_ROOT / "work" / "storefront-10x-20261215"
+DEFAULT_OUT_DIR = REPO_ROOT / ".local_data" / "work" / "storefront-pack"
 SPEC_PATH = REPO_ROOT / "docs" / "sku-and-copy-spec.md"
 
 BANNED_TERMS = [

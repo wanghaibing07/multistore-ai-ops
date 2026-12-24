@@ -1,13 +1,15 @@
 #!/usr/bin/env sh
 set -eu
 
-staged_files="$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMRD)"
-if [ -z "$staged_files" ]; then
+staged_all="$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMRD)"
+if [ -z "$staged_all" ]; then
   exit 0
 fi
+staged_active="$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)"
 
 errors=0
 has_frontend_src=0
+has_frontend_config=0
 has_frontend_dist=0
 
 report_error() {
@@ -25,13 +27,24 @@ while IFS= read -r file; do
   [ -z "$file" ] && continue
 
   case "$file" in
+    plan2_redeem_service/frontend/src/*.test.*|plan2_redeem_service/frontend/src/*/*.test.*|plan2_redeem_service/frontend/src/*/*/*.test.*|plan2_redeem_service/frontend/src/__tests__/*|plan2_redeem_service/frontend/src/test/*)
+      ;;
     plan2_redeem_service/frontend/src/*|plan2_redeem_service/frontend/public/*|plan2_redeem_service/frontend/index.html)
       has_frontend_src=1
+      ;;
+    plan2_redeem_service/frontend/vite.config.*|plan2_redeem_service/frontend/package.json|plan2_redeem_service/frontend/package-lock.json|plan2_redeem_service/frontend/tsconfig*.json)
+      has_frontend_config=1
       ;;
     plan2_redeem_service/frontend/dist/*)
       has_frontend_dist=1
       ;;
   esac
+done <<EOF
+$staged_all
+EOF
+
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
 
   # 1. Block forbidden secret/runtime/data paths
   case "$file" in
@@ -45,7 +58,7 @@ while IFS= read -r file; do
       report_error "禁止提交本地私有配置文件: $file"
       continue
       ;;
-    *.db|*.db-wal|*.db-shm|*.db-journal|*.sqlite|*.sqlite3)
+    *.db|*.db-wal|*.db-shm|*.db-journal|*.sqlite|*.sqlite3|*.sqlite-wal|*.sqlite-shm|*.sqlite-journal|*.sqlite3-wal|*.sqlite3-shm|*.sqlite3-journal)
       report_error "禁止提交数据库文件: $file"
       continue
       ;;
@@ -53,7 +66,7 @@ while IFS= read -r file; do
       report_error "禁止提交私钥或证书文件: $file"
       continue
       ;;
-    private/*|*/private/*|.local_data/*|*/.local_data/*|.codex-attachments/*|*/.codex-attachments/*|exports/*|*/exports/*|data/*|*/data/*|history/*|work/*)
+    private/*|*/private/*|.local_data/*|*/.local_data/*|.codex-attachments/*|*/.codex-attachments/*|exports/*|*/exports/*|data/*|*/data/*|outputs/*|*/outputs/*|evidence/*|*/evidence/*|.finesse/*|*/.finesse/*|history/*|work/*|.tmp_*|*/.tmp_*|*.tmp)
       report_error "禁止提交本地运行数据或草稿目录文件: $file"
       continue
       ;;
@@ -61,7 +74,7 @@ while IFS= read -r file; do
 
   # 2. Skip self, lockfiles, generated frontend dist, and binary files for text scans
   case "$file" in
-    .githooks/pre-commit|uv.lock|package-lock.json|*/package-lock.json|plan2_redeem_service/frontend/dist/*)
+    .githooks/pre-commit|.github/workflows/ci.yml|uv.lock|package-lock.json|*/package-lock.json|plan2_redeem_service/frontend/dist/*)
       continue
       ;;
   esac
@@ -83,12 +96,24 @@ while IFS= read -r file; do
   if printf '%s\n' "$added_lines" | grep -Eq 'tgb_[0-9a-fA-F]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|PLATFORM_16688_SECRET[[:space:]]*[:=][[:space:]]*["'\''`]?[0-9a-fA-F]{32,}'; then
     report_error "检测到疑似真实密钥或私钥明文: $file"
   fi
+
+  secret_assign_re='(PLAN2_(ADMIN_TOKEN|AGENT_MASTER_SECRET|SMTP_PASSWORD|TG_SESSION|TG_API_HASH|CANBOSO_API_SECRET|CHANNEL16688_API_SECRET|AGISO_APP_SECRET|AGISO_ACCESS_TOKEN|DOT_WEBHOOK_TOKEN|DOT_IMAP_PASSWORD|DOT_STATUS_API_TOKEN)|MULTISTORE_(MODEL_API_KEY|FATBUNNY_API_KEY|CHUGAX_API_KEY|PLAN2_ADMIN_TOKEN|16688_SECRET))["'\''`]?[[:space:]]*[:=][[:space:]]*["'\''`]?(\$\{[^}]+\}|\{[^}]+\}|[^[:space:]"'\''`#<>,;})]+)'
+  secret_allow_re='^(PLAN2_(ADMIN_TOKEN|AGENT_MASTER_SECRET|SMTP_PASSWORD|TG_SESSION|TG_API_HASH|CANBOSO_API_SECRET|CHANNEL16688_API_SECRET|AGISO_APP_SECRET|AGISO_ACCESS_TOKEN|DOT_WEBHOOK_TOKEN|DOT_IMAP_PASSWORD|DOT_STATUS_API_TOKEN)|MULTISTORE_(MODEL_API_KEY|FATBUNNY_API_KEY|CHUGAX_API_KEY|PLAN2_ADMIN_TOKEN|16688_SECRET))["'\''`]?[[:space:]]*[:=][[:space:]]*["'\''`]?(<[^>]*>|\{[^}]*\}|\$\{[^}]+\}|\$[A-Za-z0-9_{}.-]+|(replace[-_]?with|your[-_]|placeholder|change[-_]?me|example|sample|dummy|dev[-_]?only)[A-Za-z0-9._-]*|(test|fake|mock)([-_](token|secret|password|session|value|key|only|admin|smtp|agiso|webhook|dummy|imap|hash|api)[A-Za-z0-9._-]*)?|\*+|\.\.\.|xxx+)(\\n)?$'
+  if printf '%s\n' "$added_lines" \
+    | grep -E "(^|[^A-Z0-9_])$secret_assign_re" \
+    | grep -Eo "$secret_assign_re" \
+    | grep -Eivq "$secret_allow_re"; then
+    report_error "检测到疑似敏感配置密钥明文: $file"
+  fi
 done <<EOF
-$staged_files
+$staged_active
 EOF
 
 if [ "$has_frontend_src" -eq 1 ] && [ "$has_frontend_dist" -eq 0 ]; then
   report_error "检测到 plan2_redeem_service/frontend 源码改动但未暂存 frontend/dist/，请先运行 npm run build 并暂存构建产物"
+fi
+if [ "$has_frontend_config" -eq 1 ] && [ "$has_frontend_dist" -eq 0 ]; then
+  printf '[pre-commit] NOTICE: 检测到前端构建/依赖配置改动且未暂存 frontend/dist/；若影响打包输出，请先执行 npm --prefix plan2_redeem_service/frontend run build 并暂存 dist/（CI 将强制校验产物一致）。\n' >&2
 fi
 
 if [ "$errors" -gt 0 ]; then

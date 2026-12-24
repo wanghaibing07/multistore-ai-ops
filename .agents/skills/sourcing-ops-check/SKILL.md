@@ -9,12 +9,12 @@ Repository-scoped operational workflow for `ai-commerce-sourcing-ledger`. Keep a
 
 ## 1. Plan 2 Production Status & Exception Triage (Read-Only First)
 
-- Always inspect the live cloud instance via `plan2-prod` / `.\scripts\plan2-cloud.ps1`, never local `data/redeem.sqlite3` unless the user explicitly asks for local `dry_run` debugging.
+- Always inspect the live cloud instance via `plan2-prod` / `pwsh -File .\scripts\plan2-cloud.ps1` (run from repo root), never local `data/redeem.sqlite3` unless the user explicitly asks for local `dry_run` debugging.
 - Standard read-only checks:
   ```powershell
-  .\scripts\plan2-cloud.ps1 -Action status
-  .\scripts\plan2-cloud.ps1 -Action health
-  .\scripts\plan2-cloud.ps1 -Action logs
+  pwsh -File .\scripts\plan2-cloud.ps1 -Action status
+  pwsh -File .\scripts\plan2-cloud.ps1 -Action health
+  pwsh -File .\scripts\plan2-cloud.ps1 -Action logs
   ```
 - When inspecting production SQLite over SSH, feed read-only Python via stdin here-string (never nested inline quotes):
   ```powershell
@@ -27,6 +27,16 @@ Repository-scoped operational workflow for `ai-commerce-sourcing-ledger`. Keep a
 - Prioritize exception queues:
   - `needs_manual_review`: separate `LOW_BALANCE` (auto-resets to `unused` after top-up and price/stock checks so the buyer can resubmit, or reset manually via `reset-unused`), `UPSTREAM_EMPTY_DELIVERY` (verify upstream & fill delivery manually), and price-breaker/upstream failures.
   - **Anti-double-redeem rule**: before manually fulfilling an order via a backup upstream, revoke (`revoked`) the Plan 2 code first and verify persistence.
+- **16688 smart shelf patrol (read-only audit first)**:
+  ```powershell
+  uv run python scripts/smart_16688_ops.py --mode audit
+  ```
+  Inspect stock drift, forced platform off-shelf items, and pending imports before requesting authorization for `--mode apply`.
+- **Dot email/IMAP/Webhook fulfillment patrol**:
+  - Check `codes` where `sku_key = 'ultra_exclusive_admin'` (inspect `dot_fulfillment_json` for Dot provider) for stalled `purchasing` / `waiting_fulfillment` / `needs_manual_review` records exceeding `PLAN2_DOT_REPLY_TIMEOUT_MINUTES`.
+  - Verify `poller_health` / IMAP polling liveness in `/api/v1/health` and recent `/api/v1/webhooks/dot` logs (never print `PLAN2_DOT_WEBHOOK_TOKEN` or IMAP credentials).
+- **B2B Agent Portal (`/agent`) & Partner API patrol**:
+  - Inspect read-only SQLite tables `agents`, `agent_wallet_ledger`, `agent_orders`, `agent_order_items`, and recent non-2xx rows in `agent_api_logs` to verify wallet balance reconciliation, order fulfillment status, and zero cross-tenant leakage.
 
 ## 2. Pre-Restock, Pricing & Copy Gate
 
@@ -44,10 +54,6 @@ Repository-scoped operational workflow for `ai-commerce-sourcing-ledger`. Keep a
 
 ## 4. Safe Local Validation & Cloud Deploy / Rollback
 
-- Run all affected module gates locally before any deploy or commit:
-  - Root: `uv run pytest -q`, `uv run alembic upgrade head` on an isolated test database and `uv run alembic check`
-  - Plan 1: `uv run --no-project --with-editable ./plan1_auto_restock --with pytest pytest plan1_auto_restock/tests -q`
-  - Plan 2 backend: `.\plan2_redeem_service\.venv\Scripts\python.exe -X utf8 -m pytest plan2_redeem_service\tests -q`
-  - Plan 2 frontend: `npm --prefix plan2_redeem_service/frontend run typecheck`, `npm --prefix plan2_redeem_service/frontend test` and `npm --prefix plan2_redeem_service/frontend run build`
-- Deploy or roll back strictly via `.\scripts\plan2-cloud.ps1 -Action backup | deploy | rollback`, respecting the built-in `purchasing` drain check.
+- Run all affected module local validation gates defined in root `AGENTS.md` before any authorized commit or deploy.
+- Deploy or roll back strictly from repo root via `pwsh -File .\scripts\plan2-cloud.ps1 -Action backup | deploy | rollback`, respecting the built-in `purchasing` drain check (details in `plan2_redeem_service/AGENTS.md`).
 - Never print `.env` secrets, tokens, real customer contacts, order IDs, or card credentials in logs, docs, or versioned files.

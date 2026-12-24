@@ -1,6 +1,6 @@
 # 架构与数据流
 
-> 返回 [仓库首页](../README.md) · 日常操作与排障见 [维护手册](maintenance.md) · [商品规格与文案红线](sku-and-copy-spec.md) · [对账与风控运维](reconciliation-and-risk-ops.md)
+> 返回 [仓库首页](../README.md) · [文档总索引](index.md) · [ADR 决策记录](adr/README.md) · [维护手册](maintenance.md) · [商品规格与文案红线](sku-and-copy-spec.md) · [对账与风控运维](reconciliation-and-risk-ops.md)
 
 ## 总体设计原则
 
@@ -20,7 +20,7 @@ flowchart TD
     end
 
     subgraph M1["模块 1：根目录账本与受限 AI 工作台"]
-        UI1["原生 Web 工作台（5 视图）"] --> API1["FastAPI（app/main.py）"]
+        UI1["原生 Web 工作台（6 视图）"] --> API1["FastAPI（app/main.py）"]
         API1 --> DB1[("SQLite 主库（BEGIN IMMEDIATE）")]
         API1 --> LLM["兼容 Chat Completions 的外部模型"]
     end
@@ -82,11 +82,11 @@ sequenceDiagram
     A-->>W: 返回有来源的回答并记录 AgentRun
 ```
 
-### 数据分层（`app/models.py`，共 18 张表）
+### 数据分层（`app/models.py`，共 20 张表）
 
 1. **租户与配置层**：`Store`、`User`、`Membership`、`LoginSession`、`StoreSetting`，用于多店铺租户隔离、会话状态与店铺级配置。
 2. **来源层**：`ImportBatch`、`ImportRow`，记录导入批次、文件摘要、清洗后行数据与 `PARSER_VERSION="3"`；原始上传文件不作为长期应用数据保存。
-3. **业务核算层**：`OrderItem`（可核对订单子项）、`Refund`（退款流水）、`Cashflow`（货款与售后资金流水）、`CostVersion`（按 SKU 与生效日期管理的成本版本）、`CardPurchase`（外部采购单与去重指纹）。
+3. **业务核算层**：`OrderItem`（可核对订单子项）、`Refund`（退款流水）、`Cashflow`（货款与售后资金流水）、`CostVersion`（按 SKU 与生效日期管理的成本版本）、`CardPurchase`（外部采购单与去重指纹）、`TaxEntry`（报税小助手收支与税目归集记录）。
 4. **证据与知识层**：`CardMatch`（采购候选与人工确认）、`Adjustment`（逐单成本与冲正）、`RefundReview`（退款完整性核对）、`PaymentBasisReview`（实付/净额口径核对）、`AgentRun`（受限 AI 查询日志与数字偏差记录）、`ChatSession` 与 `ChatKnowledgeItem`（千牛聊天导入与脱敏知识条目）。
 
 ### 受限 AI 边界（`app/agent.py`）
@@ -103,7 +103,7 @@ sequenceDiagram
 - **SQLite 并发策略**：`app/db.py` 启用 `PRAGMA foreign_keys=ON` 与 `busy_timeout=10000`（未开启 WAL）；导入、删除等写路径通过 `app/importer.py` 中的 `serialize_sqlite_writes()` 执行 `BEGIN IMMEDIATE` 串行化，配合预览阶段生成的 `changes_token` 防止并发覆盖。
 - **核对失效与级联清理**：订单字段变更会自动使旧人工核对失效；批量删除订单时同步清理订单范围内的退款、现金流、采购匹配、核对与调整记录。
 - **认证与防护**：`app/auth.py` 使用 Argon2（`pwdlib`）哈希密码并做恒定时间哑哈希防枚举，登录接口限流 10 次 / 60 秒；会话 Cookie 存 SHA-256 摘要且标记 `HttpOnly` + `SameSite=Strict`；写接口使用 `hmac.compare_digest` 校验 CSRF；租户接口强制经过 `require_store()`；远程公网部署通过 `MULTISTORE_PUBLIC_MODE=1` 关闭快捷登录。
-- **容器加固**：根 `docker-compose.yml` 与 `Dockerfile` 以非 root 用户（`merchant`，UID 10001）和只读根文件系统运行，由 Caddy 负责反向代理；热备份由 `app/backup.py` 提供。
+- **容器加固**：根 `compose.yaml` 与 `Dockerfile` 以非 root 用户（`merchant`，UID 10001）和只读根文件系统运行，由 Caddy 负责反向代理；热备份由 `app/backup.py` 提供。
 
 ## 模块 2：方案 1 自动补库守护进程（`plan1_auto_restock/`）
 
@@ -145,7 +145,11 @@ flowchart LR
 
 - **同源全栈**：后端为 FastAPI + Uvicorn 单进程（`--workers 1`），前端为 React 19 + TypeScript 5 + Vite 6 SPA，构建产物 `frontend/dist/` 随源码一并提交并由后端同源托管。
 - **注册商品的履约链路**：覆盖 Google 家庭组席位（`google_ultra_slot`）、通用席位（`generic_slot`）、独享整组（`exclusive_admin`）及多格式成品/链接/API/兑换券直发（`direct_account`），详见 [商品规格与文案红线](sku-and-copy-spec.md)。
-- **SQLite WAL 数据模型（`backend/db.py`，共 8 张表）**：`sku_settings`、`codes`、`audit_events`、`batches`、`notification_keys`、`agiso_sku_mappings`、`agiso_deliveries`、`agiso_events`。
+- **SQLite WAL 数据模型（`backend/db.py`，共 16 张表）**：
+  - 兑换码与履约核心（5 张）：`sku_settings`、`codes`、`audit_events`、`batches`、`notification_keys`
+  - 运行期动态配置（1 张）：`runtime_settings`
+  - 渠道自动发码与回调（3 张）：`agiso_sku_mappings`、`agiso_deliveries`、`agiso_events`
+  - B2B 代理分销与 Partner API（7 张）：`agents`、`agent_wallet_ledger`、`agent_sku_catalog`、`agent_sku_overrides`、`agent_orders`、`agent_order_items`、`agent_api_logs`
 - **生产托管**：云端固定运行于 `plan2-prod` 主机 `/opt/plan2_redeem_service`，由 `plan2-redeem.service`（监听 `127.0.0.1:8000`）与 `caddy.service` 反向代理提供 HTTPS，日常运维统一通过根目录 `scripts/plan2-cloud.ps1` 执行（`status`/`health`/`logs`/`backup`/`deploy`/`rollback`；发布与回滚前自动等待 `purchasing` 在途单排空，回滚仅恢复代码与 `frontend/dist` 而不覆盖生产数据库）。
 
 ### 兑换码原子抢占与状态流转（`backend/db.py`、`backend/service.py`）
@@ -185,8 +189,17 @@ flowchart LR
 - **通道二（`PlaywrightTelegramWebForwarder`）**：基于持久化 Chromium Profile 操作 Telegram Web K，强制校验纯数字 `peerId` 防误发，配合 Profile 文件锁（`_profile_file_lock`）与 `systemd ProtectHome=true` 路径回退策略避免会话冲突。
 - **失败降级**：自动报备未启用或执行失败时，错误经 `sanitize_tg_error()` 脱敏后发送兜底邮件告警，商家可在后台 `/warranty-forward` 手动重试。
 
+### B2B 代理分销工作台与 Partner API（`backend/agent_service.py`）
+
+- **账本与鉴权隔离**：商家后台通过 `/api/v1/admin/agents/*` 管理代理商、钱包充值/调账与 SKU 阶梯供货价；代理端 `/agent`（`/api/v1/agent/*`）使用独立会话登录，开放合作方接口 `/api/v1/partner/*` 使用 `X-Api-Key` / HMAC 签名与幂等键防重放，全量调用写入 `agent_api_logs`。
+- **白标与视觉隔离**：代理发出的兑换码可启用白标提货页（`is-whitelabel`），前端在 Porcelain Studio 体系下强制隔离为石磨灰中性提货界面，代理工作台使用独立 Slate-Blue 风格且零自营品牌元素泄漏，详见 [接口契约](../plan2_redeem_service/API_CONTRACT.md) 与 [Porcelain Studio 视觉规范](../plan2_redeem_service/frontend/DESIGN_REFERENCE.md)。
+
+### 独享整组 Dot 邮件/IMAP/Webhook 自动履约（`backend/dot_fulfillment.py`）
+
+- 支持 `exclusive_admin` 按运行期配置在 Canboso 智能梯队直连与 Dot 邮件自动化之间切换；Dot 模式以“SMTP 派单 + IMAP 回信轮询 + 独立 Token Webhook 回调”构成三保险闭环，并与后台人工回执推进及买家刷新联动，完整配置与排障见 [独享整组 × Dot 自动履约指南](dot-exclusive-automation-guide.md)。
+
 ## 架构权衡与演进方向
 
 1. **SQLite 并发边界**：当前三个模块分别采用单机 SQLite（根目录串行写、方案 1/2 开启 WAL）以降低部署和维护复杂度；若单模块并发写入或报表分析规模显著增长，可优先将根目录账本迁移至 PostgreSQL，并把导入/AI 评测移入异步队列。
 2. **外部平台适配**：根目录千牛数据仍以人工导出和人工确认匹配为边界，避免脆弱页面抓取带来风控与账务误差；后续可将标准化的连接器抽象为带版本契约的导入适配器。
-3. **前端测试覆盖**：方案 2 前端当前由 TypeScript 类型检查、生产构建与 `frontend/dist/` 同步门禁把关，后续可补充关键表单和状态渲染的 Vitest 组件测试。
+3. **前端测试覆盖**：方案 2 前端现已具备 TypeScript 类型检查、Vitest 单元/流程测试、真实构建浏览器合成回包验收（见 [前端测试说明](../plan2_redeem_service/frontend/tests/README.md)）与 `frontend/dist/` 同步门禁，后续可继续补齐代理台与管理端高阶表单的自动化回归覆盖。

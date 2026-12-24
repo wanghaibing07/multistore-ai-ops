@@ -67,7 +67,7 @@ flowchart LR
 
 | 模块 | 位置与入口 | 核心技术与存储 | 边界与职责 | 模块文档 |
 | --- | --- | --- | --- | --- |
-| **店铺账本与受限 AI 工作台** | 根目录 `app/main.py`、`app/static/` | Python 3.12 (`uv`)、FastAPI、SQLAlchemy 2.0、Alembic（12 份迁移）、SQLite（`BEGIN IMMEDIATE` 串行写）、原生前端（5 视图）、Docker + Caddy | 汇总千牛订单、退款、货款账单、卡网采购与聊天记录；执行利润/口径/退款人工核对；提供防幻觉的受限 AI 问账 | [架构与数据流](docs/architecture.md)<br>[维护手册](docs/maintenance.md) |
+| **店铺账本与受限 AI 工作台** | 根目录 `app/main.py`、`app/static/` | Python 3.12 (`uv`)、FastAPI、SQLAlchemy 2.0、Alembic（13 份迁移）、SQLite（`BEGIN IMMEDIATE` 串行写）、原生前端（6 视图）、Docker + Caddy | 汇总千牛订单、退款、货款账单、卡网采购与聊天记录；执行利润/口径/退款人工核对与报税归集；提供防幻觉的受限 AI 问账 | [架构与数据流](docs/architecture.md)<br>[维护手册](docs/maintenance.md) |
 | **方案 1：16688 自动补库守护进程（预购囤货 · 归档参考）** | `plan1_auto_restock/`（CLI `plan1-restock`） | Python 3.11+、`httpx`、PyYAML、双 SQLite WAL（`ledger.db` + `secrets_vault.db`） | 预购囤货模式参考实现，仅承接 Canboso `account` 成品号补库到 16688 自营卡密；当前主力成品号业务已收敛至方案 2 按需核销，本模块保留源码与单测 | [方案 1 文档](plan1_auto_restock/README.md) |
 | **方案 2：自助提货与售后履约服务（主力履约）** | `plan2_redeem_service/`（`backend/` + `frontend/`） | Python 3.12、FastAPI、Uvicorn、SQLite WAL、Telethon / Playwright；React 19 + TypeScript 5 + Vite 6（同源托管 `frontend/dist/`） | 按[商品矩阵](docs/sku-and-copy-spec.md)承接席位、独享整组及多种直发商品；支持低余额自动恢复、阿奇索/16688 联动、Telegram 保修报备、对账导出与云端排空备份回滚 | [方案 2 文档](plan2_redeem_service/README.md)<br>[接口契约](plan2_redeem_service/API_CONTRACT.md) |
 
@@ -84,7 +84,7 @@ flowchart LR
 
 ## 快速开始
 
-环境前置：Windows 推荐 PowerShell 7、Python 3.12、`uv` 与 Node.js 20（修改方案 2 前端时需要）。
+环境前置：Windows 推荐 PowerShell 7、Python 3.12、`uv` 与 Node.js 20+（修改方案 2 前端时需要，CI 使用 Node.js 24）。
 
 ### 1. 启用仓库 Git 钩子
 
@@ -142,14 +142,18 @@ uv run python -X utf8 scripts/evaluate_agent.py --output .\private\agent-evaluat
 
 | 文档 | 类型 | 适用场景 |
 | --- | --- | --- |
+| [`docs/index.md`](docs/index.md) | 文档总索引 | 按 Diátaxis 分类检索全仓全部版本化文档、技能与 ADR |
 | [`docs/architecture.md`](docs/architecture.md) | 架构说明 | 了解三模块物理隔离、数据表分层、状态机与安全/AI 边界 |
 | [`docs/maintenance.md`](docs/maintenance.md) | 运维与开发指南 | 查目录地图、Alembic 迁移、核算规则、云端运维与提交流程 |
 | [`docs/sku-and-copy-spec.md`](docs/sku-and-copy-spec.md) | 商品与文案事实源 | 查 Plan 2 注册 SKU 映射、交付模式、紧库存防超卖上限与买家端文案红线 |
 | [`docs/reconciliation-and-risk-ops.md`](docs/reconciliation-and-risk-ops.md) | 对账与日常风控 SOP | 查已实现利润与现金流双轨公式、防双兑铁律、Thatim 同步与每日 5 分钟巡检 |
+| [`docs/dot-exclusive-automation-guide.md`](docs/dot-exclusive-automation-guide.md) | 自动履约指南 | 查独享整组 Dot 邮件派单、IMAP 轮询与 Webhook 三保险闭环配置与排障 |
+| [`docs/adr/README.md`](docs/adr/README.md) | 架构与经营决策（ADR） | 查三模块分库、Plan 1 归档参考边界、云端生产入口与品牌文案红线决策 |
 | [`plan1_auto_restock/README.md`](plan1_auto_restock/README.md) | 模块操作与参考 | 方案 1（预购囤货归档参考）配置、全部 CLI 子命令、双库恢复与 16688 接口实测说明 |
-| [`plan2_redeem_service/README.md`](plan2_redeem_service/README.md) | 模块操作与参考 | 方案 2 本地/云端启动、阿奇索/16688/Telegram 环境变量与前端构建门禁 |
+| [`plan2_redeem_service/README.md`](plan2_redeem_service/README.md) | 模块操作与参考 | 方案 2 本地/云端启动、代理台、Dot 履约、阿奇索/16688/Telegram 配置与前端门禁 |
 | [`plan2_redeem_service/API_CONTRACT.md`](plan2_redeem_service/API_CONTRACT.md) | 接口契约 | 方案 2 前后端数据结构、状态枚举、通知策略与 API 定义 |
-| [`plan2_redeem_service/frontend/DESIGN_REFERENCE.md`](plan2_redeem_service/frontend/DESIGN_REFERENCE.md) | 视觉与 UX 规范 | 方案 2 浅色瓷光毛玻璃色板、CSS 对比度继承陷阱、壁纸降级与提交前验真清单 |
+| [`plan2_redeem_service/frontend/DESIGN_REFERENCE.md`](plan2_redeem_service/frontend/DESIGN_REFERENCE.md) | 视觉与 UX 规范 | 方案 2 Porcelain Studio（Light-First）令牌体系、11 份样式地图与代理/白标隔离规则 |
+| [`plan2_redeem_service/frontend/tests/README.md`](plan2_redeem_service/frontend/tests/README.md) | 前端验收说明 | 方案 2 真实构建前端的浏览器合成回包验收方法 |
 | [`.agents/skills/sourcing-ops-check/SKILL.md`](.agents/skills/sourcing-ops-check/SKILL.md) | 仓库运维技能 | 面向 AI Agent 的 Plan 2 只读巡检、补码合规门禁、双轨对账与安全部署引导 |
 
 > [!NOTE]

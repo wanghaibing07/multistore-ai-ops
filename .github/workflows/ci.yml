@@ -156,9 +156,27 @@ jobs:
       - name: Verify no forbidden files are tracked
         run: |
           set -eu
-          bad="$(git -c core.quotepath=false ls-files | grep -E '(^|/)(\.env(\.[^.]+)?|[^/]+\.local\.ya?ml|[^/]+\.(db|db-wal|db-shm|db-journal|sqlite|sqlite3|pem|key|p12|pfx))$|(^|/)(private|\.local_data|exports|data)/|^(history|work)/' | grep -Ev '(^|/)\.env\.example$' || true)"
+          bad="$(git -c core.quotepath=false ls-files | grep -E '(^|/)(\.env(\..+)?|[^/]+\.local\.ya?ml|[^/]+\.(db|db-wal|db-shm|db-journal|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|sqlite3-wal|sqlite3-shm|sqlite3-journal|pem|key|p12|pfx|tmp))$|(^|/)\.tmp_|(^|/)(private|\.local_data|\.codex-attachments|exports|data|outputs|evidence|\.finesse)/|^(history|work)/' | grep -Ev '(^|/)\.env\.example$' || true)"
           if [ -n "$bad" ]; then
             echo "Tracked forbidden files detected:" >&2
             echo "$bad" >&2
+            exit 1
+          fi
+
+      - name: Verify no plaintext secrets are tracked
+        run: |
+          set -eu
+          generic_hits="$(git grep -I -nE 'tgb_[0-9a-fA-F]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|PLATFORM_16688_SECRET[[:space:]]*[:=][[:space:]]*["'\''`]?[0-9a-fA-F]{32,}' -- ':!.githooks/pre-commit' ':!.github/workflows/ci.yml' ':!uv.lock' ':!*package-lock.json' ':!plan2_redeem_service/frontend/dist/*' || true)"
+          if [ -n "$generic_hits" ]; then
+            echo "Potential plaintext secrets detected:" >&2
+            printf '%s\n' "$generic_hits" >&2
+            exit 1
+          fi
+          secret_assign_re='(PLAN2_(ADMIN_TOKEN|AGENT_MASTER_SECRET|SMTP_PASSWORD|TG_SESSION|TG_API_HASH|CANBOSO_API_SECRET|CHANNEL16688_API_SECRET|AGISO_APP_SECRET|AGISO_ACCESS_TOKEN|DOT_WEBHOOK_TOKEN|DOT_IMAP_PASSWORD|DOT_STATUS_API_TOKEN)|MULTISTORE_(MODEL_API_KEY|FATBUNNY_API_KEY|CHUGAX_API_KEY|PLAN2_ADMIN_TOKEN|16688_SECRET))["'\''`]?[[:space:]]*[:=][[:space:]]*["'\''`]?(\$\{[^}]+\}|\{[^}]+\}|[^[:space:]"'\''`#<>,;})]+)'
+          secret_allow_re='^(PLAN2_(ADMIN_TOKEN|AGENT_MASTER_SECRET|SMTP_PASSWORD|TG_SESSION|TG_API_HASH|CANBOSO_API_SECRET|CHANNEL16688_API_SECRET|AGISO_APP_SECRET|AGISO_ACCESS_TOKEN|DOT_WEBHOOK_TOKEN|DOT_IMAP_PASSWORD|DOT_STATUS_API_TOKEN)|MULTISTORE_(MODEL_API_KEY|FATBUNNY_API_KEY|CHUGAX_API_KEY|PLAN2_ADMIN_TOKEN|16688_SECRET))["'\''`]?[[:space:]]*[:=][[:space:]]*["'\''`]?(<[^>]*>|\{[^}]*\}|\$\{[^}]+\}|\$[A-Za-z0-9_{}.-]+|(replace[-_]?with|your[-_]|placeholder|change[-_]?me|example|sample|dummy|dev[-_]?only)[A-Za-z0-9._-]*|(test|fake|mock)([-_](token|secret|password|session|value|key|only|admin|smtp|agiso|webhook|dummy|imap|hash|api)[A-Za-z0-9._-]*)?|\*+|\.\.\.|xxx+)(\\n)?$'
+          env_secret_hits="$(git grep -I -hE "(^|[^A-Z0-9_])$secret_assign_re" -- ':!.githooks/pre-commit' ':!.github/workflows/ci.yml' ':!uv.lock' ':!*package-lock.json' ':!plan2_redeem_service/frontend/dist/*' | grep -Eo "$secret_assign_re" | grep -Eiv "$secret_allow_re" || true)"
+          if [ -n "$env_secret_hits" ]; then
+            echo "Potential secret config values detected:" >&2
+            printf '%s\n' "$env_secret_hits" >&2
             exit 1
           fi

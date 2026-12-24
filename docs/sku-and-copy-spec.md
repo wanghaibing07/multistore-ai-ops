@@ -1,6 +1,6 @@
 # 商品矩阵、SKU 映射与多端文案规范
 
-> 返回 [仓库首页](../README.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md)
+> 返回 [仓库首页](../README.md) · [文档总索引](index.md) · 架构说明见 [架构与数据流](architecture.md) · 运维手册见 [维护手册](maintenance.md) · 对账与风控见 [多渠道对账与风控规范](reconciliation-and-risk-ops.md) · 长期口径见 [ADR-0003](adr/0003-plan2-cloud-prod-and-copy-redlines.md)
 
 本文档记录 `plan2_redeem_service` 注册商品的配置、交付模式、防超卖规则与买家端文案，需与 `plan2_redeem_service/backend/service.py` 中的商品注册表保持同步。新增 SKU、调整限价或改写多端商品文案前，先更新本表，再同步后台配置、接口契约与上架渠道。
 
@@ -8,7 +8,7 @@
 
 注册表说明代码支持的商品。实时在售状态、渠道映射和可售库存须以上架渠道及上游实查为准。
 
-以下 46 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
+以下 51 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 
 | `sku_key` | 兑换码前缀 | 展示名称 | 履约链路 (`fulfillment_flow`) | 交付格式 (`delivery_format`) | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 (`eta_text`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
@@ -69,7 +69,7 @@
 - **`google_ultra_slot`（Google 家庭组席位，3 款：2 款共享车位 + 1 款 Antigravity 专用全额独享席位）**：买家输入自用 Gmail 并确认后原子扣款；上游受理进入 `waiting_fulfillment`（后台每 20 分钟自动轮询，买家页可手动刷新）；超时 24 小时或上游终止转 `needs_manual_review`。
   - 共享车位（`ultra_shared_slot` / `ultra_shared_slot_random`）：`retention_upgrade_eligible=true`，可纳入老客拼车升独享名单；
   - Antigravity 专用全额独享席位（`ultra_exclusive_slot`，前缀 `U20F`，`agiso_guide_key=google_ultra_antigravity_slot`）：`retention_upgrade_eligible=false`（不纳入老客拼车升独享名单，也不进入独享管理员续费名单）；买家端与发货文案须明确 **100% 独享完整 Family x20 Ultra 额度（不与其他买家共享额度）**、**仅限 Antigravity（反重力）使用、严禁使用 VEO3 / Google Flow（一旦系统检测到违规使用将直接移除席位且不予质保或退款）**、**质保 30 天（店铺原因丢失报障后 24 小时内修复，超过 24 小时无法修复则退款）**，以及**买家自身 Gmail 异常可换绑其他符合条件的 Gmail 时收取换绑服务费 38 元/次；若因频繁换绑触发主号邀请次数上限导致无法再换绑，因属于买家自身账号原因不予质保或退款**，且严禁在买家可见文案中出现“上游”“$5”等内部口径。
-- **`generic_slot`（通用邮箱邀请席位，3 款：`gpt_business_slot_1m`、`gpt_business_slot_renewable`、`adobe_cc_slot_1m`）**：接受任意合法域名邮箱（不限 `@gmail.com`），买家端强制开启「手动二次输入确认邮箱（禁止确认框粘贴）+ 提交前二次核对弹窗」。提交后原子扣款：若上游 `create_order` 即时返回已完成态（`completed`/`delivered` 或含 `deliveredAt`，如 ChatGPT Business 自动开通席位）则立即置为 `completed` 并写入 `completed_at`；仍处于排队/处理中则进入 `waiting_fulfillment` 轮询直至 `completed`。`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 升独享名单或发送 Google 升级邮件；阿奇索发货文案按独立 `agiso_guide_key`（`gpt_business_slot`、`gpt_business_slot_renewable`、`adobe_slot`）渲染，严禁跨品类串台词。
+- **`generic_slot`（通用邮箱邀请席位，5 款：`gpt_business_slot_1m`、`gpt_business_slot_renewable`、`adobe_cc_slot_1m`、`gemini_pro_1m_slot_5tb`、`gemini_pro_3m_slot`）**：其中 3 款非 Google 席位接受任意合法域名邮箱（不限 `@gmail.com`），2 款 Gemini Pro 席位按页面与发货指引提交自用 Gmail；买家端强制开启「手动二次输入确认邮箱（禁止确认框粘贴）+ 提交前二次核对弹窗」。提交后原子扣款：若上游 `create_order` 即时返回已完成态（`completed`/`delivered` 或含 `deliveredAt`，如 ChatGPT Business 自动开通席位）则立即置为 `completed` 并写入 `completed_at`；仍处于排队/处理中则进入 `waiting_fulfillment` 轮询直至 `completed`。`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 升独享名单或发送 Google 升级邮件；阿奇索发货文案按独立 `agiso_guide_key`（`gpt_business_slot`、`gpt_business_slot_renewable`、`adobe_slot`、`gemini_pro_1m_slot`、`gemini_pro_3m_slot`）渲染，严禁跨品类串台词。
   - **ChatGPT Business 标准自动开通版（`gpt_business_slot_1m` / `GPTB`）**：单月独立工作区（数据默认不用于模型训练、不含 API Credits、不支持延月）；**2 小时错邮纠错提醒**——若提交后不慎填错邮箱，请于 **2 小时内** 立即带兑换码联系客服加急核查纠错（超时或官方邀请已被接受后受官方席位机制限制无法退换，严禁向买家承诺 24 小时无条件改邮）；多端统一提醒：**接受官方邀请后切勿点击「合并个人空间（Merge）」**（官方机制不可撤销），且 **团队工作区不支持一键导出全部聊天记录**，到期前请自行备份重要对话。
   - **ChatGPT Business 旗舰可续费版（`gpt_business_slot_renewable` / `GPTR`）**：支持到期前联系客服按月续费保留同一工作区与对话记录；最晚 24 小时内发官方邀请；同样执行 **2 小时内错邮加急核查** 提醒，并明确提示 **切勿点击「合并个人空间」、不支持一键导出全部聊天记录、不含 API Credits**。
 - **`exclusive_admin`（Google Ultra 独享整组管理员版，`U20E`）**：
@@ -77,7 +77,7 @@
   - **直连履约机制（前置建组 + 前置邀请店铺邮箱 + VIP 优先通道直传管理员 Gmail）**：提货页展示配置的店铺会员邮箱（`exclusive_invite_email`，由 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email` 驱动，文档与本地演练示例为 `store-ultra@example.com`，`delivery_on_hold` 时隐藏）。买家按 **4 步流程**提货：① 关闭常用管理员 Gmail 的 Google 付款资料（**只关闭付款资料，不要删卡**）；② 确认近 12 个月未换过家庭组并创建 Google 家庭组；③ 复制店铺会员邮箱并在家庭组内发送成员邀请；④ 勾选 4 项提货前确认（首条保持为「我已经建好家庭组了」，其余 3 项为已关闭付款资料且不删卡、已向店铺会员邮箱发送邀请、已知晓使用与售后规则）后，提交自己的常用管理员 Gmail（后端强制校验不能等于店铺邀请邮箱，否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。
   - **默认直传邮箱与即时完成回退**：后端下单默认直接传 `customer_email`（即使 Canboso `/products` 仍返回 `productType: "account"` 与空 `purchaseRequirements`），仅在实时商品显式声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`；受理后进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独店铺凭据且无需再手工登记保修）；若直传下单 0 秒即时返回 `completed` 且带店铺凭据，则自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直接进入 `completed`（0 秒无凭据则落 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。
   - **历史旧单兼容与发货文案同步**：存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记生效）及存量 `delivered_pending_warranty` 旧单（支持继续提交保修登记）保持向后兼容，质保统一按 30 天周期计算；管理端订单抽屉 `retry` 在 `force_new_order=true` 时支持修改 `new_buyer_email`。阿奇索默认发货模板（`agiso_guide_key="ultra_exclusive"`，`EXCLUSIVE_DELIVERY_GUIDE`）同步为 4 步开通与 30 天质保（自成功开通日起算）指引，`link_label` 更新为「`点链接查店铺邮箱并填管理员 Gmail 提货：`」。
-- **`direct_account`（直发成品/链接/API/兑换券，24 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
+- **`direct_account`（直发成品/链接/API/兑换券，42 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
   - `email_pass`：ChatGPT（第 3 字段统一标注为「2FA 密钥」，前端内置纯本地 WebCrypto TOTP 实时 6 位动态码生成器并保留 `2fa.live` 备用）、Gmail（含辅助邮箱/2FA）、CapCut（限 1 台手机 + 1 台电脑）账号密码逐行标注；
     - **ChatGPT Plus 成品号（`gpt_plus_ggpay` VIP标准版 / `gpt_plus_apple` VIP PRO精选版）**：现货秒发 + 30 天全保；统一引导使用「Continue with password」（勿点 Google / Apple），遇 `Device Limit Reached` 换设备重登勿点 `Cancel Subscription`，单人独立使用不含原邮箱收信（勿改密/改 2FA/多人共享/接入第三方转发或自动脚本工具），Codex 如遇短信验证可自行解决或联系客服协助处理（5元）；彻底弃用历史渠道直充旧命名。
     - **ChatGPT Pro 100 成品号（`gpt_pro_100` / `GPTP`）**：升级为 **10x 升级版**（Work/Codex 无 5 小时窗口限额、GPT-6.3 Astra & GPT-6 Pro，实际额度以官方实时动态政策为准）；24 小时内人工现配交付（排单处理中不支持中途取消、缺货自动全额退）、交付起 7 天双保、不含 Ultrafast 与 API Credits，Codex 如遇短信验证可自行解决或联系客服协助处理（5元）；使用独立 `agiso_guide_key="gpt_pro_direct"`。
@@ -130,9 +130,9 @@
 - **直登成品号新手友好**：成品号交付后优先展示清晰的账号/密码/辅助信息分区（逐行纵向排版，配合一键复制），附简洁官方登录入口与首登注意事项，不堆砌冗长说明。
 - **隐私与引流克制**：买家端不默认展示未配置的个人微信或外部促销卡片；只有显式配置合法 `http://`/`https://` 店铺链接时才按需用于老客运营话术。
 
-## 5. 全 31 SKU 手机端高点击短标题规范（前 12 字必出核心 SKU 名）
+## 5. 核心 SKU 手机端高点击短标题规范（前 12 字必出核心 SKU 名）
 
-移动端列表与购物车通常只露出前 12–16 个中文字符。**严禁在标题开头堆叠 `【现货秒发】【全网低价】` 等冗长方括号前缀**，统一采用「`核心 SKU 名称` · `核心档位/卖点` · `履约与质保`」结构。下表列出全部 31 款 SKU 的通用高点击短标题（适用于链动/自营展示与提货页）及严格审核渠道合规版（适用于 16688 / 淘宝风控类目）：
+移动端列表与购物车通常只露出前 12–16 个中文字符。**严禁在标题开头堆叠 `【现货秒发】【全网低价】` 等冗长方括号前缀**，统一采用「`核心 SKU 名称` · `核心档位/卖点` · `履约与质保`」结构。完整注册清单始终以第 1 节 51-SKU 矩阵为准；下表列出 31 款代表 SKU 的通用高点击短标题（适用于链动/自营展示与提货页）及严格审核渠道合规版（适用于 16688 / 淘宝风控类目），后续新增的 Gemini Pro、GPT Go、Ultra 成品母号、扩展 Gmail 与扩展 API 档位一律沿用同一命名模板：
 
 | `sku_key` | 通用短标题（前 12 字核心 SKU 名） | 严格审核渠道合规短标题（16688 / 淘宝） | 建议零售参考 (CNY) |
 | --- | --- | --- | --- |
@@ -205,10 +205,10 @@
 
 实盘巡检显示，16688 当前存在 `谷歌邮箱（0）`、`Google Ultra 直充（0）`、`未分类（0）` 等空分类，链动小铺同样存在多个 `共 0 种商品` 的空目录，容易稀释买家信任感并拉低移动端浏览效率。建议三端统一收敛为 **4 个高辨识度主分类**（下架品类隐藏对应空分类，复架时再恢复显示）：
 
-1. **Google Ultra 20x 专区**：收拢 `ultra_exclusive_admin`、`ultra_exclusive_slot`、`ultra_shared_slot`、`ultra_shared_slot_random`；
-2. **ChatGPT 旗舰会员专区**：收拢 `gpt_plus_ggpay`、`gpt_plus_apple`、`gpt_business_slot_1m`、`gpt_business_slot_renewable`、`gpt_pro_100`、`gpt_pro_200`、`gpt_pro_500`；
-3. **开发者 API 专线（Claude / Codex）**：收拢 `claude_api_10m`–`200m` 与 `codex_api_10m`–`500m`；
-4. **效率设计 & 稳定邮箱**：收拢 `canva_pro_1m`、`adobe_cc_account_1m`、`adobe_cc_slot_1m` 及在售 `gmail_*`（`capcut_pro_30d` 与 `elevenlabs_*` 当前下架期间不单独占空栏）。
+1. **Google Ultra 20x & Gemini 专区**：收拢 `ultra_exclusive_admin`、`ultra_exclusive_slot`、`ultra_shared_slot`、`ultra_shared_slot_random`、`ultra_admin_mother` 与在售 `gemini_pro_*`；
+2. **ChatGPT 旗舰会员专区**：收拢 `gpt_go_*`、`gpt_plus_ggpay`、`gpt_plus_apple`、`gpt_business_slot_1m`、`gpt_business_slot_renewable`、`gpt_pro_100`、`gpt_pro_200`、`gpt_pro_500`；
+3. **开发者 API 专线（Claude / Codex）**：收拢全部在售 `claude_api_*` 与 `codex_api_*` 档位；
+4. **效率设计 & 稳定邮箱**：收拢 `canva_pro_1m`、`adobe_cc_account_1m`、`adobe_cc_slot_1m` 及在售 `gmail_*`（`capcut_pro_30d` 与 `elevenlabs_*` 下架期间不单独占空栏）。
 
 ### 7.2 跨平台合规词替换速查
 
@@ -222,13 +222,15 @@
 
 ### 7.3 已拍板口径（2026-12-15 统一落地）
 
+以下长期口径已同步固化为 [ADR-0003](adr/0003-plan2-cloud-prod-and-copy-redlines.md)：
+
 1. **ChatGPT Pro 100（`gpt_pro_100` / `G43648209`）全渠道统一标价**：统一收口为 **¥549.99**（16688 / 链动小铺 / 代理建议零售价同步对齐）。
-2. **跨端主品牌名统一**：全渠道主品牌统一为「**瑕蝶 AI 源头直供**」（简称「**瑕蝶 AI**」，自助提货页「**瑕蝶 AI 自助提货**」，代理端「**瑕蝶 AI 代理台**」；代理白标页保持纯中性「AI 自助提货中心」，既有提货域名 `xiaomaoai.me` 保持技术兼容不变）。
+2. **跨端主品牌名统一**：全渠道主品牌统一为「**遐蝶 AI 源头直供**」（简称「**遐蝶 AI**」，自助提货页「**遐蝶 AI 自助提货**」，代理端「**遐蝶 AI 代理台**」；代理白标页保持纯中性「AI 自助提货中心」，既有提货域名 `xiaomaoai.me` 保持技术兼容不变）。
 
 ## 8. 程序化视觉资产与店铺文案包生成规范
 
 所有店铺横幅、对比图、买前指南图与爆款主图均通过 `scripts/generate_storefront_pack.py` 由无头 Chromium（2x DPR 超采样）程序化渲染，彻底消除 AI 生图水印、文字糊边与手工改价易错问题：
 
-- **统一视觉令牌（呼应 Plan 2 瓷光晨雾毛玻璃体系）**：浅瓷薰衣草底色 `#F4EEF9`、纯白毛玻璃卡片 `rgba(255,255,255,0.86)`、兰花粉紫渐变 `#9333EA → #EC4899`、高对比深墨字色 `#1E182B`、本地 `Noto Sans SC` 矢量中文字体。
+- **统一视觉令牌（呼应 Plan 2 Porcelain Studio 浅色体系）**：浅瓷底色、实体纯白高对比卡片、克制的自营深鸢尾/紫粉强调色、高对比深墨字色与本地 `Noto Sans SC` 矢量中文字体（详细规范见 [DESIGN_REFERENCE.md](../plan2_redeem_service/frontend/DESIGN_REFERENCE.md)）。
 - **公开发布图合规门禁**：`scripts/generate_storefront_pack.py` 在渲染每张 PNG 时自动扫描渲染文本（`document.body.innerText`），严禁出现跨平台名称（`淘宝` / `16688` / `链动`）、平台货号（`G80111131` 等）、上游通道名（`Canboso` / `FatBunny`）、站外域名（`nghimmo.com` / `teamsoclo.site`）、内部占比指标及广告法极限词（`最适合` / `最省心` / `最高` / `极限` / `顶级` 等），确保全部 9 张成品图可直接安全上架任意电商平台。API 接入地址统一收录于 `docs/sku-and-copy-spec.md` 与 `storefront_copy_pack.json` 的 `api_endpoints` / `post_purchase_api_guides`（仅用于提货页、发货卡片与客服售后指引）。
-- **一键再生**：价格、套餐或公告调整后，更新配置并执行 `python -X utf8 scripts/generate_storefront_pack.py`，即可同步输出 9 张高清 PNG（1920×600 / 1200×1200 / 1080×1080）与三端可复用文案载荷 `work/storefront-10x-20261215/storefront_copy_pack.json`。
+- **一键再生**：价格、套餐或公告调整后，更新配置并执行 `python -X utf8 scripts/generate_storefront_pack.py --out-dir .local_data/work/storefront-pack`，即可将 9 张高清 PNG（1920×600 / 1200×1200 / 1080×1080）与三端可复用文案载荷 `storefront_copy_pack.json` 输出到统一的本地忽略草稿目录。

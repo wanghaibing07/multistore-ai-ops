@@ -1,6 +1,6 @@
 # 维护手册
 
-> 返回 [仓库首页](../README.md) · 系统架构见 [架构与数据流](architecture.md) · [商品规格与文案红线](sku-and-copy-spec.md) · [对账与风控运维](reconciliation-and-risk-ops.md)
+> 返回 [仓库首页](../README.md) · [文档总索引](index.md) · [ADR 决策记录](adr/README.md) · 系统架构见 [架构与数据流](architecture.md) · [商品规格与文案红线](sku-and-copy-spec.md) · [对账与风控运维](reconciliation-and-risk-ops.md)
 
 本手册面向日常开发、本地验证、云端排障与发布操作。按模块查对应章节，避免跨环境误操作或破坏防泄密门禁。
 
@@ -16,22 +16,27 @@
 | 位置 | 职责 |
 | --- | --- |
 | `app/main.py`、`app/cli.py` | 根目录 FastAPI 路由、导入/删单入口与 CLI 初始化命令 |
-| `app/models.py`、`app/db.py`、`app/auth.py`、`app/backup.py` | 18 张 SQLAlchemy 表、SQLite 引擎、Argon2/会话/CSRF 鉴权与数据库热备份 |
+| `app/models.py`、`app/db.py`、`app/auth.py`、`app/backup.py` | 20 张 SQLAlchemy 表、SQLite 引擎、Argon2/会话/CSRF 鉴权与数据库热备份 |
 | `app/importer.py`、`app/qianniu_orders.py`、`app/cashflow.py` | 千牛订单/退款/货款解析、去重、批次预览与 `BEGIN IMMEDIATE` 串行提交 |
 | `app/accounting.py`、`app/card_reconciliation.py`、`app/payment_basis_review.py`、`app/refund_review.py` | 利润核算、采购匹配确认、金额口径核对与历史退款完整性校验 |
 | `app/agent.py`、`app/card_query_ai.py`、`app/qianniu_chats.py` | 受限 AI 问账、卡网查询辅助与千牛聊天知识库 |
-| `app/static/`（`index.html`、`style.css`、`app.js`） | 根目录原生前端工作台（5 个视图） |
+| `app/static/`（`index.html`、`style.css`、`app.js`） | 根目录原生前端工作台（6 个视图） |
 | `migrations/versions/`、`tests/` | 根目录 Alembic 迁移与业务/API/隔离测试 |
 | `plan1_auto_restock/` | 方案 1 自动补库守护进程（`cli.py`、`engine.py`、`storage.py`、`pricing.py`、`exporter.py` 等模块及测试） |
-| `plan2_redeem_service/backend/` | 方案 2 后端（`app.py`、`service.py`、`db.py`、`agiso.py`、`gateways.py`、`telegram_forwarder.py` 等模块及测试） |
+| `plan2_redeem_service/backend/` | 方案 2 后端 12 模块（`app.py`、`main.py`、`config.py`、`models.py`、`service.py`、`db.py`、`agent_service.py`、`agiso.py`、`dot_fulfillment.py`、`gateways.py`、`telegram_forwarder.py`、`tg_login.py`）及测试 |
 | `plan2_redeem_service/frontend/` | 方案 2 前端 React 19 + TypeScript 5 + Vite 6（构建产物 `frontend/dist/` 随源码同步提交） |
 | `scripts/start-desktop.ps1` | 根目录账本 Windows 本机桌面启动脚本 |
 | `scripts/evaluate_agent.py` | 用 30 个合成场景评测已配置的模型，可能联网并计费 |
 | `scripts/plan2-cloud.ps1` | 方案 2 云端主机（`plan2-prod`）状态、健康检查、日志、在线备份、排空发布与快照回滚脚本 |
+| `scripts/plan2_release.py` | 由 `plan2-cloud.ps1` 调用的云端分阶段替换、快照备份与健康校验发布脚本 |
+| `scripts/smart_16688_ops.py` | 16688 智能货架巡检、异常自愈与低水位补卡工具（默认 `--mode audit` 只读，写操作须显式授权 `--mode apply`） |
+| `scripts/generate_storefront_pack.py` | 依据 `docs/sku-and-copy-spec.md` 程序化渲染店铺视觉资产与三端文案包并执行违禁词扫描 |
 | `scripts/sync-thatim-ego.mjs` | 通过已登录 `ego-browser` 采集 Thatim 采购订单并写入本地 `data/thatim-orders.json`（运行期数据不入库） |
+| `docs/index.md`、`docs/adr/`、`docs/dot-exclusive-automation-guide.md` | Diátaxis 全仓文档总索引、架构/经营 ADR 决策记录与 Dot 独享号邮件自动履约指南 |
 | `docs/sku-and-copy-spec.md`、`docs/reconciliation-and-risk-ops.md` | 商品规格/文案合规红线，以及双轨对账、备用上游防双花与风控运维清单 |
 | `.agents/skills/sourcing-ops-check/SKILL.md` | 仓库级只读只查运维巡检 Skill（云端状态/健康/待人工单/库存水位只读核查） |
 | `.githooks/`、`.github/workflows/ci.yml` | 本地 pre-commit/commit-msg 钩子与 5 个并行 CI Job |
+| `.local_data/session-context.md`（本地忽略） | 单轨跨会话业务状态卡（≤50 行、不含密钥或买家明文），新会话背景对齐与重大变更收尾口径见 `AGENTS.md` |
 
 ## Git 钩子与提交规范
 
@@ -41,8 +46,8 @@
 git config core.hooksPath .githooks
 ```
 
-- **`.githooks/pre-commit`** 会自动拦截：暂存区空白错误（`git diff --cached --check`）、未解决合并冲突标记、敏感路径（`.env`、`*.local.yaml`、`*.db`/`*.sqlite*`、`*.pem`/`*.key`、`data/`、`private/`、`exports/` 等）、疑似密钥正则匹配，以及修改了 `plan2_redeem_service/frontend/` 源码却未同步提交 `frontend/dist/` 的情况。
-- **`.githooks/commit-msg`** 强制校验 Conventional Commits 格式：`<type>(<scope>): <summary>`，允许的 `type` 为 `feat`、`fix`、`refactor`、`chore`、`docs`、`test`、`ci`，`scope` 按受影响模块填 `root`、`plan1`、`plan2`、`git`、`ci`。
+- **`.githooks/pre-commit`** 会自动拦截：暂存区空白错误（`git diff --cached --check`）、未解决合并冲突标记、敏感路径与草稿杂物（`.env`、`*.local.yaml`、`*.db`/`*.sqlite*` 含 WAL/SHM/journal 侧车、`*.pem`/`*.key`、`data/`、`private/`、`.local_data/`、`.codex-attachments/`、`exports/`、`outputs/`、`evidence/`、`.finesse/`、`work/`、`.tmp_*`、`*.tmp` 等）、通用密钥及 `PLAN2_*`/`MULTISTORE_*` 敏感配置非占位明文匹配，以及修改了 `plan2_redeem_service/frontend/` 运行期源码却未同步提交 `frontend/dist/` 的情况（测试文件免拦，构建配置改动由 CI 实测构建兜底）。
+- **`.githooks/commit-msg`** 强制校验 Conventional Commits 格式：`<type>(<scope>): <summary>`，允许的 `type` 为 `feat`、`fix`、`refactor`、`chore`、`docs`、`test`、`ci`，`scope` 按受影响模块填 `root`、`plan1`、`plan2`、`docs`、`scripts`、`git`、`ci`。
 
 合规提交示例：
 
@@ -95,7 +100,7 @@ uv run alembic check
   uv run pytest tests/test_api_agent.py -q
   uv run python -X utf8 scripts/evaluate_agent.py --output .\private\agent-evaluation.json
   ```
-- 根目录前端（`app/static/index.html`、`style.css`、`app.js`）改动后先执行 `node --check app/static/app.js` 与 `git diff --check`，并在浏览器检查全部 **5 个视图**：工作台（`overview`）、导入订单（`import`）、已入库订单与行内成本核对（`orders`）、千牛聊天（`chats`）、问账（`assistant`）。静态资源带版本参数时同步递增版本号。
+- 根目录前端（`app/static/index.html`、`style.css`、`app.js`）改动后先执行 `node --check app/static/app.js` 与 `git diff --check`，并在浏览器检查全部 **6 个视图**：工作台（`overview`）、导入订单（`import`）、已入库订单与行内成本核对（`orders`）、千牛聊天（`chats`）、问账（`assistant`）、报税小助手（`tax`）。静态资源带版本参数时同步递增版本号。
 
 ## 模块 2：方案 1 自动补库运维
 

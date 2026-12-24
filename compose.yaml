@@ -8,7 +8,7 @@ services:
       MULTISTORE_MODEL_NAME: ${MULTISTORE_MODEL_NAME:-}
       MULTISTORE_SECURE_COOKIE: "1"
       MULTISTORE_PUBLIC_MODE: ${MULTISTORE_PUBLIC_MODE:-0}
-      MULTISTORE_QIANNIU_URL: ${MULTISTORE_QIANNIU_URL:-https://myseller.taobao.com/home.htm/SellManage/orders}
+      MULTISTORE_QIANNIU_URL: ${MULTISTORE_QIANNIU_URL:-https://myseller.taobao.com/home.htm/trade-platform/tp/sold}
       MULTISTORE_CARD_SITE_URL: ${MULTISTORE_CARD_SITE_URL:-https://www.16688.com.cn/}
     volumes:
       - merchant_data:/var/lib/multistore
