@@ -1118,3 +1118,603 @@ def test_build_human_summary_provider_fallback_and_unlimited_max_cost_formatting
         assert "exclusive=dot_email" in summary
         assert summary.count("68.60/unlim") == 3
         assert "-/unlim" in summary
+
+
+def test_stale_rule_goods_no_remaps_to_current_sku_mapping():
+    sku_settings = {
+        "elevenlabs_131k": _sku(
+            "elevenlabs_131k",
+            "p-eleven",
+            2.9,
+            "G11416295",
+        )
+    }
+    rules = [
+        _rule(
+            "elevenlabs_131k",
+            "G87941625",
+            min_stock=3,
+            target_stock=10,
+            max_push=10,
+            enabled=True,
+        )
+    ]
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-eleven": {"available": 1163, "price_usd": 2.66}},
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G11416295": _shelf("G11416295", on_shelf=True, stock=10),
+        },
+        balance_usd=500.0,
+    )
+
+    item = plan["items"][0]
+    assert item["goods_no"] == "G11416295"
+    assert item["configured_goods_no"] == "G87941625"
+    assert item["goods_no_remapped"] is True
+    assert item["decision"] == "noop"
+    assert item["reason"] == "healthy"
+    assert plan["actionable_count"] == 0
+    assert plan["coverage"]["complete"] is True
+    assert any("STALE_RULE_GOODS_NO_REMAPPED" in warning for warning in plan["warnings"])
+    assert not any("MISSING_ON_16688" in warning for warning in plan["warnings"])
+
+
+def test_stale_rule_does_not_duplicate_current_goods_no():
+    sku_settings = {"ultra_exclusive_admin": _sku("ultra_exclusive_admin", "p-ultra", 0.0, "G80111131")}
+    rules = [
+        _rule("ultra_exclusive_admin", "G63442398", enabled=False, note="平台强制下架"),
+        _rule("ultra_exclusive_admin", "G91219531", enabled=False),
+        _rule("ultra_exclusive_admin", "G80111131", enabled=True),
+    ]
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={"p-ultra": {"available": 100, "price_usd": 68.60}},
+        ledger_by_sku={},
+        shelf_by_gid={"G80111131": _shelf("G80111131", on_shelf=True, stock=5)},
+        balance_usd=500.0,
+    )
+
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert sorted(by_gid) == ["G63442398", "G80111131", "G91219531"]
+    assert by_gid["G80111131"]["goods_no_remapped"] is False
+    assert by_gid["G80111131"]["reason"] == "healthy"
+    assert plan["coverage"]["complete"] is True
+    assert not any("STALE_RULE_GOODS_NO_REMAPPED" in warning for warning in plan["warnings"])
+
+
+def test_unmanaged_on_shelf_sku_uses_upstream_safety_gate():
+    sku_settings = {
+        "capcut_pro_1m_new": _sku(
+            "capcut_pro_1m_new",
+            "p-capcut",
+            1.9,
+            "G22001372",
+        ),
+        "suno_pro_1m": _sku(
+            "suno_pro_1m",
+            "p-suno",
+            6.8,
+            "G44000593",
+        ),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[],
+        upstream_by_product_id={
+            "p-capcut": {"available": 0, "price_usd": 1.34},
+            "p-suno": {"available": 10, "price_usd": 5.69},
+        },
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G22001372": _shelf("G22001372", on_shelf=True, stock=8),
+            "G44000593": _shelf("G44000593", on_shelf=True, stock=4),
+        },
+        balance_usd=500.0,
+    )
+
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert by_gid["G22001372"]["rule_present"] is False
+    assert by_gid["G22001372"]["decision"] == "off_shelf"
+    assert by_gid["G22001372"]["reason"] == "unmanaged_upstream_out_of_stock"
+    assert [action["type"] for action in by_gid["G22001372"]["actions"]] == ["off_shelf"]
+    assert by_gid["G44000593"]["actions"] == []
+    assert by_gid["G44000593"]["reason"] == "rule_missing_upstream_ok"
+    assert plan["actionable_count"] == 1
+    assert set(plan["coverage"]["unmanaged_self_on_shelf"]) == {"G22001372", "G44000593"}
+    assert plan["coverage"]["complete"] is False
+    assert sum("UNMANAGED_SELF_ON_SHELF" in warning for warning in plan["warnings"]) == 2
+
+
+def test_unmanaged_on_shelf_unknown_and_docked_goods_are_not_written():
+    sku_settings = {
+        "gpt_pro_200": _sku("gpt_pro_200", "p-pro200", 98.0, "G31635133"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[],
+        upstream_by_product_id={"p-pro200": {"available": 100, "price_usd": 87.36}},
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G99999999": _shelf("G99999999", on_shelf=True, stock=2),
+            "G88888888": {
+                **_shelf("G88888888", on_shelf=True, stock=5),
+                "is_docked": True,
+            },
+        },
+        balance_usd=500.0,
+    )
+
+    assert plan["items"] == []
+    assert plan["actionable_count"] == 0
+    assert plan["coverage"]["unmapped_on_shelf"] == ["G99999999"]
+    assert plan["coverage"]["docked_on_shelf"] == 1
+    assert plan["coverage"]["complete"] is False
+    assert any("UNMAPPED_ON_SHELF_16688" in warning for warning in plan["warnings"])
+
+
+def test_stale_rule_does_not_remap_into_another_skus_goods_no():
+    sku_settings = {
+        "alpha": _sku("alpha", "p-alpha", 20.0, "G1000001"),
+        "beta": _sku("beta", "p-beta", 20.0, "G2000002"),
+    }
+    rules = [
+        _rule("alpha", "G9999999", enabled=False),
+        _rule("beta", "G1000001", enabled=True),
+    ]
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=rules,
+        upstream_by_product_id={
+            "p-alpha": {"available": 100, "price_usd": 5.0},
+            "p-beta": {"available": 100, "price_usd": 5.0},
+        },
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G1000001": _shelf("G1000001", on_shelf=True, stock=5),
+        },
+        balance_usd=500.0,
+    )
+
+    by_sku = {item["sku_key"]: item for item in plan["items"]}
+    assert by_sku["alpha"]["goods_no"] == "G9999999"
+    assert by_sku["alpha"]["goods_no_remapped"] is False
+    assert by_sku["alpha"]["decision"] == "missing_on_shelf"
+    assert by_sku["beta"]["goods_no"] == "G1000001"
+    assert by_sku["beta"]["goods_no_remapped"] is False
+    assert len([item for item in plan["items"] if item["goods_no"] == "G1000001"]) == 1
+
+
+def test_unmanaged_on_shelf_uses_capacity_reserve_and_external_commitments():
+    sku_settings = {
+        "solo": _sku("solo", "p-solo", 10.0, "G3000003"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[],
+        upstream_by_product_id={"p-solo": {"available": 5, "price_usd": 5.0}},
+        ledger_by_sku={"solo": {"external_unused": 2}},
+        shelf_by_gid={
+            "G3000003": _shelf("G3000003", on_shelf=True, stock=3),
+        },
+        balance_usd=500.0,
+    )
+
+    item = plan["items"][0]
+    assert item["rule_present"] is False
+    assert item["product_committed_outside_shelf"] == 2
+    assert item["gid_hard_cap"] == 2
+    assert item["decision"] == "off_shelf"
+    assert item["reason"] == "unmanaged_upstream_capacity_shortfall"
+    assert [action["type"] for action in item["actions"]] == ["off_shelf"]
+    assert plan["actionable_count"] == 1
+
+
+def test_unmanaged_on_shelf_counts_sibling_shelf_commitments_for_shared_product():
+    sku_settings = {
+        "current": _sku("current", "p-shared", 10.0, "G3000003"),
+        "sibling": _sku("sibling", "p-shared", 10.0, "G4000004"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[],
+        upstream_by_product_id={"p-shared": {"available": 7, "price_usd": 5.0}},
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G3000003": _shelf("G3000003", on_shelf=True, stock=2),
+            "G4000004": _shelf("G4000004", on_shelf=True, stock=5),
+        },
+        balance_usd=500.0,
+    )
+
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert by_gid["G4000004"]["decision"] == "off_shelf"
+    assert by_gid["G4000004"]["reason"] == "unmanaged_upstream_capacity_shortfall"
+    assert by_gid["G3000003"]["product_committed_outside_shelf"] == 5
+    assert by_gid["G3000003"]["gid_hard_cap"] == 1
+    assert by_gid["G3000003"]["decision"] == "off_shelf"
+    assert by_gid["G3000003"]["reason"] == "unmanaged_upstream_capacity_shortfall"
+
+
+def test_unmanaged_on_shelf_does_not_double_count_duplicate_sibling_goods_no():
+    sku_settings = {
+        "current": _sku("current", "p-shared", 10.0, "G3000003"),
+        "sibling_a": _sku("sibling_a", "p-shared", 10.0, "G4000004"),
+        "sibling_b": _sku("sibling_b", "p-shared", 10.0, "G4000004"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[],
+        upstream_by_product_id={"p-shared": {"available": 10, "price_usd": 5.0}},
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G3000003": _shelf("G3000003", on_shelf=True, stock=2),
+            "G4000004": _shelf("G4000004", on_shelf=True, stock=4),
+        },
+        balance_usd=500.0,
+    )
+
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert by_gid["G3000003"]["product_committed_outside_shelf"] == 4
+    assert by_gid["G3000003"]["gid_hard_cap"] == 4
+    assert by_gid["G3000003"]["decision"] == "noop"
+
+
+def test_sku_filter_does_not_report_mapped_on_shelf_goods_as_unmapped():
+    sku_settings = {
+        "selected": _sku("selected", "p-selected", 10.0, "G5000005"),
+        "other": _sku("other", "p-other", 10.0, "G6000006"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[],
+        upstream_by_product_id={
+            "p-selected": {"available": 100, "price_usd": 5.0},
+            "p-other": {"available": 100, "price_usd": 5.0},
+        },
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G5000005": _shelf("G5000005", on_shelf=True, stock=2),
+            "G6000006": _shelf("G6000006", on_shelf=True, stock=2),
+        },
+        balance_usd=500.0,
+        sku_filter={"selected"},
+    )
+
+    assert [item["sku_key"] for item in plan["items"]] == ["selected"]
+    assert plan["coverage"]["unmapped_on_shelf"] == []
+    assert not any("UNMAPPED_ON_SHELF_16688" in warning for warning in plan["warnings"])
+
+
+def test_validate_shelf_scrape_fail_closed_conditions():
+    assert ops.validate_shelf_scrape({"skipped": True, "loggedIn": True, "goods": []}) == (
+        False,
+        "browser_skipped",
+    )
+    assert ops.validate_shelf_scrape({"loggedIn": False, "goods": []}) == (
+        False,
+        "not_logged_in",
+    )
+    assert ops.validate_shelf_scrape(
+        {"loggedIn": True, "truncated": True, "goods": [_shelf("G1", on_shelf=True, stock=1)]}
+    ) == (False, "pagination_truncated")
+    assert ops.validate_shelf_scrape(
+        {"loggedIn": True, "paginationStalled": True, "goods": [_shelf("G1", on_shelf=True, stock=1)]}
+    ) == (False, "pagination_stalled")
+    assert ops.validate_shelf_scrape(
+        {"loggedIn": True, "expectedTotal": 69, "goods": [_shelf("G1", on_shelf=True, stock=1)]}
+    ) == (False, "incomplete_count:1/69")
+    assert ops.validate_shelf_scrape(
+        {"loggedIn": True, "complete": False, "goods": [_shelf("G1", on_shelf=True, stock=1)]}
+    ) == (False, "scrape_marked_incomplete")
+    assert ops.validate_shelf_scrape({"loggedIn": True, "goods": [], "emptyConfirmed": False}) == (
+        False,
+        "empty_unconfirmed",
+    )
+    assert ops.validate_shelf_scrape({"loggedIn": True, "goods": [], "emptyConfirmed": True}) == (
+        True,
+        "ok",
+    )
+    assert ops.validate_shelf_scrape(
+        {
+            "loggedIn": True,
+            "complete": True,
+            "expectedTotal": 1,
+            "goods": [_shelf("G1", on_shelf=True, stock=2)],
+        }
+    ) == (True, "ok")
+
+
+def test_main_apply_aborts_on_incomplete_scrape_and_audit_warns(tmp_path, monkeypatch, capsys):
+    cloud_snapshot = {
+        "checked_at_utc": "2026-12-24T07:00:00+00:00",
+        "service_active": "active",
+        "health": {"status": "ok", "execution_mode": "live"},
+        "exclusive_admin_fulfillment_provider": "canboso",
+        "balance_usd": 500.0,
+        "sku_settings": {"demo": _sku("demo", "p-demo", 10.0, "G1000001")},
+        "c16688_rules": [_rule("demo", "G1000001", min_stock=3, target_stock=10)],
+        "upstream_by_product_id": {"p-demo": {"available": 50, "price_usd": 5.0}},
+        "ledger_by_sku": {},
+        "status_totals": {"unused": 10},
+        "recent_1h": {"completed_1h": 0, "waiting_1h": 0, "cost_usd_1h": 0.0},
+        "today_sales": {"submitted_today": 0, "completed_today": 0, "cost_usd_today": 0.0},
+        "anomalies": {"agiso_24h_errors": 0},
+    }
+    monkeypatch.setattr(ops, "DEFAULT_EGO_BASE_DIR", tmp_path)
+    monkeypatch.setattr(ops, "fetch_cloud_snapshot", lambda *args, **kwargs: cloud_snapshot)
+
+    called_exec: list[bool] = []
+    monkeypatch.setattr(ops, "execute_smart_plan", lambda **kwargs: called_exec.append(True) or {})
+
+    monkeypatch.setattr(
+        ops,
+        "fetch_16688_shelf",
+        lambda workdir: {
+            "loggedIn": True,
+            "complete": False,
+            "paginationStalled": True,
+            "expectedTotal": 69,
+            "goods": [_shelf("G1000001", on_shelf=True, stock=1)],
+        },
+    )
+    rc_apply = ops.main(["--mode", "apply"])
+    assert rc_apply == 4
+    assert called_exec == []
+    assert "aborting apply" in capsys.readouterr().err
+
+    out_json = tmp_path / "audit.json"
+    rc_audit = ops.main(["--mode", "audit", "--json-out", str(out_json)])
+    assert rc_audit == 0
+    out_text = capsys.readouterr().out
+    assert "scrape=pagination_stalled" in out_text
+    assert "INCOMPLETE_16688_SCRAPE" in out_text
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["shelf_scrape_complete"] is False
+    assert payload["shelf_scrape_reason"] == "pagination_stalled"
+
+    monkeypatch.setattr(
+        ops,
+        "fetch_16688_shelf",
+        lambda workdir: {"loggedIn": False, "goods": []},
+    )
+    assert ops.main(["--mode", "apply"]) == 3
+    assert called_exec == []
+
+
+def test_pending_import_elevates_warning_blocks_relist_and_marks_unmanaged_reason():
+    sku_settings = {
+        "on_managed": _sku("on_managed", "p-1", 10.0, "G1000001"),
+        "off_managed": _sku("off_managed", "p-2", 10.0, "G1000002"),
+        "low_managed": _sku("low_managed", "p-3", 10.0, "G1000003"),
+        "on_unmanaged": _sku("on_unmanaged", "p-4", 10.0, "G1000004"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[
+            _rule("on_managed", "G1000001", min_stock=2, target_stock=10),
+            _rule("off_managed", "G1000002", min_stock=2, target_stock=10),
+            _rule("low_managed", "G1000003", min_stock=5, target_stock=10),
+        ],
+        upstream_by_product_id={
+            "p-1": {"available": 100, "price_usd": 5.0},
+            "p-2": {"available": 100, "price_usd": 5.0},
+            "p-3": {"available": 100, "price_usd": 5.0},
+            "p-4": {"available": 100, "price_usd": 5.0},
+        },
+        ledger_by_sku={
+            "on_managed": {"c16688_pending_by_gid": {"G1000001": 5}},
+            "off_managed": {"c16688_pending_by_gid": {"G1000002": 3}},
+            "low_managed": {"c16688_pending_by_gid": {"G1000003": 2}},
+            "on_unmanaged": {"c16688_pending_by_gid": {"G1000004": 4}},
+        },
+        shelf_by_gid={
+            "G1000001": _shelf("G1000001", on_shelf=True, stock=8),
+            "G1000002": _shelf("G1000002", on_shelf=False, stock=5),
+            "G1000003": _shelf("G1000003", on_shelf=True, stock=3),
+            "G1000004": _shelf("G1000004", on_shelf=True, stock=6),
+        },
+        balance_usd=500.0,
+    )
+
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert by_gid["G1000001"]["reason"] == "pending_import_needs_confirm"
+    assert by_gid["G1000002"]["actions"] == []
+    assert by_gid["G1000002"]["reason"] == "skip_relist_pending_import"
+    assert by_gid["G1000003"]["actions"] == []
+    assert by_gid["G1000003"]["reason"] == "skip_restock_pending_import"
+    assert by_gid["G1000004"]["reason"] == "rule_missing_pending_import_needs_confirm"
+    assert set(plan["coverage"]["pending_import_on_shelf"]) == {"G1000001", "G1000003", "G1000004"}
+    assert any("OpenAPI暂停期间买家提货将被拦截" in w and "G1000001" in w for w in plan["warnings"])
+    assert any("OpenAPI暂停期间买家提货将被拦截" in w and "G1000004" in w for w in plan["warnings"])
+
+
+def test_balance_safety_warns_uncovered_on_shelf_and_restock_exposure():
+    sku_settings = {
+        "expensive_managed": _sku("expensive_managed", "p-exp", 150.0, "G2000001"),
+        "expensive_unmanaged": _sku("expensive_unmanaged", "p-exp2", 150.0, "G2000002"),
+        "restock_item": _sku("restock_item", "p-restock", 60.0, "G2000003"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[
+            _rule("expensive_managed", "G2000001", min_stock=1, target_stock=5),
+            _rule("restock_item", "G2000003", min_stock=3, target_stock=10, max_push=10),
+        ],
+        upstream_by_product_id={
+            "p-exp": {"available": 50, "price_usd": 120.0},
+            "p-exp2": {"available": 50, "price_usd": 120.0},
+            "p-restock": {"available": 100, "price_usd": 40.0},
+        },
+        ledger_by_sku={},
+        shelf_by_gid={
+            "G2000001": _shelf("G2000001", on_shelf=True, stock=3),
+            "G2000002": _shelf("G2000002", on_shelf=True, stock=2),
+            "G2000003": _shelf("G2000003", on_shelf=True, stock=2),
+        },
+        balance_usd=100.0,
+    )
+
+    by_gid = {item["goods_no"]: item for item in plan["items"]}
+    assert by_gid["G2000001"]["reason"] == "balance_below_unit_cost"
+    assert by_gid["G2000002"]["reason"] == "rule_missing_balance_below_unit_cost"
+    assert [act["type"] for act in by_gid["G2000003"]["actions"]] == ["restock"]
+    assert any("ON_SHELF_UNCOVERED_BY_BALANCE" in w and "G2000001" in w for w in plan["warnings"])
+    assert any("ON_SHELF_UNCOVERED_BY_BALANCE" in w and "G2000002" in w for w in plan["warnings"])
+    assert any("RESTOCK_EXPOSURE_EXCEEDS_BALANCE" in w for w in plan["warnings"])
+
+
+def test_execute_smart_plan_runs_risk_first_order(tmp_path, monkeypatch):
+    call_order: list[str] = []
+
+    def fake_toggle(workdir: Path, goods_no: str, target_on_shelf: bool):
+        call_order.append(f"toggle:{goods_no}:{target_on_shelf}")
+        return {"ok": True}
+
+    def fake_void(workdir: Path, goods_no: str, void_count: int):
+        call_order.append(f"void:{goods_no}:{void_count}")
+        codes_file = workdir / f"voided-{goods_no}-all.json"
+        codes_file.write_text(json.dumps(["CODE-1"]), encoding="utf-8")
+        return {
+            "ok": True,
+            "codesFile": str(codes_file),
+            "shelfVerify": {"found": True, "stock": 4, "onShelf": True},
+        }
+
+    def fake_post(host: str, remote_dir: str, path: str, body: dict[str, Any]):
+        call_order.append(f"post:{path}")
+        if "reclaim-codes" in path:
+            return {"revoked_count": 1, "already_revoked_count": 0, "skipped_count": 0}
+        if path.endswith("/codes/batch"):
+            return {
+                "batch_id": "BATCH-1",
+                "count": 1,
+                "codes": ["NEW-1"],
+                "export_lines_16688_multiline": "NEW-1",
+            }
+        return {"confirmed_count": 1}
+
+    def fake_import(workdir: Path, goods_no: str, title_hint: str, payload_file: Path):
+        call_order.append(f"import:{goods_no}")
+        return {"ok": True, "submitted": True, "missingCount": 0, "shelfVerify": {"found": True, "stock": 6}}
+
+    monkeypatch.setattr(ops, "browser_toggle_shelf", fake_toggle)
+    monkeypatch.setattr(ops, "browser_void_unsold_cards", fake_void)
+    monkeypatch.setattr(ops, "remote_admin_post", fake_post)
+    monkeypatch.setattr(ops, "browser_import_cards", fake_import)
+
+    plan = {
+        "items": [
+            {
+                "sku_key": "item_restock",
+                "title": "Restock First In List",
+                "goods_no": "G-RESTOCK",
+                "shelf_stock": 1,
+                "gid_hard_cap": 10,
+                "actions": [{"type": "restock", "count": 1, "target_stock": 2, "before_stock": 1}],
+            },
+            {
+                "sku_key": "item_reclaim",
+                "title": "Reclaim Second In List",
+                "goods_no": "G-RECLAIM",
+                "shelf_stock": 5,
+                "gid_hard_cap": 4,
+                "actions": [{"type": "reclaim", "void_count": 1, "target_stock": 4, "before_stock": 5}],
+            },
+            {
+                "sku_key": "item_off",
+                "title": "OffShelf Last In List",
+                "goods_no": "G-OFF",
+                "shelf_stock": 3,
+                "gid_hard_cap": 0,
+                "actions": [{"type": "off_shelf", "reason": "upstream_out_of_stock"}],
+            },
+        ]
+    }
+
+    res = ops.execute_smart_plan(plan=plan, host="plan2-prod", remote_dir="/opt/p2", workdir=tmp_path)
+    assert res["all_ok"] is True
+    assert [entry["goods_no"] for entry in res["executions"]] == ["G-OFF", "G-RECLAIM", "G-RESTOCK"]
+    assert call_order[0] == "toggle:G-OFF:False"
+    assert call_order[1] == "void:G-RECLAIM:1"
+    assert call_order[2] == "post:/api/v1/admin/channel16688/reclaim-codes"
+    assert call_order[3] == "post:/api/v1/admin/codes/batch"
+    assert call_order[4] == "import:G-RESTOCK"
+
+
+def test_stale_rule_remap_prevents_two_rules_claiming_same_target_gid():
+    sku_settings = {"sku_a": _sku("sku_a", "p-a", 10.0, "G-CURRENT")}
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[
+            _rule("sku_a", "G-STALE-1", min_stock=2, target_stock=10),
+            _rule("sku_a", "G-STALE-2", min_stock=2, target_stock=10),
+        ],
+        upstream_by_product_id={"p-a": {"available": 50, "price_usd": 5.0}},
+        ledger_by_sku={},
+        shelf_by_gid={"G-CURRENT": _shelf("G-CURRENT", on_shelf=True, stock=5)},
+        balance_usd=500.0,
+    )
+
+    gids = [item["goods_no"] for item in plan["items"]]
+    assert gids == ["G-CURRENT", "G-STALE-2"]
+    assert plan["items"][0]["goods_no_remapped"] is True
+    assert plan["items"][1]["goods_no_remapped"] is False
+    assert plan["items"][1]["decision"] == "missing_on_shelf"
+
+
+def test_build_human_summary_coverage_and_finite_disabled_cap_and_snapshot_sql(tmp_path, monkeypatch):
+    sku_settings = {
+        "disabled_finite": _sku("disabled_finite", "p-fin", 10.0, "G9000001"),
+    }
+    plan = ops.plan_smart_16688_actions(
+        sku_settings=sku_settings,
+        c16688_rules=[_rule("disabled_finite", "G9000001", enabled=False)],
+        upstream_by_product_id={"p-fin": {"available": 11, "price_usd": 7.69}},
+        ledger_by_sku={},
+        shelf_by_gid={"G9000001": _shelf("G9000001", on_shelf=False, stock=7)},
+        balance_usd=500.0,
+    )
+    summary = ops.build_human_summary(
+        mode="audit",
+        cloud={
+            "service_active": "active",
+            "health": {"execution_mode": "live"},
+            "exclusive_admin_fulfillment_provider": "canboso",
+            "balance_usd": 500.0,
+            "status_totals": {"unused": 7},
+            "recent_1h": {"completed_1h": 0, "waiting_1h": 0, "cost_usd_1h": 0.0},
+            "today_sales": {"submitted_today": 0, "completed_today": 0, "cost_usd_today": 0.0},
+            "anomalies": {"agiso_24h_errors": 95},
+        },
+        shelf_result={"loggedIn": True, "complete": True, "goods": [_shelf("G9000001", on_shelf=False, stock=7)]},
+        plan=plan,
+        apply_result=None,
+    )
+    assert "agiso_24h_err=95" in summary
+    assert "coverage: complete=True managed=1 unmanaged_on=0 pending_on=0 unmapped=0 ambiguous=0 docked=0" in summary
+    row_line = next(line for line in summary.splitlines() if "disabled_finite" in line)
+    assert "unlim" not in row_line
+
+    assert 'elif st == "purchasing":' in ops.REMOTE_SNAPSHOT_SCRIPT
+    assert 'entry["c16688_sold_unredeemed"] += cnt' in ops.REMOTE_SNAPSHOT_SCRIPT
+    assert "FROM agiso_events" in ops.REMOTE_SNAPSHOT_SCRIPT
+    assert "max(agiso_event_24h_errors, agiso_delivery_24h_errors)" in ops.REMOTE_SNAPSHOT_SCRIPT
+
+    captured_js: list[str] = []
+
+    def fake_run(workdir: Path, name: str, js: str, timeout_sec: int = 120):
+        captured_js.append(js)
+        return {"ok": True, "loggedIn": True, "goods": []}
+
+    monkeypatch.setattr(ops, "_run_ego_mjs", fake_run)
+    ops.fetch_16688_shelf(tmp_path)
+    ops.browser_toggle_shelf(tmp_path, "G1", False)
+    ops.browser_void_unsold_cards(tmp_path, "G1", 1)
+    ops.browser_import_cards(tmp_path, "G1", "title", tmp_path / "payload.json")
+    assert ".arco-spin-loading, .arco-spin-mask" in captured_js[0]
+    assert "MAX_PAGES = 30" in captured_js[0]
+    assert all("pageNo <= 30" in js for js in captured_js[1:])
