@@ -30,7 +30,10 @@ import {
   formatUsd,
   getChannelLabel,
   getSkuCategory,
+  getSkuCategoryLabel,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
+  getSkuSpecSummary,
   groupBySkuCategory,
   isExclusiveUltraSku,
 } from "../../utils/format";
@@ -585,8 +588,16 @@ export function AdminIssuePage({
     const kw = skuKeyword.trim().toLowerCase();
     return allSkuOptions.filter(({ value, label, shortLabel }) => {
       if (!showMaintenanceSkus && MAINTENANCE_SKU_KEYS.has(value)) return false;
-      const family = getSkuCategory(value) === "google_ultra" ? "家庭组" : "";
-      return !kw || [label, shortLabel, value, family].some((text) => text.toLowerCase().includes(kw));
+      const category = getSkuCategory(value);
+      const family = category === "google_ultra" ? "家庭组" : "";
+      const catLabel = getSkuCategoryLabel(category);
+      const catShort = getSkuCategoryShortLabel(category);
+      return (
+        !kw ||
+        [label, shortLabel, value, family, catLabel, catShort].some((text) =>
+          text.toLowerCase().includes(kw)
+        )
+      );
     });
   }, [allSkuOptions, showMaintenanceSkus, skuKeyword]);
 
@@ -601,7 +612,11 @@ export function AdminIssuePage({
     return (
       <>
         {shortcuts.length > 0 && (
-          <div className="issue-sku-options" role="group" aria-label={skuKeyword.trim() ? "匹配规格" : "家庭组规格"}>
+          <div
+            className="issue-sku-options"
+            role="group"
+            aria-label={skuKeyword.trim() ? "匹配规格" : "Google / Gemini 规格"}
+          >
             {shortcuts.map(({ value, shortLabel }) => (
               <button
                 key={value}
@@ -625,12 +640,16 @@ export function AdminIssuePage({
         >
           {groupBySkuCategory(options, (option) => option.value).map((group) => (
             <optgroup key={group.category} label={group.label}>
-              {group.items.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                  {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
-                </option>
-              ))}
+              {group.items.map((option) => {
+                const spec = getSkuSpecSummary(option.value, option.label);
+                return (
+                  <option key={option.value} value={option.value}>
+                    {option.shortLabel}
+                    {spec ? ` · ${spec}` : ""}
+                    {MAINTENANCE_SKU_KEYS.has(option.value) ? " [维护]" : ""}
+                  </option>
+                );
+              })}
             </optgroup>
           ))}
         </select>

@@ -694,6 +694,47 @@
   white-space: pre;
 }
 
+.admin-glass-stage.agent-portal-stage .agent-catalog-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.admin-glass-stage.agent-portal-stage .agent-catalog-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-glass-stage.agent-portal-stage .agent-catalog-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.admin-glass-stage.agent-portal-stage .agent-catalog-group-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+
+.admin-glass-stage.agent-portal-stage .agent-catalog-group-count {
+  font-size: 11.5px;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-glass-stage.agent-portal-stage .agent-catalog-spec {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  margin-top: -2px;
+}
+
 /* Responsive Adjustments */
 @media (max-width: 1040px) {
   .admin-glass-stage.agent-portal-stage .agent-public-grid {

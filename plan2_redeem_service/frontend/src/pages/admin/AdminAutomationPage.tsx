@@ -42,7 +42,10 @@ import {
   SKU_CATEGORY_ORDER,
   formatDateTime,
   getSkuCategory,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
+  groupBySkuCategory,
+  sortBySkuCategory,
 } from "../../utils/format";
 
 interface AdminAutomationPageProps {
@@ -124,7 +127,7 @@ export function AdminAutomationPage({
 
   const filteredChannelStockItems = useMemo(() => {
     const items = channelStock?.items ?? [];
-    return items.filter((item) => {
+    const matched = items.filter((item) => {
       if (channelCategoryFilter !== "all" && getSkuCategory(item.sku_key) !== channelCategoryFilter) {
         return false;
       }
@@ -139,6 +142,7 @@ export function AdminAutomationPage({
       }
       return true;
     });
+    return sortBySkuCategory(matched, (item) => item.sku_key);
   }, [channelStock, channelCategoryFilter, channelStatusFilter]);
 
   // Sub-tab 2: SKU Mappings & Manual Push Cards
@@ -1017,7 +1021,7 @@ export function AdminAutomationPage({
                     <option value="all">全部品类</option>
                     {SKU_CATEGORY_ORDER.map((cat) => (
                       <option key={cat.category} value={cat.category}>
-                        {cat.label}
+                        {cat.shortLabel}
                       </option>
                     ))}
                   </select>
@@ -1056,8 +1060,9 @@ export function AdminAutomationPage({
                             <tr key={`${item.sku_key}-${item.goods_no}`}>
                               <td>
                                 <div>{getSkuShortLabel(item.sku_key)}</div>
-                                <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-4)" }}>
-                                  {item.sku_key}
+                                <div style={{ fontSize: 11.5, color: "var(--ink-4)" }}>
+                                  {getSkuCategoryShortLabel(getSkuCategory(item.sku_key))} ·{" "}
+                                  <span className="mono">{item.sku_key}</span>
                                 </div>
                               </td>
                               <td className="mono">{item.goods_no || "-"}</td>
@@ -1290,10 +1295,14 @@ export function AdminAutomationPage({
                     value={mapSkuKey}
                     onChange={(event) => setMapSkuKey(event.target.value as SkuKey)}
                   >
-                    {ALL_SKU_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.shortLabel}（{option.value}）
-                      </option>
+                    {groupBySkuCategory(ALL_SKU_OPTIONS, (option) => option.value).map((group) => (
+                      <optgroup key={group.category} label={group.label}>
+                        {group.items.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.shortLabel}（{option.value}）
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>
@@ -1485,10 +1494,14 @@ export function AdminAutomationPage({
                     value={pushSkuKey}
                     onChange={(event) => setPushSkuKey(event.target.value as SkuKey)}
                   >
-                    {ALL_SKU_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.shortLabel}
-                      </option>
+                    {groupBySkuCategory(ALL_SKU_OPTIONS, (option) => option.value).map((group) => (
+                      <optgroup key={group.category} label={group.label}>
+                        {group.items.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.shortLabel}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>

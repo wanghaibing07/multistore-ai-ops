@@ -24,14 +24,17 @@ export interface SkuCategoryMeta {
 }
 
 export const SKU_CATEGORY_ORDER: SkuCategoryMeta[] = [
-  { category: "chatgpt", label: "ChatGPT 成品 / 席位", shortLabel: "ChatGPT" },
-  { category: "codex_api", label: "开发 API（Codex / Vibi）", shortLabel: "开发 API" },
-  { category: "google_ultra", label: "Google AI / Gemini 会员", shortLabel: "Google AI" },
-  { category: "gmail", label: "Gmail 成品号", shortLabel: "Gmail" },
-  { category: "claude_api", label: "Claude API 额度", shortLabel: "Claude API" },
-  { category: "creative", label: "创意办公（Adobe / Canva / CapCut / Office / 美图）", shortLabel: "创意办公" },
-  { category: "voice_ai", label: "语音与音乐 AI（ElevenLabs / MiniMax / Suno）", shortLabel: "语音音乐" },
+  { category: "google_ultra", label: "Google / Gemini 会员", shortLabel: "Google / Gemini" },
+  { category: "chatgpt", label: "ChatGPT 会员与席位", shortLabel: "ChatGPT" },
+  { category: "ai_api", label: "AI 开发 API 额度", shortLabel: "开发 API" },
+  { category: "gmail", label: "Gmail 稳定邮箱", shortLabel: "Gmail" },
+  { category: "voice_ai", label: "AI 语音 / 音乐 / 搜索", shortLabel: "语音搜索" },
+  { category: "creative", label: "创意剪辑与办公", shortLabel: "创意办公" },
 ];
+
+const SKU_ORDER_INDEX = new Map<string, number>(
+  ALL_SKU_KEYS.map((skuKey, index) => [skuKey, index])
+);
 
 export function getSkuCategory(skuKey: SkuKey | string): SkuCategory {
   return isKnownSkuKey(skuKey) ? SKU_PROFILES[skuKey].category : "chatgpt";
@@ -39,6 +42,33 @@ export function getSkuCategory(skuKey: SkuKey | string): SkuCategory {
 
 export function getSkuCategoryLabel(category: SkuCategory): string {
   return SKU_CATEGORY_ORDER.find((entry) => entry.category === category)?.label || category;
+}
+
+export function getSkuCategoryShortLabel(category: SkuCategory): string {
+  return SKU_CATEGORY_ORDER.find((entry) => entry.category === category)?.shortLabel || category;
+}
+
+export function compareSkuOrder(aKey: SkuKey | string, bKey: SkuKey | string): number {
+  const aIndex = SKU_ORDER_INDEX.get(aKey) ?? Number.MAX_SAFE_INTEGER;
+  const bIndex = SKU_ORDER_INDEX.get(bKey) ?? Number.MAX_SAFE_INTEGER;
+  if (aIndex !== bIndex) {
+    return aIndex - bIndex;
+  }
+  return String(aKey).localeCompare(String(bKey));
+}
+
+export function sortBySkuCategory<T>(items: T[], getKey: (item: T) => SkuKey | string): T[] {
+  return [...items].sort((a, b) => compareSkuOrder(getKey(a), getKey(b)));
+}
+
+export function getSkuSpecSummary(skuKey: SkuKey | string, fullTitle?: string | null): string {
+  const source = (fullTitle || (isKnownSkuKey(skuKey) ? SKU_PROFILES[skuKey].title : "")).trim();
+  if (!source) return "";
+  const match = source.match(/[（(]([^）)]+)[）)]/);
+  if (!match) return "";
+  const spec = match[1].trim();
+  if (!spec || spec === getSkuShortLabel(skuKey)) return "";
+  return spec;
 }
 
 export function groupBySkuCategory<T>(
@@ -60,7 +90,7 @@ export function groupBySkuCategory<T>(
   }
   return SKU_CATEGORY_ORDER.map((meta) => ({
     ...meta,
-    items: buckets.get(meta.category) || [],
+    items: sortBySkuCategory(buckets.get(meta.category) || [], getKey),
   })).filter((group) => group.items.length > 0);
 }
 

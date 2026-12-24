@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from fastapi.testclient import TestClient
 
 from backend.agiso import format_delivery_message
-from backend.agent_service import _ip_matches_whitelist, normalize_ip_whitelist
+from backend.agent_service import _ip_matches_whitelist, _sku_category, normalize_ip_whitelist
 from backend.app import _is_trusted_proxy_peer, create_app
 from backend.config import Settings
 from backend.db import now_iso
@@ -2042,3 +2042,23 @@ def test_login_rate_limit_ip_whitelist_dual_stack_ref_no_and_api_log_search(comp
     by_miss = c.get("/api/v1/admin/agents/api-logs?q=NO-SUCH-LOG-TOKEN-XYZ", headers=ADMIN_HEADERS)
     assert by_miss.status_code == 200
     assert by_miss.json()["items"] == []
+
+
+def test_sku_category_unifies_all_skus_into_six_categories():
+    counts: dict[str, int] = {}
+    for sku_key in SKUS:
+        category = _sku_category(sku_key)
+        counts[category] = counts.get(category, 0) + 1
+
+    assert counts == {
+        "Google / Gemini": 8,
+        "ChatGPT": 12,
+        "AI 开发 API": 11,
+        "Gmail": 6,
+        "语音 / 音乐 / 搜索": 6,
+        "创意与办公": 8,
+    }
+    assert "其他" not in counts
+    assert _sku_category("gemini_api_vibi_10") == "AI 开发 API"
+    assert _sku_category("gemini_pro_1m_slot_5tb") == "Google / Gemini"
+    assert _sku_category("perplexity_pro_1m") == "语音 / 音乐 / 搜索"

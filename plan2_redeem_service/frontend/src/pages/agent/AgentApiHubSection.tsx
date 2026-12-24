@@ -24,8 +24,11 @@ import {
   formatFen,
   getSkuCategory,
   getSkuCategoryLabel,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
+  getSkuSpecSummary,
   groupBySkuCategory,
+  sortBySkuCategory,
 } from "../../utils/format";
 
 interface AgentApiHubSectionProps {
@@ -195,16 +198,41 @@ export function AgentApiHubSection({
     }
   }, [catalog, sandboxSku]);
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of catalog) {
+      const cat = getSkuCategory(item.sku_key);
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return counts;
+  }, [catalog]);
+
+  const availableCategories = useMemo(
+    () => SKU_CATEGORY_ORDER.filter((cat) => (categoryCounts.get(cat.category) ?? 0) > 0),
+    [categoryCounts]
+  );
+
   const filteredCatalog = useMemo(() => {
     const keyword = skuKeyword.trim().toLowerCase();
-    return catalog.filter((item) => {
-      if (skuCategoryFilter !== "all" && getSkuCategory(item.sku_key) !== skuCategoryFilter) {
+    const matched = catalog.filter((item) => {
+      const category = getSkuCategory(item.sku_key);
+      if (skuCategoryFilter !== "all" && category !== skuCategoryFilter) {
         return false;
       }
       if (!keyword) return true;
-      const title = (item.sku_title || item.title || getSkuShortLabel(item.sku_key)).toLowerCase();
-      return title.includes(keyword) || item.sku_key.toLowerCase().includes(keyword);
+      const fullTitle = (item.sku_title || item.title || "").toLowerCase();
+      const shortLabel = getSkuShortLabel(item.sku_key).toLowerCase();
+      const catLabel = getSkuCategoryLabel(category).toLowerCase();
+      const catShort = getSkuCategoryShortLabel(category).toLowerCase();
+      return (
+        fullTitle.includes(keyword) ||
+        shortLabel.includes(keyword) ||
+        catLabel.includes(keyword) ||
+        catShort.includes(keyword) ||
+        item.sku_key.toLowerCase().includes(keyword)
+      );
     });
+    return sortBySkuCategory(matched, (item) => item.sku_key);
   }, [catalog, skuCategoryFilter, skuKeyword]);
 
   const groupedCatalog = useMemo(
@@ -1224,16 +1252,16 @@ func main() {
               className={`filter-pill ${skuCategoryFilter === "all" ? "is-active" : ""}`}
               onClick={() => setSkuCategoryFilter("all")}
             >
-              全部品类
+              全部品类 ({catalog.length})
             </button>
-            {SKU_CATEGORY_ORDER.map((cat) => (
+            {availableCategories.map((cat) => (
               <button
                 key={cat.category}
                 type="button"
                 className={`filter-pill ${skuCategoryFilter === cat.category ? "is-active" : ""}`}
                 onClick={() => setSkuCategoryFilter(cat.category)}
               >
-                {cat.shortLabel}
+                {cat.shortLabel} ({categoryCounts.get(cat.category) ?? 0})
               </button>
             ))}
           </div>
@@ -1265,12 +1293,16 @@ func main() {
               ) : (
                 filteredCatalog.map((item) => {
                   const stockMeta = resolveStockMeta(item);
-                  const title =
-                    item.sku_title || item.title || getSkuShortLabel(item.sku_key);
+                  const fullTitle = item.sku_title || item.title || "";
+                  const shortLabel = getSkuShortLabel(item.sku_key);
+                  const specSummary = getSkuSpecSummary(item.sku_key, fullTitle);
                   return (
                     <tr key={item.sku_key}>
                       <td>
-                        <strong>{title}</strong>
+                        <div className="stack-xs" style={{ gap: 2 }}>
+                          <strong>{shortLabel}</strong>
+                          {specSummary && <span className="field-hint">{specSummary}</span>}
+                        </div>
                       </td>
                       <td>
                         <div className="row" style={{ gap: 6 }}>
@@ -1284,7 +1316,7 @@ func main() {
                           />
                         </div>
                       </td>
-                      <td>{getSkuCategoryLabel(getSkuCategory(item.sku_key))}</td>
+                      <td>{getSkuCategoryShortLabel(getSkuCategory(item.sku_key))}</td>
                       <td>
                         <strong className="agent-price-ink">{formatFen(item.price_fen)}</strong>
                       </td>
@@ -1358,8 +1390,7 @@ func main() {
                 <optgroup key={group.category} label={group.label}>
                   {group.items.map((item) => (
                     <option key={item.sku_key} value={item.sku_key}>
-                      {item.sku_title || item.title || getSkuShortLabel(item.sku_key)} (
-                      {item.sku_key})
+                      {getSkuShortLabel(item.sku_key)} ({item.sku_key})
                     </option>
                   ))}
                 </optgroup>

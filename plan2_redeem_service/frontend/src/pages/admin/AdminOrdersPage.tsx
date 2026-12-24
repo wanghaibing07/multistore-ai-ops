@@ -1390,8 +1390,12 @@ export function AdminOrdersPage({
               }
             />
 
-            <div className="admin-quick-filters order-family" role="group" aria-label="家庭组规格">
-              <span className="admin-quick-filter-label">家庭组</span>
+            <div
+              className="admin-quick-filters order-family"
+              role="group"
+              aria-label="Google / Gemini 规格"
+            >
+              <span className="admin-quick-filter-label">Google / Gemini</span>
               {FAMILY_OPTIONS.map(({ value, shortLabel }) => (
                 <button
                   key={value}

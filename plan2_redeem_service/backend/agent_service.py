@@ -424,34 +424,18 @@ def _b64url_decode(raw: str) -> bytes:
 
 
 def _sku_category(sku_key: str) -> str:
-    if sku_key.startswith("codex_"):
-        return "Codex API"
-    if sku_key.startswith("deepseek_") or sku_key.startswith("gemini_api_"):
-        return "Vibi API"
+    if sku_key.startswith(("gemini_api_", "codex_", "claude_", "deepseek_")):
+        return "AI 开发 API"
+    if sku_key.startswith(("ultra_", "gemini_")):
+        return "Google / Gemini"
     if sku_key.startswith("gpt_"):
         return "ChatGPT"
-    if sku_key.startswith("claude_"):
-        return "Claude API"
-    if sku_key.startswith("ultra_") or sku_key.startswith("gemini_"):
-        return "Google AI"
     if sku_key.startswith("gmail_"):
         return "Gmail"
-    if sku_key.startswith("adobe_"):
-        return "Adobe"
-    if sku_key.startswith("elevenlabs_") or sku_key.startswith("minimax_"):
-        return "语音 AI"
-    if sku_key.startswith("suno_"):
-        return "Suno"
-    if sku_key.startswith("capcut_"):
-        return "CapCut"
-    if sku_key.startswith("canva_"):
-        return "Canva"
-    if sku_key.startswith("office_"):
-        return "Office"
-    if sku_key.startswith("meitu_"):
-        return "Meitu"
-    if sku_key.startswith("perplexity_"):
-        return "AI 工具"
+    if sku_key.startswith(("elevenlabs_", "minimax_", "suno_", "perplexity_")):
+        return "语音 / 音乐 / 搜索"
+    if sku_key.startswith(("capcut_", "canva_", "adobe_", "office_", "meitu_")):
+        return "创意与办公"
     return "其他"
 
 

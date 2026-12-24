@@ -2,7 +2,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { AdminOverviewResponse, AdminSkuStatus } from "../../types/api";
-import { ALL_SKU_OPTIONS } from "../../utils/format";
+import {
+  ALL_SKU_OPTIONS,
+  SKU_CATEGORY_ORDER,
+  getSkuCategory,
+  getSkuShortLabel,
+  getSkuSpecSummary,
+  sortBySkuCategory,
+} from "../../utils/format";
+import { ALL_SKU_KEYS } from "../../utils/skuProfiles";
 import { AdminIssuePage } from "./AdminIssuePage";
 import { AdminOrdersPage } from "./AdminOrdersPage";
 import { AdminOverviewPage } from "./AdminOverviewPage";
@@ -42,7 +50,7 @@ function issuePage(override: Partial<AdminSkuStatus> = {}) {
 describe("商家发码页的库存口径", () => {
   it("单笔和批量各自提供家庭组选择，按钮不会提交表单", () => {
     const html = issuePage();
-    expect(html.match(/aria-label="家庭组规格"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="Google \/ Gemini 规格"/g)).toHaveLength(2);
     for (const option of ALL_SKU_OPTIONS.filter(({ value }) => value.startsWith("ultra_"))) {
       const buttons = html.match(/<button type="button"[^>]*aria-pressed="(true|false)"[^>]*>[^<]+<\/button>/g);
       expect(buttons?.filter((button) => button.includes(option.shortLabel + "</button>"))).toHaveLength(2);
@@ -78,7 +86,7 @@ describe("商家订单和概览", () => {
           counts={{ waiting_fulfillment: 92 } as AdminOverviewResponse["counts"]} />
       </MemoryRouter>
     );
-    expect(html).toMatch(/aria-pressed="true"[^>]*>独享整组<\/button>/);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Ultra 独享整组<\/button>/);
     expect(html).toMatch(/aria-pressed="false"[^>]*>\s*<span>整组 VIP 专线/);
     expect(html).not.toContain("filter-pill-count");
   });
@@ -106,5 +114,59 @@ describe("商家订单和概览", () => {
     expect(html).toContain("余量待核实");
     expect(html).toContain("待核实 / 0 / 0 / 0");
     expect(html).not.toContain("19 / 0 / 0 / 0");
+  });
+});
+
+describe("SKU 类目与精简短名规范", () => {
+  it("全部 51 个 SKU 归入 6 个统一类目且精简短名唯一无重复", () => {
+    expect(ALL_SKU_KEYS).toHaveLength(51);
+    expect(SKU_CATEGORY_ORDER).toHaveLength(6);
+
+    const shortLabels = ALL_SKU_KEYS.map((skuKey) => getSkuShortLabel(skuKey).trim());
+    expect(shortLabels.every((label) => label.length > 0)).toBe(true);
+    expect(new Set(shortLabels).size).toBe(ALL_SKU_KEYS.length);
+
+    const counts: Record<string, number> = {};
+    for (const skuKey of ALL_SKU_KEYS) {
+      const category = getSkuCategory(skuKey);
+      counts[category] = (counts[category] || 0) + 1;
+    }
+    expect(counts).toEqual({
+      google_ultra: 8,
+      chatgpt: 12,
+      ai_api: 11,
+      gmail: 6,
+      voice_ai: 6,
+      creative: 8,
+    });
+    expect(getSkuCategory("perplexity_pro_1m")).toBe("voice_ai");
+    expect(getSkuCategory("claude_api_10m")).toBe("ai_api");
+    expect(getSkuCategory("codex_api_10m")).toBe("ai_api");
+    expect(getSkuCategory("deepseek_api_30")).toBe("ai_api");
+    expect(getSkuCategory("gemini_api_vibi_10")).toBe("ai_api");
+  });
+
+  it("按统一类目顺序稳定排序并能提取括号规格副标", () => {
+    const sorted = sortBySkuCategory(
+      [
+        "office_365_2y",
+        "perplexity_pro_1m",
+        "gmail_vip_2fa",
+        "claude_api_10m",
+        "gpt_plus_apple_new",
+        "gemini_pro_1m_slot_5tb",
+      ],
+      (skuKey) => skuKey
+    );
+    expect(sorted).toEqual([
+      "gemini_pro_1m_slot_5tb",
+      "gpt_plus_apple_new",
+      "claude_api_10m",
+      "gmail_vip_2fa",
+      "perplexity_pro_1m",
+      "office_365_2y",
+    ]);
+    expect(getSkuSpecSummary("gpt_plus_apple_new")).toBe("VIP PRO通道·30天全保");
+    expect(getSkuSpecSummary("ultra_shared_slot")).toBe("");
   });
 });

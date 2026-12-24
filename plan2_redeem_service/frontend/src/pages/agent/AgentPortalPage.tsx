@@ -47,7 +47,12 @@ import {
   getAgentTierLabel,
   getLedgerEntryLabel,
   getSkuCategory,
+  getSkuCategoryLabel,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
+  getSkuSpecSummary,
+  groupBySkuCategory,
+  sortBySkuCategory,
 } from "../../utils/format";
 import { isImeComposing } from "../../utils/ime";
 import { useDocumentFavicon } from "../../utils/favicon";
@@ -119,6 +124,27 @@ function getDeliveryModeLabel(item: AgentCatalogItem): string {
   return "自动发码 · 自助提货";
 }
 
+function getDeliveryModeChip(item: AgentCatalogItem): string {
+  const profile = SKU_PROFILES[item.sku_key];
+  const format = item.delivery_format || profile?.deliveryFormat;
+  const productType = item.product_type || profile?.productType;
+  const flow = profile?.fulfillmentFlow;
+  if (format === "api_relay") return "API 秒发";
+  if (format === "voucher" || format === "invite_link") return "券码秒发";
+  if (productType === "slot" || flow === "exclusive_admin") return "邮箱拉组";
+  if (
+    item.sku_key === "gpt_pro_100" ||
+    item.sku_key === "gpt_pro_200" ||
+    item.sku_key === "gpt_pro_500" ||
+    item.sku_key === "gpt_plus_student_4m" ||
+    item.sku_key === "ultra_admin_mother"
+  ) {
+    return "24h 现配";
+  }
+  if (productType === "account") return "成品秒发";
+  return "自助提货";
+}
+
 function getSkuReferenceSla(item: AgentCatalogItem): string {
   if (item.sku_key === "ultra_exclusive_admin") {
     return "极速直连通道 · 通常 10~30 分钟（最晚 24h）";
@@ -168,24 +194,24 @@ const PUBLIC_CATEGORY_SLA: Array<{
   sla: string;
 }> = [
   {
-    category: "Google AI Ultra 共享车位 / 独享整组",
-    mode: "邮箱拉组 / 极速直连优先通道",
-    sla: "独享优先 10~30 分钟 · 共享 3~7 小时（最晚 24h）",
+    category: "Google / Gemini 会员（Ultra · Pro · Plus）",
+    mode: "邮箱拉组 / 开通链接 / 独享整组",
+    sla: "链接秒发 · 独享优先 10~30 分钟 · 家庭组常规 24h 内",
   },
   {
-    category: "ChatGPT Plus / Business 成品号与席位",
-    mode: "直登成品号 / 官方团队席位",
-    sla: "成品号现货秒发 · 席位通常 30 分钟内",
+    category: "ChatGPT 会员与席位（Plus · Pro · Go · Business）",
+    mode: "独享成品号 / 24h 现配 / 商业版席位",
+    sla: "Plus / Go 现货秒发 · Pro / 学生版 24h 内 · 席位约 30 分钟",
   },
   {
-    category: "Claude API / Codex API 额度包",
-    mode: "自动发码 · 即取 API Key",
-    sla: "现货秒发 · 内置多终端配置脚本",
+    category: "AI 开发 API（Claude · Codex · DeepSeek · Gemini）",
+    mode: "自动发码 · 即取 CDK / API Key",
+    sla: "现货秒发 · 1 分钟内完成兑换接入",
   },
   {
-    category: "Gmail 优质老号 / 语音与创意 AI 会员",
-    mode: "直登号 / 兑换券码",
-    sla: "现货秒发 · 支持批量拿卡与导出",
+    category: "Gmail 邮箱 · 语音音乐搜索 · 创意与办公",
+    mode: "直登成品号 / 激活 CDK / 团队席位",
+    sla: "现货秒发 · 覆盖 ElevenLabs / Suno / Perplexity / CapCut / Office",
   },
 ];
 
@@ -516,22 +542,47 @@ export function AgentPortalPage() {
     [catalog, selectedSku]
   );
 
-  const availableCategories = useMemo(() => {
-    const present = new Set(catalog.map((item) => getSkuCategory(item.sku_key)));
-    return SKU_CATEGORY_ORDER.filter((cat) => present.has(cat.category));
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of catalog) {
+      const cat = getSkuCategory(item.sku_key);
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return counts;
   }, [catalog]);
+
+  const availableCategories = useMemo(
+    () => SKU_CATEGORY_ORDER.filter((cat) => (categoryCounts.get(cat.category) ?? 0) > 0),
+    [categoryCounts]
+  );
 
   const filteredCatalog = useMemo(() => {
     const keyword = orderKeyword.trim().toLowerCase();
-    return catalog.filter((item) => {
-      if (orderCategory !== "all" && getSkuCategory(item.sku_key) !== orderCategory) {
+    const matched = catalog.filter((item) => {
+      const category = getSkuCategory(item.sku_key);
+      if (orderCategory !== "all" && category !== orderCategory) {
         return false;
       }
       if (!keyword) return true;
-      const title = (item.sku_title || item.title || getSkuShortLabel(item.sku_key)).toLowerCase();
-      return title.includes(keyword) || item.sku_key.toLowerCase().includes(keyword);
+      const fullTitle = (item.sku_title || item.title || "").toLowerCase();
+      const shortLabel = getSkuShortLabel(item.sku_key).toLowerCase();
+      const catLabel = getSkuCategoryLabel(category).toLowerCase();
+      const catShort = getSkuCategoryShortLabel(category).toLowerCase();
+      return (
+        fullTitle.includes(keyword) ||
+        shortLabel.includes(keyword) ||
+        catLabel.includes(keyword) ||
+        catShort.includes(keyword) ||
+        item.sku_key.toLowerCase().includes(keyword)
+      );
     });
+    return sortBySkuCategory(matched, (item) => item.sku_key);
   }, [catalog, orderCategory, orderKeyword]);
+
+  const groupedFilteredCatalog = useMemo(
+    () => groupBySkuCategory(filteredCatalog, (item) => item.sku_key),
+    [filteredCatalog]
+  );
 
   const maxOrderQty = Math.max(1, selectedCatalogItem?.max_qty_per_order ?? 20);
   const trimmedQtyDraft = orderQtyInput.trim();
@@ -1463,7 +1514,7 @@ export function AgentPortalPage() {
                         className={`filter-pill ${orderCategory === cat.category ? "is-active" : ""}`}
                         onClick={() => setOrderCategory(cat.category)}
                       >
-                        {cat.shortLabel}
+                        {cat.shortLabel} ({categoryCounts.get(cat.category) ?? 0})
                       </button>
                     ))}
                   </div>
@@ -1478,13 +1529,96 @@ export function AgentPortalPage() {
                     <div className="inset-panel field-hint">
                       没有找到匹配的开放商品，请尝试切换品类或清空搜索关键词。
                     </div>
+                  ) : orderCategory === "all" && !orderKeyword.trim() ? (
+                    <div className="agent-catalog-groups">
+                      {groupedFilteredCatalog.map((group) => (
+                        <div key={group.category} className="agent-catalog-group">
+                          <div className="agent-catalog-group-header">
+                            <span className="agent-catalog-group-title">{group.label}</span>
+                            <span className="agent-catalog-group-count">{group.items.length} 款</span>
+                          </div>
+                          <div className="agent-catalog-grid">
+                            {group.items.map((item) => {
+                              const stockMeta = resolveCatalogStockMeta(item);
+                              const isSelected = selectedSku === item.sku_key;
+                              const fullTitle = item.sku_title || item.title || "";
+                              const shortLabel = getSkuShortLabel(item.sku_key);
+                              const specSummary = getSkuSpecSummary(item.sku_key, fullTitle);
+                              const profitSpaceFen =
+                                item.suggested_retail_fen > item.price_fen
+                                  ? item.suggested_retail_fen - item.price_fen
+                                  : 0;
+                              return (
+                                <button
+                                  key={item.sku_key}
+                                  type="button"
+                                  className={`agent-catalog-card ${isSelected ? "is-selected" : ""} ${
+                                    !stockMeta.orderable ? "is-out" : ""
+                                  }`}
+                                  onClick={() => {
+                                    setSelectedSku(item.sku_key);
+                                    setOrderQtyInput((prev) => {
+                                      const trimmed = prev.trim();
+                                      if (!trimmed || !/^\d+$/.test(trimmed)) return "1";
+                                      const parsed = Number(trimmed);
+                                      return String(
+                                        Math.max(1, Math.min(item.max_qty_per_order, parsed))
+                                      );
+                                    });
+                                  }}
+                                >
+                                  <div className="row-between" style={{ alignItems: "flex-start" }}>
+                                    <div className="agent-catalog-title">{shortLabel}</div>
+                                    <ToneBadge tone={stockMeta.tone} label={stockMeta.label} />
+                                  </div>
+                                  {specSummary && (
+                                    <div className="agent-catalog-spec">{specSummary}</div>
+                                  )}
+                                  <div className="agent-catalog-badges">
+                                    <span className="agent-mini-chip">
+                                      {getSkuCategoryShortLabel(getSkuCategory(item.sku_key))}
+                                    </span>
+                                    <span className="agent-mini-chip">
+                                      {getDeliveryModeChip(item)}
+                                    </span>
+                                    <code className="agent-catalog-code mono">{item.sku_key}</code>
+                                  </div>
+                                  <div className="agent-catalog-sla">
+                                    参考时效：{getSkuReferenceSla(item)}
+                                  </div>
+                                  <div className="agent-catalog-pricing">
+                                    <div>
+                                      <span className="agent-catalog-price-label">代理拿货价</span>
+                                      <strong className="agent-catalog-price">
+                                        {formatFen(item.price_fen)}
+                                      </strong>
+                                    </div>
+                                    <div style={{ textAlign: "right" }}>
+                                      <div className="field-hint">
+                                        建议零售 {formatFen(item.suggested_retail_fen)}
+                                      </div>
+                                      {profitSpaceFen > 0 && (
+                                        <div className="agent-profit-space">
+                                          参考单利 +{formatFen(profitSpaceFen)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   ) : (
                     <div className="agent-catalog-grid">
                       {filteredCatalog.map((item) => {
                         const stockMeta = resolveCatalogStockMeta(item);
                         const isSelected = selectedSku === item.sku_key;
-                        const title =
-                          item.sku_title || item.title || getSkuShortLabel(item.sku_key);
+                        const fullTitle = item.sku_title || item.title || "";
+                        const shortLabel = getSkuShortLabel(item.sku_key);
+                        const specSummary = getSkuSpecSummary(item.sku_key, fullTitle);
                         const profitSpaceFen =
                           item.suggested_retail_fen > item.price_fen
                             ? item.suggested_retail_fen - item.price_fen
@@ -1509,11 +1643,19 @@ export function AgentPortalPage() {
                             }}
                           >
                             <div className="row-between" style={{ alignItems: "flex-start" }}>
-                              <div className="agent-catalog-title">{title}</div>
+                              <div className="agent-catalog-title">{shortLabel}</div>
                               <ToneBadge tone={stockMeta.tone} label={stockMeta.label} />
                             </div>
+                            {specSummary && (
+                              <div className="agent-catalog-spec">{specSummary}</div>
+                            )}
                             <div className="agent-catalog-badges">
-                              <span className="agent-mini-chip">{getDeliveryModeLabel(item)}</span>
+                              <span className="agent-mini-chip">
+                                {getSkuCategoryShortLabel(getSkuCategory(item.sku_key))}
+                              </span>
+                              <span className="agent-mini-chip">
+                                {getDeliveryModeChip(item)}
+                              </span>
                               <code className="agent-catalog-code mono">{item.sku_key}</code>
                             </div>
                             <div className="agent-catalog-sla">
@@ -1557,12 +1699,17 @@ export function AgentPortalPage() {
                   ) : (
                     <form className="stack-sm" onSubmit={handlePlaceOrder}>
                       <div className="inset-panel stack-xs">
-                        <div className="row-between">
-                          <strong>
-                            {selectedCatalogItem.sku_title ||
-                              selectedCatalogItem.title ||
-                              getSkuShortLabel(selectedCatalogItem.sku_key)}
-                          </strong>
+                        <div className="row-between" style={{ alignItems: "flex-start" }}>
+                          <div className="stack-xs" style={{ gap: 2 }}>
+                            <strong>{getSkuShortLabel(selectedCatalogItem.sku_key)}</strong>
+                            {(() => {
+                              const spec = getSkuSpecSummary(
+                                selectedCatalogItem.sku_key,
+                                selectedCatalogItem.sku_title || selectedCatalogItem.title
+                              );
+                              return spec ? <span className="field-hint">{spec}</span> : null;
+                            })()}
+                          </div>
                           {selectedStockMeta && (
                             <ToneBadge
                               tone={selectedStockMeta.tone}

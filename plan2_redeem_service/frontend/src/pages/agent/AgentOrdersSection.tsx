@@ -27,6 +27,8 @@ import {
   getAgentSourceLabel,
   getLedgerEntryLabel,
   getSkuShortLabel,
+  getSkuSpecSummary,
+  groupBySkuCategory,
 } from "../../utils/format";
 import { getCodeStatusMeta } from "../../utils/adminFormat";
 
@@ -594,10 +596,14 @@ export function AgentOrdersSection({
                 onChange={(event) => setOrdersSkuFilter(event.target.value)}
               >
                 <option value="">全部商品</option>
-                {catalog.map((item) => (
-                  <option key={item.sku_key} value={item.sku_key}>
-                    {item.sku_title || item.title || getSkuShortLabel(item.sku_key)}
-                  </option>
+                {groupBySkuCategory(catalog, (item) => item.sku_key).map((group) => (
+                  <optgroup key={group.category} label={group.label}>
+                    {group.items.map((item) => (
+                      <option key={item.sku_key} value={item.sku_key}>
+                        {getSkuShortLabel(item.sku_key)}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
@@ -719,7 +725,11 @@ export function AgentOrdersSection({
                           </td>
                           <td>
                             <div className="stack-xs">
-                              <strong>{order.sku_title || getSkuShortLabel(order.sku_key)}</strong>
+                              <strong>{getSkuShortLabel(order.sku_key)}</strong>
+                              {(() => {
+                                const spec = getSkuSpecSummary(order.sku_key, order.sku_title);
+                                return spec ? <span className="field-hint">{spec}</span> : null;
+                              })()}
                               <span className="field-hint">
                                 {qty} 张 · 单价 {formatFen(order.unit_price_fen)}
                               </span>

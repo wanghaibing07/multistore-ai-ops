@@ -49,6 +49,7 @@ import type {
 import {
   MAINTENANCE_SKU_KEYS,
   SKU_CATEGORY_ORDER,
+  compareSkuOrder,
   formatDateTime,
   formatFen,
   formatSignedFen,
@@ -57,7 +58,10 @@ import {
   getAgentTierLabel,
   getLedgerEntryLabel,
   getSkuCategory,
+  getSkuCategoryLabel,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
+  getSkuSpecSummary,
 } from "../../utils/format";
 import { getCodeStatusMeta } from "../../utils/adminFormat";
 
@@ -1119,10 +1123,16 @@ export function AdminAgentsPage({
         if (pricingOnlyEnabled && !row.enabled) return false;
         if (pricingOnlyInverted && !row.isInverted) return false;
         if (!kw) return true;
+        const category = getSkuCategory(row.sku_key);
         return (
-          row.title.toLowerCase().includes(kw) || row.sku_key.toLowerCase().includes(kw)
+          row.title.toLowerCase().includes(kw) ||
+          getSkuShortLabel(row.sku_key).toLowerCase().includes(kw) ||
+          getSkuCategoryLabel(category).toLowerCase().includes(kw) ||
+          getSkuCategoryShortLabel(category).toLowerCase().includes(kw) ||
+          row.sku_key.toLowerCase().includes(kw)
         );
-      });
+      })
+      .sort((a, b) => compareSkuOrder(a.sku_key, b.sku_key));
   }, [
     pricingRows,
     activeFxRate,
@@ -1325,10 +1335,19 @@ export function AdminAgentsPage({
 
   const filteredOverrideRows = useMemo(() => {
     const kw = overrideSearch.trim().toLowerCase();
-    if (!kw) return overrideRows;
-    return overrideRows.filter(
-      (row) => row.title.toLowerCase().includes(kw) || row.sku_key.toLowerCase().includes(kw)
-    );
+    const matched = kw
+      ? overrideRows.filter((row) => {
+          const category = getSkuCategory(row.sku_key);
+          return (
+            row.title.toLowerCase().includes(kw) ||
+            getSkuShortLabel(row.sku_key).toLowerCase().includes(kw) ||
+            getSkuCategoryLabel(category).toLowerCase().includes(kw) ||
+            getSkuCategoryShortLabel(category).toLowerCase().includes(kw) ||
+            row.sku_key.toLowerCase().includes(kw)
+          );
+        })
+      : overrideRows;
+    return [...matched].sort((a, b) => compareSkuOrder(a.sku_key, b.sku_key));
   }, [overrideRows, overrideSearch]);
 
   const overrideRiskStats = useMemo(() => {
@@ -1967,21 +1986,27 @@ export function AdminAgentsPage({
                       >
                         <td>
                           <div style={{ fontWeight: 600 }}>
-                            {row.title}
+                            {getSkuShortLabel(row.sku_key)}
                             {MAINTENANCE_SKU_KEYS.has(row.sku_key) && (
                               <span className="agent-mini-chip" style={{ marginLeft: 6 }}>
                                 维护
                               </span>
                             )}
                           </div>
+                          {(() => {
+                            const spec = getSkuSpecSummary(row.sku_key, row.title);
+                            return spec ? (
+                              <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>{spec}</div>
+                            ) : null;
+                          })()}
                           <div
                             style={{
                               fontSize: 11.5,
-                              fontFamily: "var(--font-mono)",
                               color: "var(--ink-3)",
                             }}
                           >
-                            {row.sku_key}
+                            {getSkuCategoryShortLabel(getSkuCategory(row.sku_key))} ·{" "}
+                            <span className="mono">{row.sku_key}</span>
                           </div>
                         </td>
                         <td style={{ whiteSpace: "nowrap", fontSize: 12.5 }}>
@@ -3485,9 +3510,17 @@ export function AdminAgentsPage({
                           className={isInverted || priceInvalid ? "agent-row-inverted" : ""}
                         >
                           <td>
-                            <div style={{ fontWeight: 600 }}>{row.title}</div>
+                            <div style={{ fontWeight: 600 }}>{getSkuShortLabel(row.sku_key)}</div>
+                            {(() => {
+                              const spec = getSkuSpecSummary(row.sku_key, row.title);
+                              return spec ? (
+                                <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>{spec}</div>
+                              ) : null;
+                            })()}
                             <div style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
-                              {row.sku_key} · 全局{row.globalEnabled ? "开放" : "关闭"}
+                              {getSkuCategoryShortLabel(getSkuCategory(row.sku_key))} ·{" "}
+                              <span className="mono">{row.sku_key}</span> · 全局
+                              {row.globalEnabled ? "开放" : "关闭"}
                             </div>
                           </td>
                           <td style={{ whiteSpace: "nowrap", fontSize: 12.5 }}>

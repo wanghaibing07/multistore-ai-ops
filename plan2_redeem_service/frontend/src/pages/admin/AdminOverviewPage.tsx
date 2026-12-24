@@ -40,11 +40,14 @@ import type {
 } from "../../types/api";
 import {
   SKU_CATEGORY_ORDER,
+  compareSkuOrder,
   formatDateTime,
   formatElapsedMinutes,
   formatUsd,
   getChannelLabel,
   getSkuCategory,
+  getSkuCategoryLabel,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
   isExclusiveUltraSku,
 } from "../../utils/format";
@@ -269,15 +272,21 @@ export function AdminOverviewPage({
           return false;
         }
         if (!q) return true;
+        const category = getSkuCategory(sku.sku_key);
         return (
-          (getSkuCategory(sku.sku_key) === "google_ultra" && "家庭组".includes(q)) ||
+          (category === "google_ultra" && "家庭组".includes(q)) ||
+          getSkuCategoryLabel(category).toLowerCase().includes(q) ||
+          getSkuCategoryShortLabel(category).toLowerCase().includes(q) ||
           sku.sku_key.toLowerCase().includes(q) ||
           sku.title.toLowerCase().includes(q) ||
           getSkuShortLabel(sku.sku_key).toLowerCase().includes(q) ||
           (sku.goods_no || "").toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => Number(isSkuAbnormal(b)) - Number(isSkuAbnormal(a)));
+      .sort((a, b) => {
+        const abnormalDiff = Number(isSkuAbnormal(b)) - Number(isSkuAbnormal(a));
+        return abnormalDiff !== 0 ? abnormalDiff : compareSkuOrder(a.sku_key, b.sku_key);
+      });
   }, [skus, skuCategory, skuSearch, onlyAbnormalSkus]);
 
   const filteredAbnormalSkus = useMemo(
@@ -325,7 +334,9 @@ export function AdminOverviewPage({
               >
                 {getSkuShortLabel(sku.sku_key)}
               </span>
-              <span className="exec-sku-mode">{deliveryModeTitle}</span>
+              <span className="exec-sku-mode">
+                {getSkuCategoryShortLabel(getSkuCategory(sku.sku_key))} · {deliveryModeTitle}
+              </span>
             </div>
           );
         },
@@ -1162,7 +1173,7 @@ export function AdminOverviewPage({
                   className={`exec-sku-tab ${skuCategory === cat.category ? "is-active" : ""}`}
                   onClick={() => setSkuCategory(cat.category)}
                 >
-                  {cat.category === "google_ultra" ? "家庭组" : cat.shortLabel} ({count})
+                  {cat.shortLabel} ({count})
                 </button>
               );
             })}
@@ -1175,7 +1186,7 @@ export function AdminOverviewPage({
                 type="search"
                 className="input exec-sku-search"
                 aria-label="搜索库存规格"
-                placeholder="家庭组、规格或 16688 编号"
+                placeholder="搜索品名、类目、sku_key 或 16688 编号"
                 value={skuSearch}
                 onChange={(event) => setSkuSearch(event.target.value)}
               />

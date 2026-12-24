@@ -3,11 +3,10 @@ import type { DeliveryFormat, FulfillmentFlow, ProductType, SkuKey } from "../ty
 export type SkuCategory =
   | "google_ultra"
   | "chatgpt"
+  | "ai_api"
   | "gmail"
-  | "creative"
-  | "claude_api"
-  | "codex_api"
-  | "voice_ai";
+  | "voice_ai"
+  | "creative";
 
 export interface SkuCtaLink {
   label: string;
@@ -571,7 +570,7 @@ function makeCodexVip2Profile(
     skuKey,
     title: `Codex API ${quota} ${tierTitle}（30天全保·VIP2秒发）`,
     shortLabel: `Codex API ${quota}`,
-    category: "codex_api",
+    category: "ai_api",
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "api_relay",
@@ -689,7 +688,7 @@ function makeChatGptBusinessSlotProfile(renewable: boolean): SkuUiProfile {
     title: renewable
       ? "ChatGPT Business 旗舰可续费席位（自己邮箱·可延月·30天全保）"
       : "ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保）",
-    shortLabel: renewable ? "GPT Business 可续费席位" : "GPT Business 席位",
+    shortLabel: renewable ? "GPT Business 可续费" : "GPT Business 席位",
     category: "chatgpt",
     productType: "slot",
     fulfillmentFlow: "generic_slot",
@@ -823,7 +822,7 @@ function makeClaudeVip2Profile(skuKey: "claude_api_10m" | "claude_api_50m", quot
     skuKey,
     title: `Claude API ${quota} 额度（1个月全保·VIP2秒发）`,
     shortLabel: `Claude API ${quota}`,
-    category: "claude_api",
+    category: "ai_api",
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "api_relay",
@@ -920,7 +919,7 @@ function makeClaudeVip3Profile(skuKey: "claude_api_100m" | "claude_api_200m", qu
     skuKey,
     title: `Claude API ${quota} 额度（1个月全保·VIP3秒发）`,
     shortLabel: `Claude API ${quota}`,
-    category: "claude_api",
+    category: "ai_api",
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "api_relay",
@@ -1116,7 +1115,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   ultra_shared_slot: {
     skuKey: "ultra_shared_slot",
     title: "Google Ultra x20 共享车位",
-    shortLabel: "共享车位",
+    shortLabel: "Ultra 共享车位",
     category: "google_ultra",
     productType: "slot",
     fulfillmentFlow: "google_ultra_slot",
@@ -1143,7 +1142,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   ultra_shared_slot_random: {
     skuKey: "ultra_shared_slot_random",
     title: "Google Ultra x20 共享车位（随机积分）",
-    shortLabel: "共享车位（随机积分）",
+    shortLabel: "Ultra 随机车位",
     category: "google_ultra",
     productType: "slot",
     fulfillmentFlow: "google_ultra_slot",
@@ -1170,7 +1169,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   ultra_exclusive_slot: {
     skuKey: "ultra_exclusive_slot",
     title: "Google Ultra x20 全额独享席位（Antigravity专用·30天保）",
-    shortLabel: "Ultra全额独享席位",
+    shortLabel: "Ultra 独享席位",
     category: "google_ultra",
     productType: "slot",
     fulfillmentFlow: "google_ultra_slot",
@@ -1197,7 +1196,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   ultra_exclusive_admin: {
     skuKey: "ultra_exclusive_admin",
     title: "Google Ultra x20 独享整组（管理员版）",
-    shortLabel: "独享整组",
+    shortLabel: "Ultra 独享整组",
     category: "google_ultra",
     productType: "account",
     fulfillmentFlow: "exclusive_admin",
@@ -1224,7 +1223,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   ultra_admin_mother: {
     skuKey: "ultra_admin_mother",
     title: "Google AI Ultra 20X 独享成品母号（管理员主号·无月保）",
-    shortLabel: "Ultra 20X 成品母号",
+    shortLabel: "Ultra 成品母号",
     category: "google_ultra",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1256,7 +1255,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_plus_apple: {
     skuKey: "gpt_plus_apple",
     title: "ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保）",
-    shortLabel: "GPT Plus（VIP PRO精选版）",
+    shortLabel: "GPT Plus 精选30天(旧)",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1288,7 +1287,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_plus_ggpay: {
     skuKey: "gpt_plus_ggpay",
     title: "ChatGPT Plus 独享成品号（VIP标准版·30天全保）",
-    shortLabel: "GPT Plus（VIP标准版）",
+    shortLabel: "GPT Plus 标准30天(旧)",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1320,7 +1319,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_pro_100: {
     skuKey: "gpt_pro_100",
     title: "ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保）",
-    shortLabel: "GPT Pro 100（10x升级版）",
+    shortLabel: "GPT Pro 100 (10x)",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1352,7 +1351,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_pro_200: {
     skuKey: "gpt_pro_200",
     title: "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保）",
-    shortLabel: "GPT Pro 200（20x进阶旗舰）",
+    shortLabel: "GPT Pro 200 (20x)",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1384,7 +1383,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_pro_500: {
     skuKey: "gpt_pro_500",
     title: "ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·24h套餐首登保）",
-    shortLabel: "GPT Pro 500（50x满血顶配）",
+    shortLabel: "GPT Pro 500 (50x)",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1416,7 +1415,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gmail_ytb_trial: {
     skuKey: "gmail_ytb_trial",
     title: "Gmail 稳定号（含YTB试用·24h首登保）",
-    shortLabel: "Gmail（含YTB试用）",
+    shortLabel: "Gmail 含YTB试用",
     category: "gmail",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1455,7 +1454,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gmail_new_recovery: {
     skuKey: "gmail_new_recovery",
     title: "Gmail 独立新号（全设备可登·24h首登保）",
-    shortLabel: "Gmail（独立新号）",
+    shortLabel: "Gmail 独立新号",
     category: "gmail",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1494,7 +1493,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gmail_multi_trial: {
     skuKey: "gmail_multi_trial",
     title: "Gmail 稳定号（多订阅试用·24h首登保）",
-    shortLabel: "Gmail（多试用）",
+    shortLabel: "Gmail 多试用",
     category: "gmail",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1533,7 +1532,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gmail_old_ytb_trial: {
     skuKey: "gmail_old_ytb_trial",
     title: "Gmail 老号 201X-202X（含YTB试用·24h首登保）",
-    shortLabel: "Gmail（老号YTB）",
+    shortLabel: "Gmail 老号YTB",
     category: "gmail",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1573,7 +1572,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   capcut_pro_30d: {
     skuKey: "capcut_pro_30d",
     title: "CapCut Pro 成品号（30天全保·个人版）",
-    shortLabel: "CapCut Pro 30天",
+    shortLabel: "CapCut Pro 30天(旧)",
     category: "creative",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1760,7 +1759,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   adobe_cc_account_1m: {
     skuKey: "adobe_cc_account_1m",
     title: "Adobe Creative Cloud 全套成品号（1个月全保·100GB）",
-    shortLabel: "Adobe 全套成品号",
+    shortLabel: "Adobe 全套成品",
     category: "creative",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2143,7 +2142,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gemini_plus_12m_link: {
     skuKey: "gemini_plus_12m_link",
     title: "Gemini Plus 12个月开通链接（自备卡·6h售后）",
-    shortLabel: "Gemini Plus 12月链接",
+    shortLabel: "Gemini Plus 12月链",
     category: "google_ultra",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2216,7 +2215,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gmail_vip_2fa: {
     skuKey: "gmail_vip_2fa",
     title: "Gmail VIP 精养号（带2FA·24h首登保）",
-    shortLabel: "Gmail VIP 带2FA",
+    shortLabel: "Gmail VIP 2FA",
     category: "gmail",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2255,7 +2254,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gmail_kr_aged_2fa: {
     skuKey: "gmail_kr_aged_2fa",
     title: "韩国 Gmail 老号 2009-2023（带2FA·24h首登保）",
-    shortLabel: "韩国 Gmail 老号",
+    shortLabel: "Gmail 韩国老号",
     category: "gmail",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2294,7 +2293,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_plus_apple_new: {
     skuKey: "gpt_plus_apple_new",
     title: "ChatGPT Plus 独享成品号（VIP PRO通道·30天全保）",
-    shortLabel: "GPT Plus 30天全保",
+    shortLabel: "GPT Plus VIP 30天",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2326,7 +2325,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   capcut_pro_1m_new: {
     skuKey: "capcut_pro_1m_new",
     title: "CapCut Pro 个人成品号（1个月全保·新版）",
-    shortLabel: "CapCut Pro 1月新版",
+    shortLabel: "CapCut Pro 1月",
     category: "creative",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2441,7 +2440,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     skuKey: "deepseek_api_30",
     title: "DeepSeek API $30 额度（Vibi兑换·1个月全保）",
     shortLabel: "DeepSeek API $30",
-    category: "codex_api",
+    category: "ai_api",
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "voucher",
@@ -2514,7 +2513,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     skuKey: "gemini_api_vibi_10",
     title: "Gemini API $10 额度（Vibi兑换·1个月全保）",
     shortLabel: "Gemini API $10",
-    category: "codex_api",
+    category: "ai_api",
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "voucher",
@@ -2649,7 +2648,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   office_365_2y: {
     skuKey: "office_365_2y",
     title: "Office 365 家庭版成品号（5设备·2年保）",
-    shortLabel: "Office 365 2年保",
+    shortLabel: "Office 365 2年",
     category: "creative",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2818,8 +2817,8 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   perplexity_pro_1m: {
     skuKey: "perplexity_pro_1m",
     title: "Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活）",
-    shortLabel: "Perplexity Pro CDK",
-    category: "creative",
+    shortLabel: "Perplexity Pro 1月",
+    category: "voice_ai",
     productType: "account",
     fulfillmentFlow: "direct_account",
     deliveryFormat: "voucher",
@@ -2881,7 +2880,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_plus_24h: {
     skuKey: "gpt_plus_24h",
     title: "ChatGPT Plus 独享成品号（24h首登保·支持Codex）",
-    shortLabel: "GPT Plus 24h首登保",
+    shortLabel: "GPT Plus 24h保",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2913,7 +2912,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_plus_king_30d: {
     skuKey: "gpt_plus_king_30d",
     title: "ChatGPT Plus 独享成品号（30天全保·Gmail一号一卡·禁Codex）",
-    shortLabel: "GPT Plus 30天全保",
+    shortLabel: "GPT Plus 一卡30天",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2945,7 +2944,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_plus_student_4m: {
     skuKey: "gpt_plus_student_4m",
     title: "ChatGPT Plus 学生版成品号（4个月套餐·24h现配·30天保）",
-    shortLabel: "GPT Plus 4月学生版",
+    shortLabel: "GPT Plus 学生4月",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -2977,7 +2976,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
   gpt_go_1m: {
     skuKey: "gpt_go_1m",
     title: "ChatGPT Go 独享成品号（1个月套餐·30天全保·支持Codex）",
-    shortLabel: "GPT Go 1月全保",
+    shortLabel: "GPT Go 1月",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -3013,52 +3012,52 @@ export const ALL_SKU_KEYS: SkuKey[] = [
   "ultra_exclusive_slot",
   "ultra_exclusive_admin",
   "ultra_admin_mother",
-  "gpt_plus_apple",
-  "gpt_plus_ggpay",
+  "gemini_pro_1m_slot_5tb",
+  "gemini_pro_3m_slot",
+  "gemini_plus_12m_link",
+  "gpt_plus_apple_new",
+  "gpt_plus_king_30d",
+  "gpt_plus_24h",
+  "gpt_plus_student_4m",
+  "gpt_go_1m",
   "gpt_pro_100",
   "gpt_pro_200",
   "gpt_pro_500",
   "gpt_business_slot_1m",
   "gpt_business_slot_renewable",
+  "gpt_plus_apple",
+  "gpt_plus_ggpay",
+  "claude_api_10m",
+  "claude_api_50m",
+  "claude_api_100m",
+  "claude_api_200m",
   "codex_api_10m",
   "codex_api_50m",
   "codex_api_100m",
   "codex_api_200m",
   "codex_api_500m",
+  "deepseek_api_30",
+  "gemini_api_vibi_10",
+  "gmail_vip_2fa",
+  "gmail_kr_aged_2fa",
   "gmail_ytb_trial",
   "gmail_new_recovery",
   "gmail_multi_trial",
   "gmail_old_ytb_trial",
-  "capcut_pro_30d",
-  "canva_pro_1m",
-  "adobe_cc_account_1m",
-  "adobe_cc_slot_1m",
-  "claude_api_10m",
-  "claude_api_50m",
-  "claude_api_100m",
-  "claude_api_200m",
   "elevenlabs_131k",
   "elevenlabs_300k",
   "elevenlabs_1m",
-  "gemini_pro_1m_slot_5tb",
-  "gemini_pro_3m_slot",
-  "gemini_plus_12m_link",
-  "gmail_vip_2fa",
-  "gmail_kr_aged_2fa",
-  "gpt_plus_apple_new",
-  "capcut_pro_1m_new",
-  "capcut_pro_6_7m",
-  "deepseek_api_30",
-  "gemini_api_vibi_10",
   "minimax_300k",
-  "office_365_2y",
-  "meitu_vip_plus_30d",
   "suno_pro_1m",
   "perplexity_pro_1m",
-  "gpt_plus_24h",
-  "gpt_plus_king_30d",
-  "gpt_plus_student_4m",
-  "gpt_go_1m",
+  "capcut_pro_1m_new",
+  "capcut_pro_6_7m",
+  "canva_pro_1m",
+  "adobe_cc_account_1m",
+  "adobe_cc_slot_1m",
+  "office_365_2y",
+  "meitu_vip_plus_30d",
+  "capcut_pro_30d",
 ];
 
 export function isKnownSkuKey(skuKey: string | null | undefined): skuKey is SkuKey {

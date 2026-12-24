@@ -28,10 +28,14 @@ import type {
 } from "../../types/api";
 import {
   SKU_CATEGORY_ORDER,
+  compareSkuOrder,
   formatDateTime,
   formatUsd,
   getSkuCategory,
+  getSkuCategoryLabel,
+  getSkuCategoryShortLabel,
   getSkuShortLabel,
+  getSkuSpecSummary,
   isExclusiveUltraSku,
 } from "../../utils/format";
 import { getAdminSkuMeta } from "../../utils/adminSkuMeta";
@@ -789,7 +793,10 @@ export function AdminSettingsPage({
           return false;
         }
         if (!q) return true;
+        const category = getSkuCategory(sku.sku_key);
         return (
+          getSkuCategoryLabel(category).toLowerCase().includes(q) ||
+          getSkuCategoryShortLabel(category).toLowerCase().includes(q) ||
           sku.sku_key.toLowerCase().includes(q) ||
           sku.title.toLowerCase().includes(q) ||
           getSkuShortLabel(sku.sku_key).toLowerCase().includes(q) ||
@@ -800,7 +807,7 @@ export function AdminSettingsPage({
       .sort((a, b) => {
         const aAbnormal = a.price_exceeded || !a.is_available ? 0 : 1;
         const bAbnormal = b.price_exceeded || !b.is_available ? 0 : 1;
-        return aAbnormal - bAbnormal;
+        return aAbnormal !== bAbnormal ? aAbnormal - bAbnormal : compareSkuOrder(a.sku_key, b.sku_key);
       });
   }, [overview.skus, skuSearch, skuCategory]);
 
@@ -1688,10 +1695,17 @@ export function AdminSettingsPage({
                           >
                             {getSkuShortLabel(sku.sku_key)}
                           </span>
-                          <strong>{sku.title}</strong>
+                          {(() => {
+                            const spec = getSkuSpecSummary(sku.sku_key, sku.title);
+                            return spec ? (
+                              <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{spec}</span>
+                            ) : null;
+                          })()}
                         </div>
                         <div className="exec-sku-mode">
-                          {adminMeta.adminDeliveryModeTitle} · <span className="mono">{sku.sku_key}</span>
+                          {getSkuCategoryShortLabel(getSkuCategory(sku.sku_key))} ·{" "}
+                          {adminMeta.adminDeliveryModeTitle} ·{" "}
+                          <span className="mono">{sku.sku_key}</span>
                         </div>
                       </td>
                       <td>
