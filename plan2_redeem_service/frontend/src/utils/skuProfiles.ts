@@ -303,11 +303,23 @@ function makeUltraMotherDirectConfig(): DirectAccountUiConfig {
   };
 }
 
-type ChatGptDirectTier = "plus" | "plus_24h" | "pro_100" | "pro_200" | "pro_500";
+type ChatGptDirectTier =
+  | "plus"
+  | "plus_24h"
+  | "plus_king"
+  | "plus_student_4m"
+  | "go"
+  | "pro_100"
+  | "pro_200"
+  | "pro_500";
 
 function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig {
-  const isPro = tier !== "plus" && tier !== "plus_24h";
+  const isPro = tier === "pro_100" || tier === "pro_200" || tier === "pro_500";
   const isPlus24h = tier === "plus_24h";
+  const isPlusKing = tier === "plus_king";
+  const isPlusStudent4m = tier === "plus_student_4m";
+  const isGo = tier === "go";
+  const isAsync24h = isPro || isPlusStudent4m;
   const isPro100 = tier === "pro_100";
   const isPro200 = tier === "pro_200";
   const isPro500 = tier === "pro_500";
@@ -320,7 +332,13 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
         ? "Pro 500 50x 满血顶配（个人最高周配额 · 原生全量 Ultrafast 极速模式），下单确认后 24 小时内人工现配交付，请先确认 24h 套餐首登保规则再提交。"
         : isPlus24h
           ? "特惠短保款现货秒发（支持 Codex），确认后数秒内展示账密与 2FA 密钥；首登后请立刻改绑个人登录邮箱，仅享 24 小时首登质保。"
-          : "现货秒发，点击确认后数秒内自动展示完整账号密码与 2FA 密钥，并支持在本页直接实时生成 6 位动态验证码（首登后请立即改绑个人登录邮箱，勿改密码与 2FA）。";
+          : isPlusKing
+            ? "Gmail 一号一卡独享主力款现货秒发（30 天全保按未使用天数退款）；首登后请立即改绑个人邮箱，勿改密码与 2FA，严禁使用 Codex。"
+            : isPlusStudent4m
+              ? "ChatGPT Plus 学生版 4 个月套餐，下单确认后 24 小时内人工现配交付（排单中不可取消）；交付起 30 天质保，验号正常后可自行修改全部资料。"
+              : isGo
+                ? "ChatGPT Go 1 个月独享成品号现货秒发（支持 Codex · 30 天全保），确认后数秒内展示账密、2FA 与辅助邮箱；首登请立即改绑个人邮箱，勿改密码与 2FA。"
+                : "现货秒发，点击确认后数秒内自动展示完整账号密码与 2FA 密钥，并支持在本页直接实时生成 6 位动态验证码（首登后请立即改绑个人登录邮箱，勿改密码与 2FA）。";
 
   const noticeItems = isPro100
     ? [
@@ -377,6 +395,51 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
               text: "如遇 Device Limit Reached，切换设备或浏览器重新登录即可，切勿点 Cancel Subscription；Codex 短信验证需自行完成，勿多人共享或接入第三方中转/自动化工具。",
             },
           ]
+        : isPlusKing
+          ? [
+              {
+                lead: "30 天全保 · Gmail 一号一卡现货秒发：",
+                text: "100% Gmail 独立开卡账号，确认后数秒内展示账密与 2FA 密钥；30 天内非个人原因掉订阅或账号失效，按未使用天数比例折算退款或按库存补号。",
+              },
+              {
+                lead: "严禁使用 Codex（否则拒保）：",
+                text: "本款仅限 ChatGPT 常规对话与 Plus 功能使用，严禁在账号上使用 Codex；如违规使用 Codex 导致异常，将直接失去全部质保（需要 Codex 请选购明确标明支持 Codex 的款式）。",
+              },
+              {
+                lead: "首登改绑邮箱 · 禁改密码与 2FA：",
+                text: "请用邮箱+密码登录（Continue with password，勿点 Google / Apple），填入本页内置 2FA 6 位码；首登后请立即改绑个人常用邮箱，但严禁修改密码与 2FA（改密或改 2FA 自动失保）；遇 Device Limit Reached 换设备重登，切勿点 Cancel Subscription。",
+              },
+            ]
+          : isPlusStudent4m
+            ? [
+                {
+                  lead: "4 个月学生版套餐 · 24 小时人工现配：",
+                  text: "已付款 4 个月学生版成品号，提交后进入 24 小时人工现配队列；排单处理中不支持中途取消，如遇缺货系统自动全额退。",
+                },
+                {
+                  lead: "验号正常后可自行修改全部资料：",
+                  text: "请使用邮箱+密码登录（Continue with password，勿点 Google / Apple）；确认 4 个月套餐状态正常后，请自行修改密码、邮箱与 2FA 等全部资料并妥善保管，个人修改后遗忘无法找回。",
+                },
+                {
+                  lead: "交付起 30 天质保边界：",
+                  text: "交付起 30 天内如遇非个人原因导致的账号失效或掉订阅，请带兑换码与完整截图联系客服核实处理；请单人干净网络使用，切勿多人共享、点 Cancel Subscription 或接入第三方违规工具。",
+                },
+              ]
+            : isGo
+              ? [
+                  {
+                    lead: "1 个月套餐 · 30 天全保 · 支持 Codex：",
+                    text: "ChatGPT Go 独享成品号现货秒发，确认后数秒内展示账密、2FA 与辅助邮箱；支持 Codex（如需短信验证请自行完成），30 天内非个人原因掉订阅或账号失效可带截图联系客服处理。",
+                  },
+                  {
+                    lead: "首登改绑个人邮箱 · 禁改密与 2FA：",
+                    text: "请用邮箱+密码登录（Continue with password，勿点 Google / Apple），填入本页内置 2FA 6 位动态码；首登后请立即改绑个人常用邮箱，但严禁修改密码与 2FA 密钥（修改将自动失去 30 天全保）。",
+                  },
+                  {
+                    lead: "设备提醒与独享边界：",
+                    text: "如遇 Device Limit Reached 请换设备或浏览器重登，切勿点 Cancel Subscription；仅限单人独享使用，勿多人共享或接入第三方中转/自动化工具。",
+                  },
+                ]
         : [
             {
               lead: "30 天全保 · 现货秒发：",
@@ -400,6 +463,12 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
         ? "我已了解 Pro 500（50x满血顶配）、24 小时现配（排单中不可取消）及 1 天质保（仅保掉订阅、不保封号），确认提交配号"
         : isPlus24h
           ? "我已了解首登后须立即改绑个人邮箱及 24 小时首登质保边界（超 24h 不保），确认立即提货"
+          : isPlusKing
+            ? "我已了解本款严禁使用 Codex、首登改绑个人邮箱（禁改密/2FA）及 30 天全保按天折算规则，确认立即提货"
+            : isPlusStudent4m
+              ? "我已了解 4 个月学生版需 24 小时人工现配（排单中不可取消）、验号后自改全部资料及交付起 30 天质保，确认提交配号"
+              : isGo
+                ? "我已了解 Go 独享成品号支持 Codex、首登改绑个人邮箱（禁改密/2FA）及 30 天全保规则，确认立即提货"
           : "我已了解密码登录、首登改绑个人登录邮箱（请勿改密/改 2FA）与 30 天全保规则，确认立即提货（一经出号不支持无理由退换）";
 
   const warrantyStep = isPro100
@@ -417,25 +486,42 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
             lead: "24 小时首登保：",
             text: "仅享提货后 24 小时内首登质保；请首登后立刻改绑个人登录邮箱，超 24 小时后 OTP 异常、掉订阅或封号均不在售后范围。",
           }
+        : isPlusKing
+          ? {
+              lead: "30 天全保与严禁 Codex：",
+              text: "首登后请立即改绑个人邮箱、切勿改密/改 2FA，且严禁使用 Codex（违规使用 Codex 将拒保）；30 天内非个人原因掉订阅或失效按剩余天数比例退款或补号。",
+            }
+          : isPlusStudent4m
+            ? {
+                lead: "交付起 30 天质保与自改资料：",
+                text: "验号正常后请立即自行修改密码、邮箱与 2FA 并保存；交付起 30 天内非个人原因掉订阅或账号失效，请带兑换码与完整截图联系客服核实处理。",
+              }
+            : isGo
+              ? {
+                  lead: "首登改绑邮箱与 30 天全保：",
+                  text: "首登成功后请立即改绑个人邮箱，切勿修改密码与 2FA（修改自动失保）；支持 Codex（短信验证需自行完成），30 天内非个人原因异常请带截图联系客服处理。",
+                }
         : {
             lead: "首登改绑邮箱与 30 天全保：",
             text: "首登成功后请立即将登录邮箱改绑为个人邮箱，但请勿修改密码和 2FA（修改将失去质保）；30 天内非个人原因掉订阅或账号异常，请截图并复制下方信息联系客服核实处理。",
           };
 
   return {
-    unusedTitle: isPro ? "确认提货 · 进入 24h 配号" : "确认提货获取成品账号",
+    unusedTitle: isAsync24h ? "确认提货 · 进入 24h 配号" : "确认提货获取成品账号",
     unusedSubtitle,
     noticeItems,
     checkboxText,
-    submitLabel: isPro ? "确认提交 · 进入 24h 配号" : "确认提货 · 立即获取账号",
-    submittingLabel: isPro ? "正在提交配号，请稍等…" : "正在秒发出号，请稍等…",
+    submitLabel: isAsync24h ? "确认提交 · 进入 24h 配号" : "确认提货 · 立即获取账号",
+    submittingLabel: isAsync24h ? "正在提交配号，请稍等…" : "正在秒发出号，请稍等…",
     submitCompletedToast: "提货成功，完整账号密码已在页面显示！",
     submitWaitingToast: "配号申请已提交，预计 24 小时内人工现配交付，请收藏本页链接。",
-    waitingTitle: isPro ? "正在 24 小时人工配号中" : "正在等待账号出货",
+    waitingTitle: isAsync24h ? "正在 24 小时人工配号中" : "正在等待账号出货",
     waitingFallbackEta: isPro100
       ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），配好后本页自动展示账密与 2FA 密钥。"
       : isPro
         ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 1 天质保仅保掉订阅、不保封号），配好后本页自动展示账密与 2FA 密钥。"
+        : isPlusStudent4m
+          ? "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；4 个月套餐，交付起 30 天质保），配好后本页自动展示账密。"
         : "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码）。",
     waitingNote: "关掉页面也不会掉队，随时回到本页都能查到最新状态。",
     completedBannerTitle: "已出号，请按下方指引登录",
@@ -463,6 +549,12 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
         lead: "设备与账号保护：",
         text: isPlus24h
           ? "首登后请第一时间改绑个人登录邮箱；如遇 Device Limit Reached，切换设备或浏览器重新登录即可，切勿点 Cancel Subscription；Codex 短信验证需自行完成，勿多人共享或接入第三方中转/自动化工具。"
+          : isPlusKing
+            ? "首登后请立即改绑个人登录邮箱，严禁改密与改 2FA，且严禁在账号上使用 Codex（否则整单失保）；遇 Device Limit Reached 请换设备重登，切勿点 Cancel Subscription。"
+            : isPlusStudent4m
+              ? "验号确认 4 个月套餐无误后请自行修改全部资料并妥善保管；建议固定干净网络单人独用，遇 Device Limit Reached 换设备重登，切勿点 Cancel Subscription。"
+              : isGo
+                ? "首登后请立即改绑个人登录邮箱，切勿修改密码与 2FA；支持 Codex（短信验证请自行完成）；遇 Device Limit Reached 请换浏览器重登，切勿点 Cancel Subscription。"
           : "如遇 Device Limit Reached，切换设备重新登录即可，请勿点击 Cancel Subscription；账号为独立使用（首登后建议仅改绑登录邮箱，请勿改密、改 2FA、多人共享或接入第三方中转/自动化工具）；Codex 如遇短信验证，可自行解决或联系客服包过（5元）。",
       },
       warrantyStep,
@@ -2809,6 +2901,102 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
     directConfig: makeChatGptDirectConfig("plus_24h"),
   },
+
+  gpt_plus_king_30d: {
+    skuKey: "gpt_plus_king_30d",
+    title: "ChatGPT Plus 独享成品号（30天全保·Gmail一号一卡·禁Codex）",
+    shortLabel: "GPT Plus 30天全保",
+    category: "chatgpt",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "email_pass",
+    buyerProcessingStatusLabel: "正在出号",
+    buyerWaitingStatusLabel: "等待配号出货",
+    buyerCompletedStatusLabel: "已出号，直接登录",
+    stepperSteps: ["确认须知", "自动出号", "登录改邮"],
+    chibiUnusedBubble: "Gmail 一号一卡 30 天全保现货秒发！注意本款严禁使用 Codex，首登立刻改绑个人邮箱",
+    chibiWaitingBubble: "正在为你自动提取 ChatGPT Plus 独享账号信息…",
+    chibiCompletedBubble: "账号已经出好啦，首登后立刻改绑个人邮箱，记得勿改密码和 2FA，也别用 Codex 哦！",
+    courierNodes: ["核对兑换码", "自动出号", "提取账密"],
+    courierValidatingCaption: "正在核对兑换码，马上安排出号…",
+    courierPurchasingCaption: "正在自动提取成品账号信息，一般数秒内完成…",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingPill: "等待出号中",
+    waitingTips: [
+      "正在自动提取 ChatGPT Plus 独享账号密码，请稍候片刻",
+      "完成后页面会自动展示账密与本页内置 2FA 6 位动态码",
+      "首登后请改绑个人邮箱、勿改密/2FA，且严禁使用 Codex",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "账号已就绪！",
+    bloomSub: "已出号，正在为你展开完整登录信息…",
+    manualRefreshCompletedToast: "成品号已出货，完整登录信息已展示在页面中！",
+    directConfig: makeChatGptDirectConfig("plus_king"),
+  },
+
+  gpt_plus_student_4m: {
+    skuKey: "gpt_plus_student_4m",
+    title: "ChatGPT Plus 学生版成品号（4个月套餐·24h现配·30天保）",
+    shortLabel: "GPT Plus 4月学生版",
+    category: "chatgpt",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "email_pass",
+    buyerProcessingStatusLabel: "正在提交 24h 配号",
+    buyerWaitingStatusLabel: "24h 人工现配中",
+    buyerCompletedStatusLabel: "已出号，验号后可改资料",
+    stepperSteps: ["确认须知", "24h 现配", "验号改资料"],
+    chibiUnusedBubble: "4 个月学生版套餐！确认后进入 24 小时人工现配，排单中不可取消，验号后可改全套资料",
+    chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后回本页就能看到完整账号哦！",
+    chibiCompletedBubble: "4 个月学生版账号已出好！验号正常后记得自行修改全套资料并妥善保存！",
+    courierNodes: ["核对兑换码", "24h 人工配号", "提取账密"],
+    courierValidatingCaption: "正在核对兑换码，准备提交配号队列…",
+    courierPurchasingCaption: "正在提交 24 小时现配订单，请稍等…",
+    courierWaitingCaption: "已受理订单，正在 24 小时人工现配中，配好后本页自动展示账密",
+    courierWaitingPill: "24h 配号中",
+    waitingTips: [
+      "4 个月学生版为人工现配，预计 24 小时内出号，关掉页面也不会掉队",
+      "排单处理中不支持中途取消，如遇缺货系统会自动全额退",
+      "出号验号正常后，你可以自行修改密码、邮箱与 2FA 等全部资料",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "账号已配好！",
+    bloomSub: "4 个月学生版已出号，正在为你展开登录信息…",
+    manualRefreshCompletedToast: "学生版成品号已出货，完整登录信息已展示在页面中！",
+    directConfig: makeChatGptDirectConfig("plus_student_4m"),
+  },
+
+  gpt_go_1m: {
+    skuKey: "gpt_go_1m",
+    title: "ChatGPT Go 独享成品号（1个月套餐·30天全保·支持Codex）",
+    shortLabel: "GPT Go 1月全保",
+    category: "chatgpt",
+    productType: "account",
+    fulfillmentFlow: "direct_account",
+    deliveryFormat: "email_pass",
+    buyerProcessingStatusLabel: "正在出号",
+    buyerWaitingStatusLabel: "等待配号出货",
+    buyerCompletedStatusLabel: "已出号，直接登录",
+    stepperSteps: ["确认须知", "自动出号", "登录改邮"],
+    chibiUnusedBubble: "高性价比 Go 独享月卡现货秒发！30 天全保且支持 Codex，首登立刻改绑个人邮箱",
+    chibiWaitingBubble: "正在为你自动提取 ChatGPT Go 账号信息…",
+    chibiCompletedBubble: "Go 账号已经出好啦，首登后记得第一时间改绑个人邮箱，勿改密码和 2FA！",
+    courierNodes: ["核对兑换码", "自动出号", "提取账密"],
+    courierValidatingCaption: "正在核对兑换码，马上安排出号…",
+    courierPurchasingCaption: "正在自动提取成品账号信息，一般数秒内完成…",
+    courierWaitingCaption: "系统已受理订单，正在等待账号交付，完成后本页自动展示账密",
+    courierWaitingPill: "等待出号中",
+    waitingTips: [
+      "正在自动提取 ChatGPT Go 账号密码，请稍候片刻",
+      "完成后页面会自动展示账密、辅助邮箱与本页内置 2FA 6 位动态码",
+      "首登成功后请立即改绑个人邮箱，勿改密码与 2FA",
+    ],
+    pokeLines: GENERIC_SLOT_POKE_LINES,
+    bloomTitle: "账号已就绪！",
+    bloomSub: "已出号，正在为你展开完整登录信息…",
+    manualRefreshCompletedToast: "Go 成品号已出货，完整登录信息已展示在页面中！",
+    directConfig: makeChatGptDirectConfig("go"),
+  },
 };
 
 export const ALL_SKU_KEYS: SkuKey[] = [
@@ -2860,6 +3048,9 @@ export const ALL_SKU_KEYS: SkuKey[] = [
   "suno_pro_1m",
   "perplexity_pro_1m",
   "gpt_plus_24h",
+  "gpt_plus_king_30d",
+  "gpt_plus_student_4m",
+  "gpt_go_1m",
 ];
 
 export function isKnownSkuKey(skuKey: string | null | undefined): skuKey is SkuKey {

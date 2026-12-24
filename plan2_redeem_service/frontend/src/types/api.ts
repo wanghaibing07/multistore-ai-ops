@@ -46,7 +46,10 @@ export type SkuKey =
   | "meitu_vip_plus_30d"
   | "suno_pro_1m"
   | "perplexity_pro_1m"
-  | "gpt_plus_24h";
+  | "gpt_plus_24h"
+  | "gpt_plus_king_30d"
+  | "gpt_plus_student_4m"
+  | "gpt_go_1m";
 export type ProductType = "slot" | "account";
 export type FulfillmentFlow =
   | "google_ultra_slot"

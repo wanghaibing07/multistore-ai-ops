@@ -26,7 +26,7 @@ PLAN2_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_31_sku_alignment_and_updated_product_ids() -> None:
-    assert len(SKUS) == 48
+    assert len(SKUS) == 51
     assert "gpt_pro_200" in SKUS
     assert "gpt_pro_500" in SKUS
     assert "ultra_exclusive_admin_2m" not in SKUS
@@ -48,7 +48,7 @@ def test_31_sku_alignment_and_updated_product_ids() -> None:
         assert pid in dry_products, f"DryRunCanboso missing product_id {pid} for {sku_key}"
 
     agent_sku_keys = set(DEFAULT_AGENT_CATALOG.keys())
-    assert len(DEFAULT_AGENT_CATALOG) == 48
+    assert len(DEFAULT_AGENT_CATALOG) == 51
     assert agent_sku_keys == set(SKUS.keys())
 
     sku_spec_doc = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")
@@ -309,3 +309,33 @@ def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
     assert resolve_agiso_guide_key("gpt_plus_24h") == "gpt_plus_24h_direct"
     assert "24 小时首登质保" in AGISO_GUIDE_TEMPLATES["gpt_plus_24h_direct"]["guide"]
     assert "不符合免费试用条件" in AGISO_GUIDE_TEMPLATES["gemini_plus_link"]["guide"]
+
+    assert SKUS["gpt_plus_king_30d"]["code_prefix"] == "GPK3"
+    assert SKUS["gpt_plus_king_30d"]["product_id"] == "6b2975548e937af9c58c4a98"
+    assert SKUS["gpt_plus_king_30d"]["reference_price_usd"] == 9.47
+    assert SKUS["gpt_plus_king_30d"]["max_cost_usd"] == 11.00
+    assert DEFAULT_AGENT_CATALOG["gpt_plus_king_30d"]["agent_enabled"] == 0
+    assert resolve_agiso_guide_key("gpt_plus_king_30d") == "gpt_plus_king_direct"
+    assert "严禁使用 Codex" in AGISO_GUIDE_TEMPLATES["gpt_plus_king_direct"]["guide"]
+
+    assert SKUS["gpt_plus_student_4m"]["code_prefix"] == "GPS4"
+    assert SKUS["gpt_plus_student_4m"]["product_id"] == "6acaf57afac01298227a1117"
+    assert SKUS["gpt_plus_student_4m"]["reference_price_usd"] == 30.38
+    assert SKUS["gpt_plus_student_4m"]["max_cost_usd"] == 34.00
+    assert DEFAULT_AGENT_CATALOG["gpt_plus_student_4m"]["agent_enabled"] == 0
+    assert resolve_agiso_guide_key("gpt_plus_student_4m") == "gpt_plus_student_4m_direct"
+    assert "4 个月" in AGISO_GUIDE_TEMPLATES["gpt_plus_student_4m_direct"]["guide"]
+
+    assert SKUS["gpt_go_1m"]["code_prefix"] == "GPGO"
+    assert SKUS["gpt_go_1m"]["product_id"] == "6ad4cac8c548a1744baaf7fb"
+    assert SKUS["gpt_go_1m"]["reference_price_usd"] == 2.86
+    assert SKUS["gpt_go_1m"]["max_cost_usd"] == 3.80
+    assert DEFAULT_AGENT_CATALOG["gpt_go_1m"]["agent_enabled"] == 0
+    assert resolve_agiso_guide_key("gpt_go_1m") == "gpt_go_direct"
+    gpgo_parsed = svc._safe_delivery(
+        {"accounts": ["go@example.com|Pass!Go|JBSWY3DPEHPK3PXP|go-rec@example.com"]},
+        sku_key="gpt_go_1m",
+    )
+    gpgo_creds = {c["label"]: c["value"] for c in gpgo_parsed["credentials"]}
+    assert gpgo_creds["2FA 密钥"] == "JBSWY3DPEHPK3PXP"
+    assert gpgo_creds["辅助邮箱"] == "go-rec@example.com"

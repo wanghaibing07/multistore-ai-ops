@@ -60,6 +60,9 @@
 | `suno_pro_1m` | `SUNO` | Suno Pro 成品号（1个月套餐·24h首登保） | `direct_account` | `email_pass` | `account` | `6b1bae7f160111bfb6028d22` | 后台配置 | `$5.69` | `$6.80` | 现货秒发，一般数秒内显示邮箱与密码（仅享 24 小时首登质保） |
 | `perplexity_pro_1m` | `PPLX` | Perplexity Pro 1个月激活CDK（限欧区条件新号·仅保激活） | `direct_account` | `voucher` | `account` | `6b26d24b4abacf639f94e0e3` | 后台配置 | `$14.40` | `$16.50` | 现货秒发 CDK，仅限欧洲 VPN 注册 Gmail 的新 Perplexity 账号激活（仅保套餐激活） |
 | `gpt_plus_24h` | `GP24` | ChatGPT Plus 独享成品号（24h首登保·支持Codex） | `direct_account` | `email_pass` | `account` | `6b0828113eee0b05f329a979` | 后台配置 | `$3.66` | `$4.60` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（首登后请立即改绑个人邮箱，仅享 24 小时首登质保） |
+| `gpt_plus_king_30d` | `GPK3` | ChatGPT Plus 独享成品号（30天全保·Gmail一号一卡·禁Codex） | `direct_account` | `email_pass` | `account` | `6b2975548e937af9c58c4a98` | 后台配置 | `$9.47` | `$11.00` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（30 天全保按未使用天数退款；首登改绑个人邮箱、禁改密/2FA、严禁使用 Codex） |
+| `gpt_plus_student_4m` | `GPS4` | ChatGPT Plus 学生版成品号（4个月套餐·24h现配·30天保） | `direct_account` | `email_pass` | `account` | `6acaf57afac01298227a1117` | 后台配置 | `$30.38` | `$34.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消；4 个月套餐，交付起 30 天质保，验号正常后可自行修改全部资料） |
+| `gpt_go_1m` | `GPGO` | ChatGPT Go 独享成品号（1个月套餐·30天全保·支持Codex） | `direct_account` | `email_pass` | `account` | `6ad4cac8c548a1744baaf7fb` | 后台配置 | `$2.86` | `$3.80` | 现货秒发，确认后数秒内显示账密、2FA 与辅助邮箱（支持 Codex；首登立即改绑个人邮箱，禁改密/2FA，30 天全保） |
 
 ### 四类履约链路与多格式交付边界
 

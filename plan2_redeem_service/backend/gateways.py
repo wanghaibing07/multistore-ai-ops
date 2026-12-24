@@ -759,6 +759,9 @@ class DryRunCanboso:
             "6b26d0c54abacf639f94791c": {"productId": "6b26d0c54abacf639f94791c", "name": "Meitu Vip+ 30d", "productType": "account", "price": {"amount": 3.00, "currency": "USD"}, "availability": {"available": 11}},
             "6b1bae7f160111bfb6028d22": {"productId": "6b1bae7f160111bfb6028d22", "name": "Suno Pro 1m", "productType": "account", "price": {"amount": 5.69, "currency": "USD"}, "availability": {"available": 22}},
             "6b0828113eee0b05f329a979": {"productId": "6b0828113eee0b05f329a979", "name": "ChatGPT Plus 1m 24h Warranty", "productType": "account", "price": {"amount": 3.66, "currency": "USD"}, "availability": {"available": 16}},
+            "6b2975548e937af9c58c4a98": {"productId": "6b2975548e937af9c58c4a98", "name": "ChatGPT Plus King 30d Full Warranty", "productType": "account", "price": {"amount": 9.47, "currency": "USD"}, "availability": {"available": 196}},
+            "6acaf57afac01298227a1117": {"productId": "6acaf57afac01298227a1117", "name": "ChatGPT Plus Student 4m", "productType": "account", "price": {"amount": 30.38, "currency": "USD"}, "availability": {"available": 117}},
+            "6ad4cac8c548a1744baaf7fb": {"productId": "6ad4cac8c548a1744baaf7fb", "name": "ChatGPT Go 1m Full Warranty", "productType": "account", "price": {"amount": 2.86, "currency": "USD"}, "availability": {"available": 60}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -814,6 +817,12 @@ class DryRunCanboso:
                 delivery = {"accounts": [{"user": "gpt-plus-demo@example.com", "password": "DryRunPassword!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
             elif product_id == "6b0828113eee0b05f329a979":
                 delivery = {"accounts": ["gpt-plus-24h-demo@example.com|DryRunPassword!24h|JBSWY3DPEHPK3PXP|gpt-plus-24h-mail@example.com"]}
+            elif product_id == "6b2975548e937af9c58c4a98":
+                delivery = {"accounts": ["gpt-plus-king-demo@gmail.com|DryRunKing!123|JBSWY3DPEHPK3PXP"]}
+            elif product_id == "6acaf57afac01298227a1117":
+                delivery = {"accounts": ["gpt-student-4m-demo@example.com|DryRunStudent4m!123|JBSWY3DPEHPK3PXP"]}
+            elif product_id == "6ad4cac8c548a1744baaf7fb":
+                delivery = {"accounts": ["gpt-go-demo@example.com|DryRunGo!123|JBSWY3DPEHPK3PXP|gpt-go-mail@example.com"]}
             elif product_id in {"6b26ca054abacf639f929a9e", "6b29edb2f69ee1a7b37ee72f"}:
                 delivery = {"accounts": [{"user": "gmail-vip-demo@gmail.com", "password": "DryRunGmailVip!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
             elif product_id == "6ae99887ed6738dee1616ef4":

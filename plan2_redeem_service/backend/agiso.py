@@ -66,6 +66,9 @@ ACTIVE_CODE_PREFIXES = frozenset(
         "SUNO",
         "PPLX",
         "GP24",
+        "GPK3",
+        "GPS4",
+        "GPGO",
     }
 )
 
@@ -207,6 +210,39 @@ GPT_PLUS_24H_DIRECT_DELIVERY_GUIDE = (
     "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置 2FA 6 位动态验证码，点复制即可填入。\n"
     "3. 【务必立即改邮】首登成功后请第一时间在官网将登录邮箱改绑为你自己的个人邮箱，避免后续登录或 Codex 触发邮箱 OTP 收不到；如遇 Codex 短信验证请自行完成。\n"
     "4. 【售后边界】本款为特惠短保款，仅享提货后 24 小时首登质保；超过 24 小时后的邮箱收码/OTP 异常、掉订阅或封号均不在售后范围。如遇 Device Limit Reached 请换浏览器重登，切勿点 Cancel Subscription。"
+)
+
+GPT_PLUS_KING_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可自助提取 ChatGPT Plus 独享成品号（现货秒发·Gmail一号一卡·30天全保）。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，数秒内自动显示账号邮箱、密码与 2FA 密钥。\n"
+    "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置纯本地 2FA 6 位动态验证码，点复制即可填入。\n"
+    "3. 【重要红线】首登成功后请立即在官网将登录邮箱改绑为你自己的个人常用邮箱，但严禁修改登录密码与 2FA 密钥（否则自动失去质保）；本款严禁使用 Codex，如违规使用 Codex 导致异常将直接拒绝保修。\n"
+    "4. 【30天全保规则】30 天内非个人原因掉订阅或账号失效，按未使用天数比例折算退款（实付金额 ÷ 30 × 剩余天数）或按库存安排补号；如遇 Device Limit Reached 请换设备重登，切勿点 Cancel Subscription。"
+)
+
+GPT_PLUS_STUDENT_4M_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可提交配号并自助查收 ChatGPT Plus 学生版成品号（4个月套餐·24小时内现配·交付起30天保）。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认须知后点“确认提交配号”，订单进入 24 小时人工现配队列（排单处理中不支持取消，如遇缺货自动全额退），配好后回到同一链接即可查看完整账号信息。\n"
+    "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；如含 2FA 密钥，提货页已内置 6 位动态验证码，点复制即可填入。\n"
+    "3. 【收号后权限】验号确认 4 个月套餐状态正常后，你可以自行修改密码、邮箱、2FA 等全部资料并妥善保管，后续遗忘或个人原因丢失无法找回。\n"
+    "4. 【售后边界】交付起享 30 天质保（仅保非个人原因导致的账号失效或掉订阅），不含原邮箱收信保障；请单人干净网络使用，切勿多人共享、点 Cancel Subscription 或接入违规自动化工具。"
+)
+
+GPT_GO_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可自助提取 ChatGPT Go 独享成品号（1个月套餐·30天全保·支持Codex）。\n"
+    "\n"
+    "【提货与使用说明】\n"
+    "1. 点开提货链接，确认页面须知后点“立即提货”，数秒内自动显示账号邮箱、密码、2FA 密钥与辅助邮箱。\n"
+    "2. 登录时请用邮箱+密码方式（选 Continue with password，勿点 Continue with Google / Apple）；提货页已内置纯本地 2FA 6 位动态验证码，点复制即可填入。\n"
+    "3. 【重要规则】首登成功后请立即在官网将登录邮箱改绑为你自己的个人常用邮箱，但请勿修改登录密码与 2FA 密钥（修改密码或 2FA 将自动失去 30 天全保）；本款支持 Codex，如需短信验证请自行完成。\n"
+    "4. 【30天全保规则】30 天内非个人原因掉订阅或账号失效，凭兑换码与完整截图联系客服核实处理；遇 Device Limit Reached 请换浏览器重登，切勿点 Cancel Subscription。"
 )
 
 GPT_PRO_DIRECT_DELIVERY_GUIDE = (
@@ -500,6 +536,21 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【ChatGPT Plus 独享成品号（24h首登保）·提货与使用须知】",
         "guide": GPT_PLUS_24H_DIRECT_DELIVERY_GUIDE,
     },
+    "gpt_plus_king_direct": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【ChatGPT Plus 独享成品号（30天全保·禁Codex）·提货与使用须知】",
+        "guide": GPT_PLUS_KING_DIRECT_DELIVERY_GUIDE,
+    },
+    "gpt_plus_student_4m_direct": {
+        "link_label": "点链接自助提交配号与查收账密：",
+        "section_title": "【ChatGPT Plus 学生版成品号（4个月套餐）·交付与使用须知】",
+        "guide": GPT_PLUS_STUDENT_4M_DIRECT_DELIVERY_GUIDE,
+    },
+    "gpt_go_direct": {
+        "link_label": "点链接自助提取账号信息：",
+        "section_title": "【ChatGPT Go 独享成品号（30天全保）·提货与使用须知】",
+        "guide": GPT_GO_DIRECT_DELIVERY_GUIDE,
+    },
     "gpt_pro_direct": {
         "link_label": "点链接自助提交配号与查收账密：",
         "section_title": "【ChatGPT Pro 100（10x升级版）·交付与使用须知】",
@@ -681,6 +732,9 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "suno_pro_1m": "suno_direct",
     "perplexity_pro_1m": "perplexity_cdk",
     "gpt_plus_24h": "gpt_plus_24h_direct",
+    "gpt_plus_king_30d": "gpt_plus_king_direct",
+    "gpt_plus_student_4m": "gpt_plus_student_4m_direct",
+    "gpt_go_1m": "gpt_go_direct",
 }
 _REGISTERED_SKU_GUIDES: dict[str, str] = dict(_DEFAULT_SKU_GUIDES)
 

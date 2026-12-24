@@ -379,6 +379,27 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "max_qty_per_order": 5,
         "min_upstream_reserve": 2,
     },
+    "gpt_plus_king_30d": {
+        "default_price_fen": 7199,
+        "suggested_retail_fen": 7999,
+        "agent_enabled": 0,
+        "max_qty_per_order": 5,
+        "min_upstream_reserve": 5,
+    },
+    "gpt_plus_student_4m": {
+        "default_price_fen": 23499,
+        "suggested_retail_fen": 25999,
+        "agent_enabled": 0,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 3,
+    },
+    "gpt_go_1m": {
+        "default_price_fen": 2399,
+        "suggested_retail_fen": 2899,
+        "agent_enabled": 0,
+        "max_qty_per_order": 10,
+        "min_upstream_reserve": 5,
+    },
 }
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")

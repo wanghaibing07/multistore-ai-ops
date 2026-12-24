@@ -391,6 +391,33 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
   },
+  gpt_plus_king_30d: {
+    adminDeliveryModeTitle: "成品号秒发（30天全保·Gmail一号一卡·禁Codex）",
+    adminIssueHint:
+      "ChatGPT Plus 独享成品号（Gmail 一号一卡一 IP，30 天全保按未使用天数比例退款；首登须立即改绑个人邮箱，禁改密/2FA，严禁使用 Codex）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gpt_plus_student_4m: {
+    adminDeliveryModeTitle: "学生版 4 个月成品号（24h现配·30天保）",
+    adminIssueHint:
+      "ChatGPT Plus 学生版 4 个月成品号（24 小时内人工现配，排单中不可取消；交付起 30 天保，验号正常后可自行修改全部资料）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "24h 人工配号中",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gpt_go_1m: {
+    adminDeliveryModeTitle: "Go 独享成品号秒发（30天全保·支持Codex）",
+    adminIssueHint:
+      "ChatGPT Go 1 个月独享成品号（含账密、2FA 与辅助邮箱，支持 Codex；首登须立即改绑个人邮箱，禁改密/2FA，30 天全保）。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
 };
 
 export function getAdminSkuMeta(
