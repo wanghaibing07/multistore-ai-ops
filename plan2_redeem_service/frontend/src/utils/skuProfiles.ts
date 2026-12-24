@@ -1044,15 +1044,15 @@ function makeElevenLabsProfile(
     waitingTips: [
       "正在自动提取 Vibi.Pro 积分激活码，请稍候片刻",
       "完成后页面会自动刷新并显示一键复制按钮与平台入口",
-      "积分兑换到账户后永久不过期，月底不会清零",
+      "积分兑换到账户后长期有效，月底不会清零",
     ],
     pokeLines: GENERIC_SLOT_POKE_LINES,
     bloomTitle: "Vibi.Pro 激活码已就绪！",
-    bloomSub: "已自动发放，请前往 vibi.pro 兑换您的永久语音积分…",
+    bloomSub: "已自动发放，请前往 vibi.pro 兑换您的语音积分…",
     manualRefreshCompletedToast: "激活码已就绪，请前往 Vibi.Pro 完成兑换！",
     directConfig: {
       unusedTitle: `确认提货获取 ${credits} 语音积分激活码`,
-      unusedSubtitle: "现货秒发 Vibi.Pro 平台一次性积分激活码，兑换后积分永久不过期。",
+      unusedSubtitle: "现货秒发 Vibi.Pro 平台一次性积分激活码，兑换后积分长期有效、月底不清零。",
       noticeItems: [
         {
           lead: "使用平台说明（请先确认）：",
@@ -1062,8 +1062,8 @@ function makeElevenLabsProfile(
           tail: " 的语音积分激活码，平台直连 ElevenLabs 与 MiniMax 官方语音模型，并非 ElevenLabs 官网（elevenlabs.io）直充。",
         },
         {
-          lead: "积分永久不过期：",
-          text: "兑换入账后的剩余积分永久保存在你的 Vibi.Pro 账户中，月底不清零，按需随时使用。",
+          lead: "积分长期有效：",
+          text: "兑换入账后的剩余积分长期保存在你的 Vibi.Pro 账户中，月底不清零，按需随时使用。",
         },
         {
           lead: "一次性激活提醒：",
@@ -1077,7 +1077,7 @@ function makeElevenLabsProfile(
       submitCompletedToast: "提货成功，Vibi.Pro 激活码已在页面显示！",
       submitWaitingToast: "订单已受理，请稍候自动发放激活码。",
       waitingTitle: "正在等待激活码发放",
-      waitingFallbackEta: "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分永久不过期）。",
+      waitingFallbackEta: "现货秒发，一般数秒内自动显示 Vibi.Pro 激活码（积分长期有效、月底不清零）。",
       waitingNote: "如果长时间未刷新，可以点下方按钮手动刷新一次状态。",
       completedBannerTitle: "激活码已发出，请前往 Vibi.Pro 兑换使用",
       credentialsHeading: "你的 Vibi.Pro 语音积分激活码",
@@ -1105,7 +1105,7 @@ function makeElevenLabsProfile(
         },
         {
           lead: "积分与售后保障：",
-          text: "入账积分永久不过期；激活成功后不支持退换或转移。若遇到无法激活、积分数量有误或系统故障，请截图联系客服协助处理。",
+          text: "入账积分长期有效、月底不清零；激活成功后不支持退换或转移。若遇到无法激活、积分数量有误或系统故障，请截图联系客服协助处理。",
         },
       ],
     },

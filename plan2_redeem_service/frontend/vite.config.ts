@@ -1,6 +1,16 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+function resolveFrontendCacheDir(): string {
+  const configUrl = (import.meta as { url: string }).url;
+  const decoded = decodeURIComponent(
+    configUrl.replace(/^file:\/\/(?:localhost)?/i, ""),
+  );
+  const normalized = /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded;
+  const dir = normalized.replace(/\/[^/]+$/, "");
+  return `${dir}/node_modules/.vite`;
+}
+
 function stripBlankLineWhitespace() {
   return {
     name: "strip-blank-line-whitespace",
@@ -15,6 +25,7 @@ function stripBlankLineWhitespace() {
 }
 
 export default defineConfig({
+  cacheDir: resolveFrontendCacheDir(),
   plugins: [react(), stripBlankLineWhitespace()],
   server: {
     host: "127.0.0.1",

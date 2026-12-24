@@ -3870,7 +3870,7 @@ function RedeemOrder({ code, lookupId }: { code: string; lookupId: unknown }) {
                           {`第 ${totpSnapshot ? 3 : 2} 步 · 登录说明与备用保存`}
                         </h3>
                         <p className="vault-step-sub">
-                          按下面步骤登录最省心，也可以先导出备份文件防丢失。
+                          按下面步骤登录更省事，也可以先导出备份文件防丢失。
                         </p>
                       </div>
                     </div>

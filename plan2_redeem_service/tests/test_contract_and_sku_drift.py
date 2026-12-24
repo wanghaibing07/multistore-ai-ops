@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
+import re
 
 from fastapi.routing import APIRoute
 
@@ -117,16 +118,28 @@ def test_all_api_v1_routes_documented_in_api_contract(tmp_path: Path) -> None:
         )
     )
     contract_text = (PLAN2_ROOT / "API_CONTRACT.md").read_text(encoding="utf-8")
-    api_routes = sorted(
-        {
-            route.path
-            for route in app.routes
-            if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
-        }
-    )
-    assert len(api_routes) >= 75
-    missing = [path for path in api_routes if path not in contract_text]
-    assert missing == [], f"Undocumented routes in API_CONTRACT.md: {missing}"
+    live_pairs = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
+        for method in (route.methods or set())
+        if method not in {"HEAD", "OPTIONS"}
+    }
+    doc_pairs = {
+        (method, path.rstrip(".,:;`"))
+        for method, path in re.findall(
+            r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/api/v1/[A-Za-z0-9_{}/-]+)",
+            contract_text,
+        )
+        if "*" not in path
+    }
+    assert len(live_pairs) >= 85
+    missing = sorted(live_pairs - doc_pairs)
+    extra = sorted(doc_pairs - live_pairs)
+    assert missing == [], f"Undocumented (METHOD, path) routes in API_CONTRACT.md: {missing}"
+    assert extra == [], f"Ghost (METHOD, path) routes in API_CONTRACT.md: {extra}"
+    assert "46 SKU" not in contract_text, "Stale '46 SKU' reference found in API_CONTRACT.md"
+    assert "reference_no" not in contract_text, "Stale 'reference_no' field found in API_CONTRACT.md"
 
 
 def test_five_composite_indexes_created_on_codes(tmp_path: Path) -> None:
@@ -230,13 +243,30 @@ def test_31_sku_zero_drift_across_service_spec_and_api_contract() -> None:
         assert ct[8].strip("`") == ref_str, f"contract reference_price_usd mismatch: {sku_key}"
         assert ct[9].strip("`") == max_str, f"contract max_cost_usd mismatch: {sku_key}"
 
+    agiso_text = (PLAN2_ROOT / "backend" / "agiso.py").read_text(encoding="utf-8")
+    sku_profiles_text = (PLAN2_ROOT / "frontend" / "src" / "utils" / "skuProfiles.ts").read_text(encoding="utf-8")
+    redeem_page_text = (PLAN2_ROOT / "frontend" / "src" / "pages" / "RedeemPage.tsx").read_text(encoding="utf-8")
+    admin_sku_meta_text = (PLAN2_ROOT / "frontend" / "src" / "utils" / "adminSkuMeta.ts").read_text(encoding="utf-8")
+
     for label, text in (
         ("service.py", service_text),
+        ("agiso.py", agiso_text),
         ("docs/sku-and-copy-spec.md", spec_text),
         ("plan2_redeem_service/API_CONTRACT.md", contract_text),
+        ("frontend/src/utils/skuProfiles.ts", sku_profiles_text),
+        ("frontend/src/pages/RedeemPage.tsx", redeem_page_text),
+        ("frontend/src/utils/adminSkuMeta.ts", admin_sku_meta_text),
     ):
         for banned in ("永不过期", "永久不过期", "掉包"):
             assert banned not in text, f"Forbidden wording {banned!r} found in {label}"
+
+    for label, text in (
+        ("agiso.py", agiso_text),
+        ("frontend/src/utils/skuProfiles.ts", sku_profiles_text),
+        ("frontend/src/pages/RedeemPage.tsx", redeem_page_text),
+    ):
+        for banned in ("顶级", "最省心"):
+            assert banned not in text, f"Buyer-facing ad redline wording {banned!r} found in {label}"
 
 
 def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
@@ -353,3 +383,35 @@ def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
     gpgo_creds = {c["label"]: c["value"] for c in gpgo_parsed["credentials"]}
     assert gpgo_creds["2FA 密钥"] == "JBSWY3DPEHPK3PXP"
     assert gpgo_creds["辅助邮箱"] == "go-rec@example.com"
+
+
+def test_doc_sku_and_plan2_table_counts_match_runtime(tmp_path: Path) -> None:
+    contract_text = (PLAN2_ROOT / "API_CONTRACT.md").read_text(encoding="utf-8")
+    contract_count = re.search(r"### 2\.1 SKU 定义 \(`sku_key`，共\s*(\d+)\s*个\)", contract_text)
+    assert contract_count is not None
+    assert int(contract_count.group(1)) == len(SKUS)
+
+    spec_text = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")
+    spec_count = re.search(r"以下\s*(\d+)\s*个 SKU 与", spec_text)
+    assert spec_count is not None
+    assert int(spec_count.group(1)) == len(SKUS)
+
+    generic_slot_count = sum(1 for item in SKUS.values() if item["fulfillment_flow"] == "generic_slot")
+    direct_account_count = sum(1 for item in SKUS.values() if item["fulfillment_flow"] == "direct_account")
+    assert f"generic_slot`（共 {generic_slot_count} 款" in contract_text
+    assert f"direct_account`（其余 {direct_account_count} 个" in contract_text
+    assert f"通用邮箱邀请席位，{generic_slot_count} 款" in spec_text
+    assert f"直发成品/链接/API/兑换券，{direct_account_count} 款" in spec_text
+
+    ledger = Ledger(tmp_path / "table-count.sqlite3")
+    with closing(ledger.connect()) as conn:
+        runtime_tables = [
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        ]
+    arch_text = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    arch_plan2_tables = re.search(r"backend/db\.py`，共\s*(\d+)\s*张表", arch_text)
+    assert arch_plan2_tables is not None
+    assert int(arch_plan2_tables.group(1)) == len(runtime_tables)

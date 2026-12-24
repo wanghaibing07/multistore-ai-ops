@@ -46,7 +46,7 @@ function makeCodexVip2AdminMeta(quota: "10M" | "50M" | "100M" | "200M" | "500M")
 function makeElevenLabsAdminMeta(credits: "131K" | "300K" | "1M"): AdminSkuMeta {
   return {
     adminDeliveryModeTitle: "Vibi.Pro 激活码秒发",
-    adminIssueHint: `ElevenLabs ${credits} 语音积分（Vibi.Pro 合作平台激活码，非官网直充，积分永久不过期，激活后不支持退换），买家点确认即可秒发。`,
+    adminIssueHint: `ElevenLabs ${credits} 语音积分（Vibi.Pro 合作平台激活码，非官网直充，积分长期有效，激活后不支持退换），买家点确认即可秒发。`,
     adminDeliveryLabel: "交付激活码",
     adminOrderTagLabel: "券码",
     adminWaitingStatusLabel: "等待发激活码",

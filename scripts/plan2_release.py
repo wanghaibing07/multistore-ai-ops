@@ -15,7 +15,19 @@ from typing import Callable
 ITEMS = ("backend", "tests", "API_CONTRACT.md", "README.md", "pyproject.toml",
          "config.example.yaml", ".env.example", "frontend/dist")
 TREES = ("backend", "tests", "frontend/dist")
-CORE_MODULES = ("app", "main", "config", "db", "service", "gateways", "models")
+CORE_MODULES = (
+    "app",
+    "main",
+    "config",
+    "db",
+    "service",
+    "gateways",
+    "models",
+    "agent_service",
+    "agiso",
+    "dot_fulfillment",
+    "telegram_forwarder",
+)
 ENTRY_ASSETS = re.compile(r"""(?:src|href)=["']/assets/([\w.-]+\.(?:js|css))["']""")
 
 
