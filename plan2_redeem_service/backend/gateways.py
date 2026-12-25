@@ -762,6 +762,11 @@ class DryRunCanboso:
             "6b2975548e937af9c58c4a98": {"productId": "6b2975548e937af9c58c4a98", "name": "ChatGPT Plus King 30d Full Warranty", "productType": "account", "price": {"amount": 9.47, "currency": "USD"}, "availability": {"available": 196}},
             "6acaf57afac01298227a1117": {"productId": "6acaf57afac01298227a1117", "name": "ChatGPT Plus Student 4m", "productType": "account", "price": {"amount": 30.38, "currency": "USD"}, "availability": {"available": 117}},
             "6ad4cac8c548a1744baaf7fb": {"productId": "6ad4cac8c548a1744baaf7fb", "name": "ChatGPT Go 1m Full Warranty", "productType": "account", "price": {"amount": 2.86, "currency": "USD"}, "availability": {"available": 60}},
+            "6b2df239ca9f7ae66cfc0eda": {"productId": "6b2df239ca9f7ae66cfc0eda", "name": "Gmail Aged 2010-2025 YTB Trial 2FA", "productType": "account", "price": {"amount": 1.71, "currency": "USD"}, "availability": {"available": 183}},
+            "6b2df234ca9f7ae66cfc0df8": {"productId": "6b2df234ca9f7ae66cfc0df8", "name": "Gmail VIP 2FA", "productType": "account", "price": {"amount": 1.90, "currency": "USD"}, "availability": {"available": 26}},
+            "6b2df230ca9f7ae66cfc0cd0": {"productId": "6b2df230ca9f7ae66cfc0cd0", "name": "Gmail KR Aged 2009-2023 2FA", "productType": "account", "price": {"amount": 1.90, "currency": "USD"}, "availability": {"available": 349}},
+            "6b2df22bca9f7ae66cfc0bb2": {"productId": "6b2df22bca9f7ae66cfc0bb2", "name": "Gmail Random Aged 2010-2022", "productType": "account", "price": {"amount": 1.44, "currency": "USD"}, "availability": {"available": 73}},
+            "6b2df227ca9f7ae66cfc0ac0": {"productId": "6b2df227ca9f7ae66cfc0ac0", "name": "Gmail Clean Aged 2009-2022 2FA", "productType": "account", "price": {"amount": 1.71, "currency": "USD"}, "availability": {"available": 112}},
         }
         self.idempotent: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
@@ -825,6 +830,12 @@ class DryRunCanboso:
                 delivery = {"accounts": ["gpt-go-demo@example.com|DryRunGo!123|JBSWY3DPEHPK3PXP|gpt-go-mail@example.com"]}
             elif product_id in {"6b26ca054abacf639f929a9e", "6b29edb2f69ee1a7b37ee72f"}:
                 delivery = {"accounts": [{"user": "gmail-vip-demo@gmail.com", "password": "DryRunGmailVip!123", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
+            elif product_id == "6b2df239ca9f7ae66cfc0eda":
+                delivery = {"accounts": [{"user": "gmail-old-demo@gmail.com", "password": "DryRunGmailOld!123", "verifyEmail": "old-recovery@example.com", "otherInfo": "JBSWY3DPEHPK3PXP"}]}
+            elif product_id in {"6b2df234ca9f7ae66cfc0df8", "6b2df230ca9f7ae66cfc0cd0"}:
+                delivery = {"accounts": ["gmail-aged-2fa-demo@gmail.com|DryRunGmailAged!123|JBSWY3DPEHPK3PXP"]}
+            elif product_id in {"6b2df22bca9f7ae66cfc0bb2", "6b2df227ca9f7ae66cfc0ac0"}:
+                delivery = {"accounts": ["gmail-clean-aged-demo@gmail.com|DryRunGmailClean!123|clean-recovery@example.com|JBSWY3DPEHPK3PXP"]}
             elif product_id == "6ae99887ed6738dee1616ef4":
                 delivery = {"accounts": ["https://one.google.com/ai-student?token=DRYRUNGPLUS12M"]}
             elif product_id == "6b17111e3c147a05e8ec655d":

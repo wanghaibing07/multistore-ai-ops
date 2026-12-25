@@ -69,6 +69,8 @@ ACTIVE_CODE_PREFIXES = frozenset(
         "GPK3",
         "GPS4",
         "GPGO",
+        "GMLA",
+        "GMLC",
     }
 )
 
@@ -736,6 +738,8 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "gpt_plus_king_30d": "gpt_plus_king_direct",
     "gpt_plus_student_4m": "gpt_plus_student_4m_direct",
     "gpt_go_1m": "gpt_go_direct",
+    "gmail_aged_2010_2022": "gmail_direct",
+    "gmail_clean_aged_2fa": "gmail_direct",
 }
 _REGISTERED_SKU_GUIDES: dict[str, str] = dict(_DEFAULT_SKU_GUIDES)
 

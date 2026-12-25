@@ -23,7 +23,7 @@
 | Plan 2 云端拓扑、后台自动化、代理台与前端同步约定 | `plan2_redeem_service/AGENTS.md` |
 | Plan 2 公开/管理/代理/阿奇索/Dot 接口契约 | `plan2_redeem_service/API_CONTRACT.md` |
 | Plan 2 前端 Porcelain Studio 视觉与白标隔离规范 | `plan2_redeem_service/frontend/DESIGN_REFERENCE.md` |
-| 51-SKU 注册表、16688/淘宝文案与违禁词红线 | `docs/sku-and-copy-spec.md` |
+| 53-SKU 注册表、16688/淘宝文案与违禁词红线 | `docs/sku-and-copy-spec.md` |
 | 多渠道加权汇率对账、现金流与风控操作 | `docs/reconciliation-and-risk-ops.md` |
 | Dot 独享号邮件/IMAP/Webhook 自动履约方案 | `docs/dot-exclusive-automation-guide.md` |
 

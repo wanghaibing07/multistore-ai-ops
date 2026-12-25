@@ -27,7 +27,7 @@ PLAN2_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_31_sku_alignment_and_updated_product_ids() -> None:
-    assert len(SKUS) == 51
+    assert len(SKUS) == 53
     assert "gpt_pro_200" in SKUS
     assert "gpt_pro_500" in SKUS
     assert "ultra_exclusive_admin_2m" not in SKUS
@@ -49,7 +49,7 @@ def test_31_sku_alignment_and_updated_product_ids() -> None:
         assert pid in dry_products, f"DryRunCanboso missing product_id {pid} for {sku_key}"
 
     agent_sku_keys = set(DEFAULT_AGENT_CATALOG.keys())
-    assert len(DEFAULT_AGENT_CATALOG) == 51
+    assert len(DEFAULT_AGENT_CATALOG) == 53
     assert agent_sku_keys == set(SKUS.keys())
 
     sku_spec_doc = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")
@@ -287,13 +287,37 @@ def test_group_b_new_skus_and_elevenlabs_cap(tmp_path: Path) -> None:
     assert DEFAULT_AGENT_CATALOG["elevenlabs_1m"]["default_price_fen"] == 12499
     assert DEFAULT_AGENT_CATALOG["elevenlabs_1m"]["suggested_retail_fen"] == 13999
 
-    for key in ("gmail_vip_2fa", "gmail_kr_aged_2fa"):
+    for key in (
+        "gmail_vip_2fa",
+        "gmail_kr_aged_2fa",
+        "gmail_aged_2010_2022",
+        "gmail_clean_aged_2fa",
+    ):
         assert key in _TWO_FACTOR_ACCOUNT_SKUS
+    for key in (
+        "gmail_old_ytb_trial",
+        "gmail_vip_2fa",
+        "gmail_kr_aged_2fa",
+        "gmail_aged_2010_2022",
+        "gmail_clean_aged_2fa",
+    ):
         parsed = svc._safe_delivery(
             {"accounts": ["demo@gmail.com|pass123|JBSWY3DPEHPK3PXP"]},
             sku_key=key,
         )
         assert any(c["label"] == "2FA 密钥" and c["value"] == "JBSWY3DPEHPK3PXP" for c in parsed["credentials"])
+        parsed_four = svc._safe_delivery(
+            {"accounts": ["demo@gmail.com|pass123|recovery@example.com|JBSWY3DPEHPK3PXP"]},
+            sku_key=key,
+        )
+        assert any(c["label"] == "辅助邮箱" and c["value"] == "recovery@example.com" for c in parsed_four["credentials"])
+        assert any(c["label"] == "2FA 密钥" and c["value"] == "JBSWY3DPEHPK3PXP" for c in parsed_four["credentials"])
+        parsed_rec_only = svc._safe_delivery(
+            {"accounts": ["demo@gmail.com|pass123|recovery@example.com"]},
+            sku_key=key,
+        )
+        assert any(c["label"] == "辅助邮箱" and c["value"] == "recovery@example.com" for c in parsed_rec_only["credentials"])
+        assert not any(c["label"] == "2FA 密钥" for c in parsed_rec_only["credentials"])
 
     for slot_key in ("gemini_pro_1m_slot_5tb", "gemini_pro_3m_slot"):
         assert SKUS[slot_key]["product_type"] == "slot"

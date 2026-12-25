@@ -98,7 +98,13 @@ _DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08", ULTRA
 _PRO_ACCOUNT_SKUS = frozenset({"gpt_pro_100", "gpt_pro_200", "gpt_pro_500"})
 # Additional non-GPT SKUs with the same third-field convention.
 _TWO_FACTOR_ACCOUNT_SKUS = frozenset(
-    {ULTRA_ADMIN_MOTHER_SKU_KEY, "gmail_vip_2fa", "gmail_kr_aged_2fa"}
+    {
+        ULTRA_ADMIN_MOTHER_SKU_KEY,
+        "gmail_vip_2fa",
+        "gmail_kr_aged_2fa",
+        "gmail_aged_2010_2022",
+        "gmail_clean_aged_2fa",
+    }
 )
 
 
@@ -431,9 +437,9 @@ SKUS = {
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
-        "product_id": "6b17111e3c147a05e8ec655d",
-        "reference_price_usd": 1.82,
-        "max_cost_usd": 2.50,
+        "product_id": "6b2df239ca9f7ae66cfc0eda",
+        "reference_price_usd": 1.71,
+        "max_cost_usd": 2.30,
         "goods_no": "G90854840",
         "eta_text": "现货秒发，一般数秒内自动显示邮箱、密码与 2FA 密钥（部分批次含辅助邮箱）",
         "retention_upgrade_eligible": False,
@@ -726,9 +732,9 @@ SKUS = {
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
-        "product_id": "6b26ca054abacf639f929a9e",
-        "reference_price_usd": 2.28,
-        "max_cost_usd": 2.90,
+        "product_id": "6b2df234ca9f7ae66cfc0df8",
+        "reference_price_usd": 1.90,
+        "max_cost_usd": 2.50,
         "eta_text": "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gmail_direct",
@@ -739,9 +745,9 @@ SKUS = {
         "product_type": "account",
         "fulfillment_flow": "direct_account",
         "delivery_format": "email_pass",
-        "product_id": "6b29edb2f69ee1a7b37ee72f",
-        "reference_price_usd": 2.66,
-        "max_cost_usd": 3.40,
+        "product_id": "6b2df230ca9f7ae66cfc0cd0",
+        "reference_price_usd": 1.90,
+        "max_cost_usd": 2.50,
         "eta_text": "现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gmail_direct",
@@ -927,6 +933,32 @@ SKUS = {
         "eta_text": "现货秒发，确认后数秒内显示账密、2FA 与辅助邮箱（支持 Codex；首登立即改绑个人邮箱，禁改密/2FA，30 天全保）",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_go_direct",
+    },
+    "gmail_aged_2010_2022": {
+        "title": "Gmail 随机老号 2010-2022（带辅邮/2FA·24h首登保）",
+        "code_prefix": "GMLA",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b2df22bca9f7ae66cfc0bb2",
+        "reference_price_usd": 1.44,
+        "max_cost_usd": 1.90,
+        "eta_text": "现货秒发，确认后数秒内显示账密与辅助邮箱/2FA 密钥（独立干净节点首登，24h 首登保）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gmail_direct",
+    },
+    "gmail_clean_aged_2fa": {
+        "title": "Gmail 纯净老号 2009-2022（未过服务·带辅邮2FA·24h首登保）",
+        "code_prefix": "GMLC",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b2df227ca9f7ae66cfc0ac0",
+        "reference_price_usd": 1.71,
+        "max_cost_usd": 2.30,
+        "eta_text": "现货秒发，确认后数秒内显示账密、辅助邮箱与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保）",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gmail_direct",
     },
 }
 PLAN2_CODE_RE = sync_sku_registry(SKUS)

@@ -4,7 +4,7 @@
 
 ## 快速导航
 
-- [1. 目录与部署约定](#1-目录与部署约定) · [2. 业务常量与枚举（51 SKU / 状态机）](#2-业务常量与枚举) · [3. 通用约定](#3-通用约定)
+- [1. 目录与部署约定](#1-目录与部署约定) · [2. 业务常量与枚举（53 SKU / 状态机）](#2-业务常量与枚举) · [3. 通用约定](#3-通用约定)
 - [4. 买家公开接口 (`/api/v1/public/*`)](#4-买家公开接口-apiv1public) · [5. 商家后台接口 (`/api/v1/admin/*`)](#5-商家后台接口-apiv1admin)
 - [6. 阿奇索（Agiso）自动发货接口](#6-阿奇索agiso自动发货接口) · [7. 健康检查](#7-健康检查) · [8. 老客续费与升级运营接口](#8-老客续费与升级运营接口-apiv1adminretention需管理员鉴权)
 - [9. 独享整组 Dot 自动化履约与运行期配置](#9-独享整组-dot-自动化履约与运行期配置) · [10. 10x 架构升级接口](#10-10x-架构升级接口梯队直连上游自检批量操作与安全护栏)
@@ -22,7 +22,7 @@
 
 ## 2. 业务常量与枚举
 
-### 2.1 SKU 定义 (`sku_key`，共 51 个)
+### 2.1 SKU 定义 (`sku_key`，共 53 个)
 
 | `sku_key` | `code_prefix` | 展示名称 (`sku_title`) | `product_type` | `fulfillment_flow` | `delivery_format` | Canboso `productId` | 默认 `goods_no` | 参考进价 | 默认熔断上限 `max_cost_usd` | 留存升独享 (`retention_upgrade_eligible`) |
 |---|---|---|---|---|---|---|---:|---:|---:|---|
@@ -39,7 +39,7 @@
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | `false` |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | `false` |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b1711233c147a05e8ec67b3` | `G77693778` | `$1.22` | `$1.60` | `false` |
-| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b17111e3c147a05e8ec655d` | `G90854840` | `$1.82` | `$2.50` | `false` |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b2df239ca9f7ae66cfc0eda` | `G90854840` | `$1.71` | `$2.30` | `false` |
 | `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `account` | `direct_account` | `email_pass` | `6b202306c3fc8a99a25ed103` | `G14859982` | `$1.33` | `$1.80` | `false` |
 | `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `account` | `direct_account` | `invite_link` | `6b1708b83c147a05e8ea2e75` | — | `$0.38` | `$0.70` | `false` |
 | `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保） | `slot` | `generic_slot` | `slot_invite` | `6b170a063c147a05e8ea8096` | `G53821208` | `$11.37` | `$13.50` | `false` |
@@ -61,8 +61,8 @@
 | `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `slot` | `generic_slot` | `slot_invite` | `6af815664d43348b7c851c12` | — | `$3.77` | `$4.50` | `false` |
 | `gemini_pro_3m_slot` | `GP3M` | Gemini Pro 3个月家庭组席位（高级模型·全保） | `slot` | `generic_slot` | `slot_invite` | `6b26cac64abacf639f92d123` | — | `$13.26` | `$15.50` | `false` |
 | `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `account` | `direct_account` | `invite_link` | `6ae99887ed6738dee1616ef4` | — | `$2.85` | `$3.80` | `false` |
-| `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b26ca054abacf639f929a9e` | — | `$2.28` | `$2.90` | `false` |
-| `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b29edb2f69ee1a7b37ee72f` | — | `$2.66` | `$3.40` | `false` |
+| `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b2df234ca9f7ae66cfc0df8` | — | `$1.90` | `$2.50` | `false` |
+| `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b2df230ca9f7ae66cfc0cd0` | — | `$1.90` | `$2.50` | `false` |
 | `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（VIP PRO通道·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | — | `$7.69` | `$9.50` | `false` |
 | `capcut_pro_1m_new` | `CC1M` | CapCut Pro 个人成品号（1个月全保·新版） | `account` | `direct_account` | `email_pass` | `6b09c6c75141b688825cf975` | — | `$1.34` | `$1.90` | `false` |
 | `capcut_pro_6_7m` | `CC6M` | CapCut Pro 个人成品号（6-7个月全保） | `account` | `direct_account` | `email_pass` | `6b2827164abacf639ff12c0d` | — | `$9.60` | `$11.50` | `false` |
@@ -77,12 +77,14 @@
 | `gpt_plus_king_30d` | `GPK3` | ChatGPT Plus 独享成品号（30天全保·Gmail一号一卡·禁Codex） | `account` | `direct_account` | `email_pass` | `6b2975548e937af9c58c4a98` | — | `$9.47` | `$11.00` | `false` |
 | `gpt_plus_student_4m` | `GPS4` | ChatGPT Plus 学生版成品号（4个月套餐·24h现配·30天保） | `account` | `direct_account` | `email_pass` | `6acaf57afac01298227a1117` | — | `$30.38` | `$34.00` | `false` |
 | `gpt_go_1m` | `GPGO` | ChatGPT Go 独享成品号（1个月套餐·30天全保·支持Codex） | `account` | `direct_account` | `email_pass` | `6ad4cac8c548a1744baaf7fb` | — | `$2.86` | `$3.80` | `false` |
+| `gmail_aged_2010_2022` | `GMLA` | Gmail 随机老号 2010-2022（带辅邮/2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b2df22bca9f7ae66cfc0bb2` | — | `$1.44` | `$1.90` | `false` |
+| `gmail_clean_aged_2fa` | `GMLC` | Gmail 纯净老号 2009-2022（未过服务·带辅邮2FA·24h首登保） | `account` | `direct_account` | `email_pass` | `6b2df227ca9f7ae66cfc0ac0` | — | `$1.71` | `$2.30` | `false` |
 
 - 4 类履约分流规则（由后端元数据 `fulfillment_flow` 驱动，免数据库表迁移）：
   1. `google_ultra_slot`（`ultra_shared_slot` / `ultra_shared_slot_random` / `ultra_exclusive_slot`）：Google 家庭组席位拉人链路，买家填自用 Gmail 并确认后进入 `waiting_fulfillment`；其中仅 `ultra_shared_slot` / `ultra_shared_slot_random` 的 `retention_upgrade_eligible=true`（可进入老客拼车升独享名单）。`ultra_exclusive_slot`（前缀 `U20F`，`agiso_guide_key="google_ultra_antigravity_slot"`）为 100% 独享完整 Family x20 Ultra 额度（仅限 Antigravity 使用，严禁使用 VEO3 / Google Flow），`retention_upgrade_eligible=false` 且不属于 `exclusive_admin`，不进入老客升独享或独享管理员续费名单；买家端与发货文案明确 30 天质保（店铺原因丢失报障后 24 小时内修复，超 24 小时无法修复则退款）及买家自身 Gmail 异常换绑服务费 38 元/次（频繁换绑触发主号邀请次数上限无法再换绑则不予质保或退款），且严禁暴露“上游”“$5”或供应商名称。
   2. `generic_slot`（共 5 款：`gpt_business_slot_1m` / `gpt_business_slot_renewable` / `adobe_cc_slot_1m` / `gemini_pro_1m_slot_5tb` / `gemini_pro_3m_slot`）：通用邮箱邀请席位链路（其中 3 款非 Google 席位接受任意合法域名邮箱，2 款 Gemini Pro 席位引导填写自用 Gmail），提交后若即时完成直落 `completed`，否则进入 `waiting_fulfillment` 轮询直至 `completed`；`retention_upgrade_eligible=false`，**严禁**进入 Google Ultra 拼车升独享名单或发送 Google 升级邮件，阿奇索文案按独立 `agiso_guide_key` 分流。
   3. `exclusive_admin`（`ultra_exclusive_admin`，前缀 `U20E`）：Google Ultra 独享整组管理员版。新机制采用“前置建组 + 前置邀请店铺邮箱 + 提货页直连提交管理员 Gmail”（4 步：关闭付款资料且不要删卡 -> 创建家庭组 -> 邀请店铺会员邮箱 -> 提交管理员 Gmail）：公开查询返回 `exclusive_invite_email`（来自 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email`，`delivery_on_hold` 时为 `null`）；核销要求传入 `buyer_email` 并校验不等于店铺邀请邮箱（否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）；下单默认直接传 `customer_email`（即使 Canboso `/products` 仍返回 `productType: "account"` 与空 `purchaseRequirements`），仅在实时商品显式声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`；直传受理进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独 `delivery`/`warranty` 且无需再手工登记保修）；若直传下单 0 秒即时返回 `completed` 且带店铺凭据，自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直落 `completed`（无合法邮箱则落 `delivered_pending_warranty`）；若直传下单 0 秒即时返回 `completed` 且无凭据，则落 `needs_manual_review`（`UPSTREAM_EMPTY_DELIVERY`）并告警，人工轮询在仍无凭据时保持 `needs_manual_review`。存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记）与存量 `delivered_pending_warranty` 旧单保持兼容。
-  4. `direct_account`（其余 42 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步现配成品号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 先进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude / Codex API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
+  4. `direct_account`（其余 44 个 `product_type == "account"` SKU）：不要求买家填收件邮箱或保修表单，拿到非空凭据即直接进入 `completed`（异步现配成品号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 先进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号）。按 `delivery_format` 无损解析交付字段：`email_pass`（账密/辅助邮箱/2FA）、`invite_link`（Canva 一次性邀请链接）、`adobe_3field`（`账号邮箱 | 邮箱密码 | Adobe 登录密码`，2 段退化兼容，多余段保留 `附加信息`）、`api_relay`（Claude / Codex API 兑换/接口地址与密钥/CDK）、`voucher`（Vibi.Pro 兑换链接与激活码）。
 
 ### 2.2 渠道 (`channel`)
 - `taobao`：淘宝订单（支持手动单笔发码、批量制码导出，以及阿奇索 Webhook 自动发码、退款作废/恢复与低水位补库）
@@ -838,7 +840,7 @@
 - `PATCH /api/v1/admin/agents/{agent_id}`：修改代理状态、等级、费率、签名要求、售后提示或内部备注。
 - `POST /api/v1/admin/agents/{agent_id}/reset-credentials`：重置代理后台密码或轮换 API 密钥。
 - `POST /api/v1/admin/agents/{agent_id}/wallet-adjust`：人工充值、扣款或调账（幂等 `ref_no`）。
-- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 51 SKU 默认代理价目与等级折扣。
+- `GET /api/v1/admin/agents/pricing` / `PUT /api/v1/admin/agents/pricing`：读取/更新全量 53 SKU 默认代理价目与等级折扣。
 - `GET /api/v1/admin/agents/{agent_id}/prices` / `PUT /api/v1/admin/agents/{agent_id}/prices`：读取/设置单个代理的专属改价（受防倒挂成本护栏保护，上游价格缺失时 fail-closed 返回 `503 UPSTREAM_PRICE_UNAVAILABLE`）。
 - `GET /api/v1/admin/agents/orders` / `POST /api/v1/admin/agents/orders/{agent_order_id}/refund-unused`：查询代理订单并对未核销兑换码执行退回退款。
 - `GET /api/v1/admin/agents/ledger`：查询代理钱包资金流水。
@@ -849,7 +851,7 @@
   - `POST /api/v1/agent/auth/login`：代理账号密码登录签发访问令牌。
   - `GET /api/v1/agent/me` / `PATCH /api/v1/agent/me/settings`：查看当前代理档案、余额与配置，修改登录密码、API 签名开关、IP 白名单、联系方式与自定义售后提示。
   - `POST /api/v1/agent/me/rotate-api-keys`：轮换合作方 `X-Api-Key` / `api_secret`。
-  - `GET /api/v1/agent/catalog`：获取该代理可售 51 SKU 目录、实时库存与有效拿货价。
+  - `GET /api/v1/agent/catalog`：获取该代理可售 53 SKU 目录、实时库存与有效拿货价。
   - `GET /api/v1/agent/orders` / `POST /api/v1/agent/orders`：查询/下单批量提取兑换码（幂等 `external_order_id`）。
   - `POST /api/v1/agent/orders/{agent_order_id}/refund-unused`：退回未使用兑换码并按原价退款至代理钱包。
   - `GET /api/v1/agent/ledger`：查看本人资金变动流水。

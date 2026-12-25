@@ -49,7 +49,9 @@ export type SkuKey =
   | "gpt_plus_24h"
   | "gpt_plus_king_30d"
   | "gpt_plus_student_4m"
-  | "gpt_go_1m";
+  | "gpt_go_1m"
+  | "gmail_aged_2010_2022"
+  | "gmail_clean_aged_2fa";
 export type ProductType = "slot" | "account";
 export type FulfillmentFlow =
   | "google_ultra_slot"

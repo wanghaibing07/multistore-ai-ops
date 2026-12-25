@@ -418,6 +418,24 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminWaitingStatusLabel: "等待配号出货",
     adminCompletedStatusLabel: "已出号完成",
   },
+  gmail_aged_2010_2022: {
+    adminDeliveryModeTitle: "成品号秒发（2010-2022随机老号·带辅邮/2FA）",
+    adminIssueHint:
+      "Gmail 2010-2022 随机老号（带辅助邮箱或 2FA 密钥，内置 6 位动态取码，24h 首登保），买家点确认后秒发。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
+  gmail_clean_aged_2fa: {
+    adminDeliveryModeTitle: "成品号秒发（2009-2022纯净老号·带辅邮2FA）",
+    adminIssueHint:
+      "Gmail 2009-2022 纯净未过服务老号（带辅助邮箱 + 2FA 密钥，内置 6 位动态取码，24h 首登保），买家点确认后秒发。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "等待配号出货",
+    adminCompletedStatusLabel: "已出号完成",
+  },
 };
 
 export function getAdminSkuMeta(

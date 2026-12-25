@@ -26,8 +26,8 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [Plan 2 前后端接口契约（v1）](../plan2_redeem_service/API_CONTRACT.md) | 51 个 SKU 常量、状态机枚举及公开/管理/阿奇索/Dot/代理/Partner API 完整定义 |
-| [商品矩阵、SKU 映射与多端文案规范](sku-and-copy-spec.md) | 51-SKU 注册表、四类履约链路、紧库存防超卖策略、短标题/话术库与合规红线 |
+| [Plan 2 前后端接口契约（v1）](../plan2_redeem_service/API_CONTRACT.md) | 53 个 SKU 常量、状态机枚举及公开/管理/阿奇索/Dot/代理/Partner API 完整定义 |
+| [商品矩阵、SKU 映射与多端文案规范](sku-and-copy-spec.md) | 53-SKU 注册表、四类履约链路、紧库存防超卖策略、短标题/话术库与合规红线 |
 | [Porcelain Studio 前端视觉与 UX 规范](../plan2_redeem_service/frontend/DESIGN_REFERENCE.md) | 浅色 Porcelain Studio 令牌体系、11 份样式文件地图、表面模式切换与代理/白标视觉隔离 |
 | [根目录 Agent 工程规范](../AGENTS.md) | 仓库结构、按任务披露索引、草稿归口、Git 提交/防泄密红线与 4 模块门禁命令 |
 | [Plan 2 Agent 专属规范](../plan2_redeem_service/AGENTS.md) | Plan 2 云端拓扑、`plan2-cloud.ps1` 运维、`/admin/automation`、`/agent` 与 `frontend/dist/` 同步 |

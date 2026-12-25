@@ -118,8 +118,8 @@ describe("商家订单和概览", () => {
 });
 
 describe("SKU 类目与精简短名规范", () => {
-  it("全部 51 个 SKU 归入 6 个统一类目且精简短名唯一无重复", () => {
-    expect(ALL_SKU_KEYS).toHaveLength(51);
+  it("全部 53 个 SKU 归入 6 个统一类目且精简短名唯一无重复", () => {
+    expect(ALL_SKU_KEYS).toHaveLength(53);
     expect(SKU_CATEGORY_ORDER).toHaveLength(6);
 
     const shortLabels = ALL_SKU_KEYS.map((skuKey) => getSkuShortLabel(skuKey).trim());
@@ -135,7 +135,7 @@ describe("SKU 类目与精简短名规范", () => {
       google_ultra: 8,
       chatgpt: 12,
       ai_api: 11,
-      gmail: 6,
+      gmail: 8,
       voice_ai: 6,
       creative: 8,
     });

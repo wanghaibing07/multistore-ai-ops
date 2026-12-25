@@ -8,7 +8,7 @@
 
 注册表说明代码支持的商品。实时在售状态、渠道映射和可售库存须以上架渠道及上游实查为准。
 
-以下 51 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
+以下 53 个 SKU 与 `plan2_redeem_service/backend/service.py` 的 `SKUS` 及 `_new_code()`（严格读取 `code_prefix`，不再静默回退）一一对应；`plan2_redeem_service/backend/agiso.py` 中的 `PLAN2_CODE_RE` 由注册表前缀动态编译生成：
 
 | `sku_key` | 兑换码前缀 | 展示名称 | 履约链路 (`fulfillment_flow`) | 交付格式 (`delivery_format`) | 上游 `product_type` | Canboso `product_id` | 默认 16688 `goods_no` | 参考进价 (USD) | 默认熔断上限 (USD) | 买家端 SLA 说明 (`eta_text`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
@@ -25,7 +25,7 @@
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示账号密码 |
 | `gmail_new_recovery` | `GMLR` | Gmail 独立新号（全设备可登·24h首登保） | `direct_account` | `email_pass` | `account` | `6b105c82466cf27600359526` | `G89861239` | `$0.96` | `$1.20` | 现货秒发，一般数秒内自动显示邮箱与密码（手工精养 7-15 天·全设备可登·24h 首登保） |
 | `gmail_multi_trial` | `GMLM` | Gmail 稳定号（多订阅试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b1711233c147a05e8ec67b3` | `G77693778` | `$1.22` | `$1.60` | 现货秒发，一般数秒内自动显示账号密码 |
-| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b17111e3c147a05e8ec655d` | `G90854840` | `$1.82` | `$2.50` | 现货秒发，一般数秒内自动显示账号密码 |
+| `gmail_old_ytb_trial` | `GMLO` | Gmail 老号 201X-202X（含YTB试用·24h首登保） | `direct_account` | `email_pass` | `account` | `6b2df239ca9f7ae66cfc0eda` | `G90854840` | `$1.71` | `$2.30` | 现货秒发，一般数秒内自动显示邮箱、密码与 2FA 密钥（部分批次含辅助邮箱） |
 | `capcut_pro_30d` | `CC30` | CapCut Pro 成品号（30天全保·个人版） | `direct_account` | `email_pass` | `account` | `6b202306c3fc8a99a25ed103` | `G14859982` | `$1.33` | `$1.80` | 现货秒发，一般数秒内自动显示账号密码（限 1 台手机 + 1 台电脑登录） |
 | `canva_pro_1m` | `CNVA` | Canva Pro 可画团队席位（1个月全保·秒发链接） | `direct_account` | `invite_link` | `account` | `6b1708b83c147a05e8ea2e75` | 后台配置 | `$0.38` | `$0.70` | 现货秒发，一般数秒内自动显示一次性加入链接，点击即可开通 Pro |
 | `gpt_business_slot_1m` | `GPTB` | ChatGPT Business 独享席位（自己邮箱·自动开通·30天全保） | `generic_slot` | `slot_invite` | `slot` | `6b170a063c147a05e8ea8096` | `G53821208` | `$11.37` | `$13.50` | 提交邮箱后系统自动发起官方邀请，通常数分钟内送达、最晚 24 小时；错填邮箱请于 2 小时内联系客服加急核查，工作区不支持一键导出聊天记录 |
@@ -47,8 +47,8 @@
 | `gemini_pro_1m_slot_5tb` | `GP1M` | Gemini Pro 1个月家庭组席位（5TB+Flow+反重力·全保） | `generic_slot` | `slot_invite` | `slot` | `6af815664d43348b7c851c12` | 后台配置 | `$3.77` | `$4.50` | 填自用 Gmail 提交后自动占座，一般 3-7 小时内发家庭组邀请，最晚 24 小时 |
 | `gemini_pro_3m_slot` | `GP3M` | Gemini Pro 3个月家庭组席位（高级模型·全保） | `generic_slot` | `slot_invite` | `slot` | `6b26cac64abacf639f92d123` | 后台配置 | `$13.26` | `$15.50` | 一般 30-60 分钟内发家庭组邀请（最晚 24 小时），收到后请及时接受防过期 |
 | `gemini_plus_12m_link` | `GP12` | Gemini Plus 12个月开通链接（自备卡·6h售后） | `direct_account` | `invite_link` | `account` | `6ae99887ed6738dee1616ef4` | 后台配置 | `$2.85` | `$3.80` | 现货秒发一次性开通链接，须自备银行卡或 MOMO，仅限下单后 6 小时内售后支持 |
-| `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b26ca054abacf639f929a9e` | 后台配置 | `$2.28` | `$2.90` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
-| `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b29edb2f69ee1a7b37ee72f` | 后台配置 | `$2.66` | `$3.40` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
+| `gmail_vip_2fa` | `GMVP` | Gmail VIP 精养号（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b2df234ca9f7ae66cfc0df8` | 后台配置 | `$1.90` | `$2.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
+| `gmail_kr_aged_2fa` | `GMKR` | 韩国 Gmail 老号 2009-2023（带2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b2df230ca9f7ae66cfc0cd0` | 后台配置 | `$1.90` | `$2.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
 | `gpt_plus_apple_new` | `GPAN` | ChatGPT Plus 独享成品号（VIP PRO通道·30天全保） | `direct_account` | `email_pass` | `account` | `6ac74ac2247ad165e50456de` | 后台配置 | `$7.69` | `$9.50` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（首登后请立即将登录邮箱改绑为个人邮箱，勿改密码与 2FA，30 天全保） |
 | `capcut_pro_1m_new` | `CC1M` | CapCut Pro 个人成品号（1个月全保·新版） | `direct_account` | `email_pass` | `account` | `6b09c6c75141b688825cf975` | 后台配置 | `$1.34` | `$1.90` | 现货秒发，一般数秒内显示账密（限 1 台手机 + 1 台电脑登录，30 天全保） |
 | `capcut_pro_6_7m` | `CC6M` | CapCut Pro 个人成品号（6-7个月全保） | `direct_account` | `email_pass` | `account` | `6b2827164abacf639ff12c0d` | 后台配置 | `$9.60` | `$11.50` | 现货秒发，一般数秒内显示账密（建议固定单设备与网络，6-7 个月全保） |
@@ -63,6 +63,8 @@
 | `gpt_plus_king_30d` | `GPK3` | ChatGPT Plus 独享成品号（30天全保·Gmail一号一卡·禁Codex） | `direct_account` | `email_pass` | `account` | `6b2975548e937af9c58c4a98` | 后台配置 | `$9.47` | `$11.00` | 现货秒发，确认后数秒内显示账密与 2FA 密钥（30 天全保按未使用天数退款；首登改绑个人邮箱、禁改密/2FA、严禁使用 Codex） |
 | `gpt_plus_student_4m` | `GPS4` | ChatGPT Plus 学生版成品号（4个月套餐·24h现配·30天保） | `direct_account` | `email_pass` | `account` | `6acaf57afac01298227a1117` | 后台配置 | `$30.38` | `$34.00` | 下单确认后 24 小时内人工现配交付（排单处理中不支持取消；4 个月套餐，交付起 30 天质保，验号正常后可自行修改全部资料） |
 | `gpt_go_1m` | `GPGO` | ChatGPT Go 独享成品号（1个月套餐·30天全保·支持Codex） | `direct_account` | `email_pass` | `account` | `6ad4cac8c548a1744baaf7fb` | 后台配置 | `$2.86` | `$3.80` | 现货秒发，确认后数秒内显示账密、2FA 与辅助邮箱（支持 Codex；首登立即改绑个人邮箱，禁改密/2FA，30 天全保） |
+| `gmail_aged_2010_2022` | `GMLA` | Gmail 随机老号 2010-2022（带辅邮/2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b2df22bca9f7ae66cfc0bb2` | 后台配置 | `$1.44` | `$1.90` | 现货秒发，确认后数秒内显示账密与辅助邮箱/2FA 密钥（独立干净节点首登，24h 首登保） |
+| `gmail_clean_aged_2fa` | `GMLC` | Gmail 纯净老号 2009-2022（未过服务·带辅邮2FA·24h首登保） | `direct_account` | `email_pass` | `account` | `6b2df227ca9f7ae66cfc0ac0` | 后台配置 | `$1.71` | `$2.30` | 现货秒发，确认后数秒内显示账密、辅助邮箱与 2FA 密钥（支持本页实时取 6 位验证码，24h 首登保） |
 
 ### 四类履约链路与多格式交付边界
 
@@ -77,7 +79,7 @@
   - **直连履约机制（前置建组 + 前置邀请店铺邮箱 + VIP 优先通道直传管理员 Gmail）**：提货页展示配置的店铺会员邮箱（`exclusive_invite_email`，由 `PLAN2_EXCLUSIVE_ADMIN_INVITE_EMAIL` / `Settings.exclusive_admin_invite_email` 驱动，文档与本地演练示例为 `store-ultra@example.com`，`delivery_on_hold` 时隐藏）。买家按 **4 步流程**提货：① 关闭常用管理员 Gmail 的 Google 付款资料（**只关闭付款资料，不要删卡**）；② 确认近 12 个月未换过家庭组并创建 Google 家庭组；③ 复制店铺会员邮箱并在家庭组内发送成员邀请；④ 勾选 4 项提货前确认（首条保持为「我已经建好家庭组了」，其余 3 项为已关闭付款资料且不删卡、已向店铺会员邮箱发送邀请、已知晓使用与售后规则）后，提交自己的常用管理员 Gmail（后端强制校验不能等于店铺邀请邮箱，否则返回 `400 WARRANTY_SAME_AS_STORE_EMAIL`）。
   - **默认直传邮箱与即时完成回退**：后端下单默认直接传 `customer_email`（即使 Canboso `/products` 仍返回 `productType: "account"` 与空 `purchaseRequirements`），仅在实时商品显式声明 `upgrade_account` / `purchaseRequirements.customerAccounts` 时改传 `customer_accounts: [email]`；受理后进入 `waiting_fulfillment`（前端显示「排队进组中」），完成后落为 `completed`（审计原因 `exclusive_fulfillment_completed`，无单独店铺凭据且无需再手工登记保修）；若直传下单 0 秒即时返回 `completed` 且带店铺凭据，则自动用 `buyer_email` 登记保修并触发 Telegram 转发（审计原因 `exclusive_auto_warranty_submitted`）直接进入 `completed`（0 秒无凭据则落 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。
   - **历史旧单兼容与发货文案同步**：存量已完成旧单（含 `delivery` + `warranty`，支持后台 `exclusive-activated` 标记生效）及存量 `delivered_pending_warranty` 旧单（支持继续提交保修登记）保持向后兼容，质保统一按 30 天周期计算；管理端订单抽屉 `retry` 在 `force_new_order=true` 时支持修改 `new_buyer_email`。阿奇索默认发货模板（`agiso_guide_key="ultra_exclusive"`，`EXCLUSIVE_DELIVERY_GUIDE`）同步为 4 步开通与 30 天质保（自成功开通日起算）指引，`link_label` 更新为「`点链接查店铺邮箱并填管理员 Gmail 提货：`」。
-- **`direct_account`（直发成品/链接/API/兑换券，42 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
+- **`direct_account`（直发成品/链接/API/兑换券，44 款）**：采用**按需核销、零预购囤货**模式——买家未打开兑换码核销前不向上游扣款；提交后若上游立即返回非空交付信息则直接进入 `completed`（异步配号如 `gpt_pro_100` / `gpt_pro_200` / `gpt_pro_500` 进入 `waiting_fulfillment` 轮询并支持 TG 机器人自动取号；上游已出单但内容为空转 `needs_manual_review` / `UPSTREAM_EMPTY_DELIVERY`）。按 `delivery_format` 无损结构化解析：
   - `email_pass`：ChatGPT（第 3 字段统一标注为「2FA 密钥」，前端内置纯本地 WebCrypto TOTP 实时 6 位动态码生成器并保留 `2fa.live` 备用）、Gmail（含辅助邮箱/2FA）、CapCut（限 1 台手机 + 1 台电脑）账号密码逐行标注；
     - **ChatGPT Plus 成品号（`gpt_plus_ggpay` VIP标准版 / `gpt_plus_apple` VIP PRO精选版）**：现货秒发 + 30 天全保；统一引导使用「Continue with password」（勿点 Google / Apple），遇 `Device Limit Reached` 换设备重登勿点 `Cancel Subscription`，单人独立使用不含原邮箱收信（勿改密/改 2FA/多人共享/接入第三方转发或自动脚本工具），Codex 如遇短信验证可自行解决或联系客服协助处理（5元）；彻底弃用历史渠道直充旧命名。
     - **ChatGPT Pro 100 成品号（`gpt_pro_100` / `GPTP`）**：升级为 **10x 升级版**（Work/Codex 无 5 小时窗口限额、GPT-6.3 Astra & GPT-6 Pro，实际额度以官方实时动态政策为准）；24 小时内人工现配交付（排单处理中不支持中途取消、缺货自动全额退）、交付起 7 天双保、不含 Ultrafast 与 API Credits，Codex 如遇短信验证可自行解决或联系客服协助处理（5元）；使用独立 `agiso_guide_key="gpt_pro_direct"`。
@@ -132,7 +134,7 @@
 
 ## 5. 核心 SKU 手机端高点击短标题规范（前 12 字必出核心 SKU 名）
 
-移动端列表与购物车通常只露出前 12–16 个中文字符。**严禁在标题开头堆叠 `【现货秒发】【全网低价】` 等冗长方括号前缀**，统一采用「`核心 SKU 名称` · `核心档位/卖点` · `履约与质保`」结构。完整注册清单始终以第 1 节 51-SKU 矩阵为准；下表列出 31 款代表 SKU 的通用高点击短标题（适用于链动/自营展示与提货页）及严格审核渠道合规版（适用于 16688 / 淘宝风控类目），后续新增的 Gemini Pro、GPT Go、Ultra 成品母号、扩展 Gmail 与扩展 API 档位一律沿用同一命名模板：
+移动端列表与购物车通常只露出前 12–16 个中文字符。**严禁在标题开头堆叠 `【现货秒发】【全网低价】` 等冗长方括号前缀**，统一采用「`核心 SKU 名称` · `核心档位/卖点` · `履约与质保`」结构。完整注册清单始终以第 1 节 53-SKU 矩阵为准；下表列出 31 款代表 SKU 的通用高点击短标题（适用于链动/自营展示与提货页）及严格审核渠道合规版（适用于 16688 / 淘宝风控类目），后续新增的 Gemini Pro、GPT Go、Ultra 成品母号、扩展 Gmail 与扩展 API 档位一律沿用同一命名模板：
 
 | `sku_key` | 通用短标题（前 12 字核心 SKU 名） | 严格审核渠道合规短标题（16688 / 淘宝） | 建议零售参考 (CNY) |
 | --- | --- | --- | --- |

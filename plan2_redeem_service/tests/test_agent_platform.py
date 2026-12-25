@@ -2054,7 +2054,7 @@ def test_sku_category_unifies_all_skus_into_six_categories():
         "Google / Gemini": 8,
         "ChatGPT": 12,
         "AI 开发 API": 11,
-        "Gmail": 6,
+        "Gmail": 8,
         "语音 / 音乐 / 搜索": 6,
         "创意与办公": 8,
     }

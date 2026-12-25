@@ -488,11 +488,11 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 51
+        assert len(by_key) == 53
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
-            "gmail_old_ytb_trial": ("GMLO", "6b17111e3c147a05e8ec655d", 2.50),
+            "gmail_old_ytb_trial": ("GMLO", "6b2df239ca9f7ae66cfc0eda", 2.30),
             "capcut_pro_30d": ("CC30", "6b202306c3fc8a99a25ed103", 1.80),
         }
         for sku_key, (prefix, product_id, max_cost) in expected_expanded.items():
@@ -601,11 +601,11 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
 def test_all_31_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 51
+    assert len(SKUS) == 53
     assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 51
+    assert len(set(prefixes)) == 53
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -1014,7 +1014,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 51
+        assert len(by_key) == 53
 
         assert by_key["gpt_plus_ggpay"]["max_cost_usd"] == 6.50
         assert by_key["gpt_plus_ggpay"]["goods_no"] == "G81569337"
