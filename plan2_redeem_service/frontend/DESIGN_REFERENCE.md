@@ -22,7 +22,7 @@
 
 | 业务域 | 容器选择器 | 画布底色 | 强调色令牌 | Favicon 模式 (`useDocumentFavicon`) | 强制隔离要求 |
 | --- | --- | --- | --- | --- | --- |
-| **自营买家与商家后台** | `.pickup-home`、`.buyer-page.redeem-branded`、`.admin-glass-stage` | `#F6F5FA` / `#F6F6F9` | Deep Iris `--brand-iris: #5B35B5`（Hover `#4A289B`） | `"castorice"` | 呈现「遐蝶 AI」自营体系；首页与自营提货页可启用可切换环境壁纸 |
+| **自营买家与商家后台** | `.pickup-home`、`.buyer-page.redeem-branded`、`.admin-glass-stage` | `#F6F5FA` / `#F6F6F9` | Deep Iris `--brand-iris: #5B35B5`（Hover `#4A289B`） | `"castorice"` | 呈现「瑕蝶 AI」自营体系；首页与自营提货页可启用可切换环境壁纸 |
 | **B2B 代理分销工作台（`/agent`）** | `.admin-glass-stage.agent-portal-stage` | `#F5F7FA` | Slate-Blue `--brand-blue: #2563EB`（Hover `#1D4ED8`） | `"agent"` | 纯 SaaS 蓝瓷风格，**零紫色令牌泄漏、零二次元角色立绘/视频壁纸** |
 | **代理白标提货页（`/r/:code`）** | `.buyer-page.redeem-page.is-whitelabel` | `#F6F7F8` | Graphite `--brand-graphite: #18181B`（Hover `#27272A`） | `"whitelabel"` | 纯中性「AI 自助提货中心」，剥离自营品牌名、紫色选中态与角色背景 |
 

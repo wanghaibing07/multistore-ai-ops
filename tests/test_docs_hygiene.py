@@ -155,6 +155,14 @@ def test_repo_markdown_docs_have_no_hardcoded_local_windows_paths() -> None:
         assert "C:\\Users\\" not in content, f"Hardcoded user path in {rel_path}"
 
 
+def test_repo_markdown_docs_unify_brand_spelling_to_xiadie() -> None:
+    for md_path in _iter_repo_markdown_files():
+        rel_path = md_path.relative_to(REPO_ROOT).as_posix()
+        content = md_path.read_text(encoding="utf-8")
+        assert "遐蝶" not in content, f"Deprecated brand spelling '遐蝶' in {rel_path}"
+        assert "%e9%81%90" not in content.lower(), f"Deprecated brand media URL in {rel_path}"
+
+
 def test_pre_commit_and_ci_security_guards_stay_aligned() -> None:
     pre_commit = (REPO_ROOT / ".githooks" / "pre-commit").read_text(encoding="utf-8")
     ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

@@ -9,8 +9,18 @@ import {
   setDocumentFavicon,
 } from "../utils/favicon";
 import { ALL_SKU_OPTIONS } from "../utils/format";
+import {
+  AGENT_WHITELABEL_NAME,
+  SELF_BRAND_NAME,
+  SELF_BRAND_SHORT,
+  resolveBuyerBrand,
+} from "../utils/brand";
 import { AdminCommandPalette, isLikelyVoucherCode } from "../pages/admin/AdminCommandPalette";
-import { WallpaperMotionToggle, WorkspaceSurfaceToggle } from "./BuyerWallpaper";
+import {
+  WALLPAPER_VIDEO_URL,
+  WallpaperMotionToggle,
+  WorkspaceSurfaceToggle,
+} from "./BuyerWallpaper";
 import {
   DATE_PRESETS,
   DateRangePicker,
@@ -232,7 +242,7 @@ describe("AdminCommandPalette", () => {
 });
 
 describe("Document Favicon & Wallpaper Controls", () => {
-  it("按品牌边界切换遐蝶、白标和代理端标签页图标与 theme-color", () => {
+  it("按品牌边界切换瑕蝶、白标和代理端标签页图标与 theme-color", () => {
     const prevDocument = globalThis.document;
     const linkAttrs = new Map<string, string>();
     const themeAttrs = new Map<string, string>();
@@ -297,6 +307,16 @@ describe("Document Favicon & Wallpaper Controls", () => {
         value: prevDocument,
       });
     }
+  });
+
+  it("自营品牌名与壁纸资源统一使用瑕蝶且保持代理白标隔离", () => {
+    expect(SELF_BRAND_NAME).toBe("瑕蝶 AI 自助提货");
+    expect(SELF_BRAND_SHORT).toBe("瑕蝶 AI");
+    expect(WALLPAPER_VIDEO_URL).toBe("/media/%E7%91%95%E8%9D%B6.mp4");
+    expect(resolveBuyerBrand("taobao").brandName).toBe("瑕蝶 AI 自助提货");
+    expect(resolveBuyerBrand("ldxp").shortName).toBe("瑕蝶 AI");
+    expect(resolveBuyerBrand("agent").brandName).toBe(AGENT_WHITELABEL_NAME);
+    expect(resolveBuyerBrand("agent").allowSelfWechat).toBe(false);
   });
 
   it("商家后台壁纸切换默认启用晨光动态壁纸并支持三档与紧凑态渲染", () => {

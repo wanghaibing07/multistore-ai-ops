@@ -45,4 +45,4 @@
 | [ADR 目录与约定](adr/README.md) | 生效 | 决策记录编号、状态流转与写作规范 |
 | [ADR-0001：三模块独立 SQLite 分库与零明文桥接](adr/0001-three-module-isolated-databases.md) | Accepted | 根账本、Plan 1、Plan 2 独立环境与数据库，跨模块仅走零卡密明文导出/只读对账 |
 | [ADR-0002：方案 1 收敛为归档参考，禁止同 SKU 并行实盘](adr/0002-plan1-archived-reference-only.md) | Accepted | 成品号按需履约统一收口至 Plan 2，保留 Plan 1 源码与测试作参考并禁止同 SKU 双补 |
-| [ADR-0003：Plan 2 固定云端生产入口与跨端品牌文案红线](adr/0003-plan2-cloud-prod-and-copy-redlines.md) | Accepted | 固化 `plan2-prod` 唯一实盘入口、排空发布回滚、`遐蝶 AI` 品牌与合规红线 |
+| [ADR-0003：Plan 2 固定云端生产入口与跨端品牌文案红线](adr/0003-plan2-cloud-prod-and-copy-redlines.md) | Accepted | 固化 `plan2-prod` 唯一实盘入口、排空发布回滚、`瑕蝶 AI` 品牌与合规红线 |

@@ -415,3 +415,40 @@ def test_doc_sku_and_plan2_table_counts_match_runtime(tmp_path: Path) -> None:
     arch_plan2_tables = re.search(r"backend/db\.py`，共\s*(\d+)\s*张表", arch_text)
     assert arch_plan2_tables is not None
     assert int(arch_plan2_tables.group(1)) == len(runtime_tables)
+
+
+def test_brand_spelling_unified_to_xiadie() -> None:
+    brand_ts = (PLAN2_ROOT / "frontend" / "src" / "utils" / "brand.ts").read_text(encoding="utf-8")
+    wallpaper_tsx = (
+        PLAN2_ROOT / "frontend" / "src" / "components" / "BuyerWallpaper.tsx"
+    ).read_text(encoding="utf-8")
+    assert 'SELF_BRAND_NAME = "瑕蝶 AI 自助提货"' in brand_ts
+    assert 'SELF_BRAND_SHORT = "瑕蝶 AI"' in brand_ts
+    assert 'WALLPAPER_VIDEO_URL = "/media/%E7%91%95%E8%9D%B6.mp4"' in wallpaper_tsx
+
+    public_media = PLAN2_ROOT / "frontend" / "public" / "media"
+    dist_media = PLAN2_ROOT / "frontend" / "dist" / "media"
+    assert (public_media / "瑕蝶.mp4").is_file()
+    assert not (public_media / "遐蝶.mp4").exists()
+    assert (dist_media / "瑕蝶.mp4").is_file()
+    assert not (dist_media / "遐蝶.mp4").exists()
+
+    checked_paths = (
+        REPO_ROOT / "docs" / "index.md",
+        REPO_ROOT / "docs" / "adr" / "0003-plan2-cloud-prod-and-copy-redlines.md",
+        REPO_ROOT / "docs" / "sku-and-copy-spec.md",
+        REPO_ROOT / "scripts" / "generate_storefront_pack.py",
+        PLAN2_ROOT / "API_CONTRACT.md",
+        PLAN2_ROOT / "frontend" / "DESIGN_REFERENCE.md",
+        PLAN2_ROOT / "frontend" / "assets-manifest.json",
+        PLAN2_ROOT / "frontend" / "src" / "utils" / "brand.ts",
+        PLAN2_ROOT / "frontend" / "src" / "components" / "BuyerWallpaper.tsx",
+        PLAN2_ROOT / "frontend" / "src" / "components" / "uiPrimitives.test.tsx",
+        PLAN2_ROOT / "backend" / "agiso.py",
+        PLAN2_ROOT / "backend" / "service.py",
+    )
+    for path in checked_paths:
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        assert "遐蝶" not in text, f"Deprecated brand spelling '遐蝶' found in {rel}"
+        assert "%e9%81%90" not in text.lower(), f"Deprecated brand media URL found in {rel}"
