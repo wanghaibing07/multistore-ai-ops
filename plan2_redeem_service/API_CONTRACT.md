@@ -34,7 +34,7 @@
 | `gpt_plus_apple` | `GPTA` | ChatGPT Plus 独享成品号（VIP PRO精选版·30天全保） | `account` | `direct_account` | `email_pass` | `6ac74ac2247ad165e50456de` | `G92514493` | `$7.69` | `$9.50` | `false` |
 | `gpt_plus_ggpay` | `GPTG` | ChatGPT Plus 独享成品号（VIP标准版·30天全保） | `account` | `direct_account` | `email_pass` | `6ae0c5f5c0080f9e151d5c21` | `G81569337` | `$5.32` | `$6.50` | `false` |
 | `gpt_pro_100` | `GPTP` | ChatGPT Pro 100 独享成品号（10x升级版·24h配号·7天双保） | `account` | `direct_account` | `email_pass` | `6ae9c726ed6738dee170886e` | `G43648209` | `$65.11` | `$74.00` | `false` |
-| `gpt_pro_100_x5` | `GPX5` | ChatGPT Pro 100 独享成品号（经典5X档·24h配号·7天掉订阅保） | `account` | `direct_account` | `email_pass` | `6b2f623968f8f7a5d539d5ec` | `G23423567` | `$68.19` | `$78.00` | `false` |
+| `gpt_pro_100_x5` | `GPX5` | ChatGPT Pro 100 独享成品号（24h配号·7天掉订阅保） | `account` | `direct_account` | `email_pass` | `6b2f623968f8f7a5d539d5ec` | `G23423567` | `$68.19` | `$78.00` | `false` |
 | `gpt_pro_200` | `GP2H` | ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保） | `account` | `direct_account` | `email_pass` | `6af5b74797bebbcda854bbac` | `G31635133` | `$87.39` | `$98.00` | `false` |
 | `gpt_pro_500` | `GP5H` | ChatGPT Pro 500 独享成品号（50x满血顶配·24h配号·24h套餐首登保） | `account` | `direct_account` | `email_pass` | `6af5b78c97bebbcda854db3f` | `G51169465` | `$141.71` | `$158.00` | `false` |
 | `gmail_ytb_trial` | `GMLY` | Gmail 稳定号（含YTB试用·24h首登保） | `account` | `direct_account` | `email_pass` | `6b105c82466cf27600359526` | `G73725925` | `$0.96` | `$1.20` | `false` |

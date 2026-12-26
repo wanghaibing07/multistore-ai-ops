@@ -362,7 +362,7 @@ SKUS = {
         "agiso_guide_key": "gpt_pro_direct",
     },
     "gpt_pro_100_x5": {
-        "title": "ChatGPT Pro 100 独享成品号（经典5X档·24h配号·7天掉订阅保）",
+        "title": "ChatGPT Pro 100 独享成品号（24h配号·7天掉订阅保）",
         "code_prefix": "GPX5",
         "product_type": "account",
         "fulfillment_flow": "direct_account",

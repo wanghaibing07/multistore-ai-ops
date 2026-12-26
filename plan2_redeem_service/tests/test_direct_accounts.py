@@ -1084,7 +1084,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
     guide_checks = [
         ("gpt_plus_ggpay", "GPTG-1111-2222", GPT_PLUS_DIRECT_DELIVERY_GUIDE, ("Continue with password", "2FA", "Cancel Subscription", "30天全保")),
         ("gpt_pro_100", "GPTP-1111-2222", GPT_PRO_DIRECT_DELIVERY_GUIDE, ("10x", "24 小时内人工现配", "7 天双保", "Ultrafast")),
-        ("gpt_pro_100_x5", "GPX5-1111-2222", AGISO_GUIDE_TEMPLATES["gpt_pro_100_x5_direct"]["guide"], ("5X", "24 小时内人工现配", "仅保套餐掉订阅", "不保账号封禁")),
+        ("gpt_pro_100_x5", "GPX5-1111-2222", AGISO_GUIDE_TEMPLATES["gpt_pro_100_x5_direct"]["guide"], ("Pro 100", "24 小时内人工现配", "仅保套餐掉订阅", "不保账号封禁")),
         ("gpt_pro_200", "GP2H-1111-2222", GPT_PRO_200_DIRECT_DELIVERY_GUIDE, ("20x", "24 小时内人工现配", "1 天质保", "仅保掉订阅", "不保账户封禁", "Ultrafast")),
         ("gpt_pro_500", "GP5H-1111-2222", GPT_PRO_500_DIRECT_DELIVERY_GUIDE, ("50x", "24 小时内人工现配", "1 天质保", "仅保掉订阅", "不保账户封禁", "Ultrafast")),
         ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("合并个人空间", "API Credits", "30 天全保")),

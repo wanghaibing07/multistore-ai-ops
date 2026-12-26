@@ -326,7 +326,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
   const isPro500 = tier === "pro_500";
 
   const unusedSubtitle = isPro100X5
-    ? "Pro 100 经典 5X 档独享成品号（非 10X 版 · 支持常规 Codex 使用），下单确认后 24 小时内人工现配交付；交付起 7 天仅保掉订阅/包裹丢失、不保账号封禁，提交前请确认。"
+    ? "Pro 100（100美元月费档）独享成品号，支持常规 Codex 使用，下单确认后 24 小时内人工现配交付；交付起 7 天仅保掉订阅/包裹丢失、不保账号封禁，提交前请确认。"
     : isPro100
     ? "Pro 100 10x 升级版（额度大幅提升 · Work/Codex 无 5h 限额 · GPT-6.3 Astra & GPT-6 Pro），下单确认后 24 小时内人工现配交付，请收藏本页查收账密。"
     : isPro200
@@ -346,8 +346,8 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
   const noticeItems = isPro100X5
     ? [
         {
-          lead: "经典 5X 档位说明（非 10X）：",
-          text: "本款为 Pro 100 应用内购买经典 5X 档，请勿与 10X 版本混淆；可用于常规 Codex 与对话功能（具体额度与可用模型以官方实时动态政策为准），不含 Ultrafast 与 API Credits。",
+          lead: "Pro 100 档位与权益说明：",
+          text: "本款为 Pro 100（100美元月费档）应用内正价购买的独享成品号，可用于 Codex 与对话功能（具体额度与可用模型以官方实时动态政策为准），不含单独 API Credits。",
         },
         {
           lead: "24 小时人工现配 · 排单规则：",
@@ -478,7 +478,7 @@ function makeChatGptDirectConfig(tier: ChatGptDirectTier): DirectAccountUiConfig
           ];
 
   const checkboxText = isPro100X5
-    ? "我已确认本款为经典 5X 档（非 10X），知晓 24h 现配、7 天仅保掉订阅不保封号及勿改邮箱/2FA 规则，确认提交配号"
+    ? "我已确认本款为 Pro 100 成品号，知晓 24h 现配、7 天仅保掉订阅不保封号及勿改邮箱/2FA 规则，确认提交配号"
     : isPro100
     ? "我已了解 10x 升级版规则、24 小时现配（排单中不可取消）与 7 天双保说明，确认提交配号"
     : isPro200
@@ -1384,8 +1384,8 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
 
   gpt_pro_100_x5: {
     skuKey: "gpt_pro_100_x5",
-    title: "ChatGPT Pro 100 独享成品号（经典5X档·24h配号·7天掉订阅保）",
-    shortLabel: "GPT Pro 100 (5X)",
+    title: "ChatGPT Pro 100 独享成品号（24h配号·7天掉订阅保）",
+    shortLabel: "GPT Pro 100",
     category: "chatgpt",
     productType: "account",
     fulfillmentFlow: "direct_account",
@@ -1394,7 +1394,7 @@ export const SKU_PROFILES: Record<SkuKey, SkuUiProfile> = {
     buyerWaitingStatusLabel: "24h 人工配号中",
     buyerCompletedStatusLabel: "已出号，直接登录",
     stepperSteps: ["确认须知", "24h 人工配号", "登录使用"],
-    chibiUnusedBubble: "Pro 100 经典 5X 档提交后 24 小时内人工现配，7 天仅保掉订阅哦",
+    chibiUnusedBubble: "Pro 100 提交后 24 小时内人工现配，7 天仅保掉订阅哦",
     chibiWaitingBubble: "已进入 24 小时人工配号队列，配好后本页自动显示账密",
     chibiCompletedBubble: "Pro 100 账号配好啦，用原账号资料登录、勿改邮箱和 2FA！",
     courierNodes: ["核对兑换码", "24h人工配号", "提取账密"],
