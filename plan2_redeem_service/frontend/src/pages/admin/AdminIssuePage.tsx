@@ -59,7 +59,7 @@ const VALID_CHANNELS = new Set<Channel>(["taobao", "16688", "ldxp", "agent"]);
 const EXCLUSIVE_TIER_ORDER: ExclusiveTierOverride[] = ["standard", "vip", "vip_pro"];
 const VALID_EXCLUSIVE_TIERS = new Set<ExclusiveTierOverride>(EXCLUSIVE_TIER_ORDER);
 const BATCH_QTY_PRESETS = [5, 10, 20, 50] as const;
-const HIGH_TICKET_CONTROL_SKUS = new Set<SkuKey>(["gpt_pro_100", "gpt_pro_200", "gpt_pro_500"]);
+const HIGH_TICKET_CONTROL_SKUS = new Set<SkuKey>(["gpt_pro_100", "gpt_pro_100_x5", "gpt_pro_200", "gpt_pro_500"]);
 
 function formatCapUsd(maxCostUsd: number | null | undefined): string {
   if (maxCostUsd === null || maxCostUsd === undefined) return "-";

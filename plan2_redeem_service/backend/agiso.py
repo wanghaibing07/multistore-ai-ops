@@ -269,6 +269,17 @@ GPT_PRO_200_DIRECT_DELIVERY_GUIDE = (
     "4. 建议固定干净网络环境单人使用，请勿点击取消订阅（Cancel Subscription）、勿修改密码或 2FA、勿多人共享或接入第三方中转或自动化工具；账号不含原邮箱收信权限，Codex 如遇短信验证，可自行解决或联系客服包过（5元）。"
 )
 
+GPT_PRO_100_X5_DIRECT_DELIVERY_GUIDE = (
+    "【先看这里】\n"
+    "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可提交配号并自助查看 ChatGPT Pro 100（经典5X档）交付进度。\n"
+    "\n"
+    "【交付与使用说明】\n"
+    "1. 本款为经典 5X 档位（非 10X 版，请确认档位后再拍）；提交后 24 小时内人工现配交付（非现货秒发），排单处理中不支持中途取消，如遇缺货全额退款。\n"
+    "2. 质保边界（请知悉）：交付起 7 天内仅保套餐掉订阅或包裹丢失，不保账号封禁、密钥异常或平台风控导致的不可用；下单即代表认可该质保范围。\n"
+    "3. 登录与资料保护：请按提货页展示的原账号密码登录（选 Continue with password），请勿修改登录邮箱、密码或 2FA 二次验证，资料一经更改将无法提供质保；如提货页附 2FA 密钥，可直接在页面获取 6 位动态验证码。\n"
+    "4. 稳用提醒：请勿点击“取消订阅并请求退款”（Cancel Subscription），因此操作造成的套餐丢失不在质保范围内；若提示“已达到设备限制”（Device Limit Reached），请更换浏览器或设备重试。"
+)
+
 GPT_PRO_500_DIRECT_DELIVERY_GUIDE = (
     "【先看这里】\n"
     "平台显示已发货，就是兑换码和提货链接已经发给你了，直接点上面的链接即可提交配号并自助查看 ChatGPT Pro 500（50x满血顶配）交付进度。\n"
@@ -559,6 +570,11 @@ AGISO_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
         "section_title": "【ChatGPT Pro 100（10x升级版）·交付与使用须知】",
         "guide": GPT_PRO_DIRECT_DELIVERY_GUIDE,
     },
+    "gpt_pro_100_x5_direct": {
+        "link_label": "点链接自助提交配号与查收账密：",
+        "section_title": "【ChatGPT Pro 100（经典5X档）·交付与使用须知】",
+        "guide": GPT_PRO_100_X5_DIRECT_DELIVERY_GUIDE,
+    },
     "gpt_pro_200_direct": {
         "link_label": "点链接自助提交配号与查收账密：",
         "section_title": "【ChatGPT Pro 200（20x进阶旗舰）·交付与使用须知】",
@@ -695,6 +711,7 @@ _DEFAULT_SKU_GUIDES: dict[str, str] = {
     "gpt_plus_apple": "gpt_plus_direct",
     "gpt_plus_ggpay": "gpt_plus_direct",
     "gpt_pro_100": "gpt_pro_direct",
+    "gpt_pro_100_x5": "gpt_pro_100_x5_direct",
     "gpt_pro_200": "gpt_pro_200_direct",
     "gpt_pro_500": "gpt_pro_500_direct",
     "gmail_ytb_trial": "gmail_direct",

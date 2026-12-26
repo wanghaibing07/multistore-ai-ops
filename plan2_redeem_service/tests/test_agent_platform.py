@@ -2052,7 +2052,7 @@ def test_sku_category_unifies_all_skus_into_six_categories():
 
     assert counts == {
         "Google / Gemini": 8,
-        "ChatGPT": 12,
+        "ChatGPT": 13,
         "AI 开发 API": 11,
         "Gmail": 8,
         "语音 / 音乐 / 搜索": 6,

@@ -488,7 +488,7 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 53
+        assert len(by_key) == 54
         assert "ultra_exclusive_admin_2m" not in by_key
 
         expected_expanded = {
@@ -601,11 +601,11 @@ def test_expanded_direct_skus_and_exclusive_30d_lifecycle(components):
 def test_all_31_skus_registry_prefixes_regex_public_row_and_unknown_sku_error(components):
     app, _, _, _, _ = components
     svc = app.state.service
-    assert len(SKUS) == 53
+    assert len(SKUS) == 54
     assert "ultra_exclusive_admin_2m" not in SKUS
 
     prefixes = [meta["code_prefix"] for meta in SKUS.values()]
-    assert len(set(prefixes)) == 53
+    assert len(set(prefixes)) == 54
     eligible_skus = {key for key, meta in SKUS.items() if meta.get("retention_upgrade_eligible")}
     assert eligible_skus == {"ultra_shared_slot", "ultra_shared_slot_random"}
 
@@ -1014,7 +1014,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
         overview = client.get("/api/v1/admin/overview", headers=ADMIN)
         assert overview.status_code == 200
         by_key = {item["sku_key"]: item for item in overview.json()["skus"]}
-        assert len(by_key) == 53
+        assert len(by_key) == 54
 
         assert by_key["gpt_plus_ggpay"]["max_cost_usd"] == 6.50
         assert by_key["gpt_plus_ggpay"]["goods_no"] == "G81569337"
@@ -1074,6 +1074,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
     assert resolve_agiso_guide_key("gpt_plus_apple") == "gpt_plus_direct"
     assert resolve_agiso_guide_key("gpt_plus_ggpay") == "gpt_plus_direct"
     assert resolve_agiso_guide_key("gpt_pro_100") == "gpt_pro_direct"
+    assert resolve_agiso_guide_key("gpt_pro_100_x5") == "gpt_pro_100_x5_direct"
     assert resolve_agiso_guide_key("gpt_pro_200") == "gpt_pro_200_direct"
     assert resolve_agiso_guide_key("gpt_pro_500") == "gpt_pro_500_direct"
     assert resolve_agiso_guide_key("gpt_business_slot_1m") == "gpt_business_slot"
@@ -1083,6 +1084,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
     guide_checks = [
         ("gpt_plus_ggpay", "GPTG-1111-2222", GPT_PLUS_DIRECT_DELIVERY_GUIDE, ("Continue with password", "2FA", "Cancel Subscription", "30天全保")),
         ("gpt_pro_100", "GPTP-1111-2222", GPT_PRO_DIRECT_DELIVERY_GUIDE, ("10x", "24 小时内人工现配", "7 天双保", "Ultrafast")),
+        ("gpt_pro_100_x5", "GPX5-1111-2222", AGISO_GUIDE_TEMPLATES["gpt_pro_100_x5_direct"]["guide"], ("5X", "24 小时内人工现配", "仅保套餐掉订阅", "不保账号封禁")),
         ("gpt_pro_200", "GP2H-1111-2222", GPT_PRO_200_DIRECT_DELIVERY_GUIDE, ("20x", "24 小时内人工现配", "1 天质保", "仅保掉订阅", "不保账户封禁", "Ultrafast")),
         ("gpt_pro_500", "GP5H-1111-2222", GPT_PRO_500_DIRECT_DELIVERY_GUIDE, ("50x", "24 小时内人工现配", "1 天质保", "仅保掉订阅", "不保账户封禁", "Ultrafast")),
         ("gpt_business_slot_1m", "GPTB-1111-2222", GPT_BUSINESS_SLOT_DELIVERY_GUIDE, ("合并个人空间", "API Credits", "30 天全保")),
@@ -1120,7 +1122,7 @@ def test_chatgpt_codex_overhaul_skus_prefixes_agiso_and_copy_guard(components):
             assert bad not in combined, f"agiso guide {guide_key} leaked {bad}"
 
     gpt_codex_banned = ("VPN", "翻墙", "梯子", "节点", "海外网络", "接码", "银行卡", "永久", "不过期", "严禁", "上游", "越南")
-    for guide_key in ("gpt_plus_direct", "gpt_pro_direct", "gpt_pro_200_direct", "gpt_pro_500_direct", "gpt_business_slot", "gpt_business_slot_renewable", "codex_api"):
+    for guide_key in ("gpt_plus_direct", "gpt_pro_direct", "gpt_pro_100_x5_direct", "gpt_pro_200_direct", "gpt_pro_500_direct", "gpt_business_slot", "gpt_business_slot_renewable", "codex_api"):
         tpl = AGISO_GUIDE_TEMPLATES[guide_key]
         combined = f"{tpl['link_label']} {tpl['section_title']} {tpl['guide']}"
         for bad in gpt_codex_banned:

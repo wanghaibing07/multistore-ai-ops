@@ -7,6 +7,7 @@ export type SkuKey =
   | "gpt_plus_apple"
   | "gpt_plus_ggpay"
   | "gpt_pro_100"
+  | "gpt_pro_100_x5"
   | "gpt_pro_200"
   | "gpt_pro_500"
   | "gmail_ytb_trial"

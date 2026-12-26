@@ -27,7 +27,7 @@ PLAN2_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_31_sku_alignment_and_updated_product_ids() -> None:
-    assert len(SKUS) == 53
+    assert len(SKUS) == 54
     assert "gpt_pro_200" in SKUS
     assert "gpt_pro_500" in SKUS
     assert "ultra_exclusive_admin_2m" not in SKUS
@@ -49,7 +49,7 @@ def test_31_sku_alignment_and_updated_product_ids() -> None:
         assert pid in dry_products, f"DryRunCanboso missing product_id {pid} for {sku_key}"
 
     agent_sku_keys = set(DEFAULT_AGENT_CATALOG.keys())
-    assert len(DEFAULT_AGENT_CATALOG) == 53
+    assert len(DEFAULT_AGENT_CATALOG) == 54
     assert agent_sku_keys == set(SKUS.keys())
 
     sku_spec_doc = (REPO_ROOT / "docs" / "sku-and-copy-spec.md").read_text(encoding="utf-8")

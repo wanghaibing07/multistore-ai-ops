@@ -134,6 +134,7 @@ function getDeliveryModeChip(item: AgentCatalogItem): string {
   if (productType === "slot" || flow === "exclusive_admin") return "邮箱拉组";
   if (
     item.sku_key === "gpt_pro_100" ||
+    item.sku_key === "gpt_pro_100_x5" ||
     item.sku_key === "gpt_pro_200" ||
     item.sku_key === "gpt_pro_500" ||
     item.sku_key === "gpt_plus_student_4m" ||

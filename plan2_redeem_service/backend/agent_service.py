@@ -99,6 +99,13 @@ DEFAULT_AGENT_CATALOG: dict[str, dict[str, int]] = {
         "max_qty_per_order": 2,
         "min_upstream_reserve": 2,
     },
+    "gpt_pro_100_x5": {
+        "default_price_fen": 54900,
+        "suggested_retail_fen": 56999,
+        "agent_enabled": 1,
+        "max_qty_per_order": 2,
+        "min_upstream_reserve": 2,
+    },
     "gpt_pro_200": {
         "default_price_fen": 76800,
         "suggested_retail_fen": 82800,

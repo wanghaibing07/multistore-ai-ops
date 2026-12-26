@@ -95,7 +95,7 @@ _INTERNAL_PAYLOAD_KEYS = ("selected_tier", "selected_product_id", "routing_reaso
 ULTRA_ADMIN_CATALOG_ID = "6b250ca5a4cec1f5ebde4ba6"
 ULTRA_ADMIN_MOTHER_SKU_KEY = "ultra_admin_mother"
 _DISALLOWED_EXCLUSIVE_PRODUCT_IDS = frozenset({"6acc3a4a9c22979a68b4be08", ULTRA_ADMIN_CATALOG_ID})
-_PRO_ACCOUNT_SKUS = frozenset({"gpt_pro_100", "gpt_pro_200", "gpt_pro_500"})
+_PRO_ACCOUNT_SKUS = frozenset({"gpt_pro_100", "gpt_pro_100_x5", "gpt_pro_200", "gpt_pro_500"})
 # Additional non-GPT SKUs with the same third-field convention.
 _TWO_FACTOR_ACCOUNT_SKUS = frozenset(
     {
@@ -360,6 +360,20 @@ SKUS = {
         "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退），请收藏本页查收账密",
         "retention_upgrade_eligible": False,
         "agiso_guide_key": "gpt_pro_direct",
+    },
+    "gpt_pro_100_x5": {
+        "title": "ChatGPT Pro 100 独享成品号（经典5X档·24h配号·7天掉订阅保）",
+        "code_prefix": "GPX5",
+        "product_type": "account",
+        "fulfillment_flow": "direct_account",
+        "delivery_format": "email_pass",
+        "product_id": "6b2f623968f8f7a5d539d5ec",
+        "reference_price_usd": 68.19,
+        "max_cost_usd": 78.00,
+        "goods_no": "G23423567",
+        "eta_text": "下单确认后 24 小时内人工现配交付（排单处理中不支持取消，缺货自动全额退；交付起 7 天质保仅保掉订阅或包裹丢失，不保账号封禁），请收藏本页查收账密",
+        "retention_upgrade_eligible": False,
+        "agiso_guide_key": "gpt_pro_100_x5_direct",
     },
     "gpt_pro_200": {
         "title": "ChatGPT Pro 200 独享成品号（20x进阶旗舰·24h配号·24h套餐首登保）",

@@ -127,6 +127,15 @@ export const ADMIN_SKU_META: Record<SkuKey, AdminSkuMeta> = {
     adminWaitingStatusLabel: "24h 人工配号中",
     adminCompletedStatusLabel: "已出号完成",
   },
+  gpt_pro_100_x5: {
+    adminDeliveryModeTitle: "成品号 · 经典5X档 · 24h配号",
+    adminIssueHint:
+      "ChatGPT Pro 100 独享成品号（经典5X档·24 小时内人工现配·排单不可取消·7 天仅保掉订阅不保封号·勿改邮箱/2FA），提交后系统自动轮询上游并回显账密与 2FA。",
+    adminDeliveryLabel: "交付账号",
+    adminOrderTagLabel: "成品",
+    adminWaitingStatusLabel: "24h 人工配号中",
+    adminCompletedStatusLabel: "已出号完成",
+  },
   gpt_pro_200: {
     adminDeliveryModeTitle: "成品号 · 20x进阶旗舰 · 24h配号",
     adminIssueHint:
